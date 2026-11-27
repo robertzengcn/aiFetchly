@@ -1075,6 +1075,53 @@ describe("AiChatWorkspaceTranscript (FR-042..050, FR-052, FR-062)", () => {
     expect(banner.text()).toContain("subscription");
   });
 
+  it("subscription denial notice appears once when the assistant bubble already carries it", async () => {
+    const subscriptionMessage =
+      "Hosted aiFetchly AI requires a subscription. Configure a local AI provider or upgrade your plan to use AI Chat.";
+    const wrapper = mount(AiChatWorkspaceTranscript, {
+      props: {
+        messages: [
+          msg(
+            MessageType.MESSAGE,
+            { error: subscriptionMessage },
+            "assistant",
+            subscriptionMessage
+          ),
+        ],
+        activeAssistantMessageId: null,
+        streamStatus: "error",
+        errorMessage: subscriptionMessage,
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+
+    const transcript = wrapper.get('[data-testid="workspace-transcript"]');
+    const occurrences =
+      transcript.text().split(subscriptionMessage).length - 1;
+    expect(occurrences).toBe(1);
+  });
+
+  it("a different stream error still appears once beside partial assistant text", async () => {
+    const errorText = "The AI service is busy. Please try again.";
+    const wrapper = mount(AiChatWorkspaceTranscript, {
+      props: {
+        messages: [
+          msg(MessageType.MESSAGE, { error: errorText }, "assistant", "Partial answer"),
+        ],
+        activeAssistantMessageId: null,
+        streamStatus: "error",
+        errorMessage: errorText,
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+
+    const transcript = wrapper.get('[data-testid="workspace-transcript"]');
+    expect(transcript.text()).toContain("Partial answer");
+    expect(transcript.text().split(errorText).length - 1).toBe(1);
+  });
+
   it("no error banner when idle without an error message", async () => {
     const wrapper = mount(AiChatWorkspaceTranscript, {
       props: {
