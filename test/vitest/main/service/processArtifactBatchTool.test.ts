@@ -838,6 +838,16 @@ describe("ArtifactBatchProcessingService generated-image sources", () => {
       throw new Error("workspace items must carry outputFilePaths");
     }
     expect(result.items[0].outputFilePaths).toEqual(["/generated/a.jpg.png"]);
+    expect(result.items[0].outputImages).toEqual([
+      {
+        url: "aifetchly-generated-image://local/a.jpg.png",
+        delivery: "local_file",
+      },
+    ]);
+    const serializedImages = JSON.stringify(result.outputImages);
+    expect(serializedImages).not.toContain("local_path");
+    expect(serializedImages).not.toContain("original_url");
+    expect(serializedImages).not.toContain("data:image/");
   });
 
   it("normalizeToolResult spread of a sanitized generated payload stays clean", async () => {

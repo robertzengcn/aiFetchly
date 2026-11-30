@@ -87,11 +87,12 @@ interface ArtifactBatchItemBase {
   durationMs: number;
 }
 
-/** Workspace-branch item. Legacy shape retained deliberately: workspace file
- * paths are user-visible inputs, not application-internal paths. */
+/** Workspace-branch item. `outputFilePaths` stays on the legacy contract.
+ * `outputImages` is slimmed the same way as the generated-image branch so
+ * data URLs and absolute paths never ride the tool result into chat. */
 interface WorkspaceBatchItemResult extends ArtifactBatchItemBase {
   outputFilePaths: string[];
-  outputImages: OpenAIChatImage[];
+  outputImages: SlimmedOutputImage[];
 }
 
 /** Generated-image branch item. Never carries application paths or bytes:
@@ -824,7 +825,7 @@ export class ArtifactBatchProcessingService {
               : {
                   ...base,
                   outputFilePaths: agent.outputFilePaths ?? [],
-                  outputImages,
+                  outputImages: outputImages.map(slimOutputImage),
                 };
         } catch (error) {
           const cancelled = context.signal?.aborted === true;
@@ -875,8 +876,9 @@ export const PROCESS_ARTIFACT_BATCH_TOOL: SkillDefinition = {
     "Pass exactly one source, never both. " +
     "Use this for editing 2 or more images; do not attach several editable images in one request and do not spawn one run_subagent call per image. " +
     "The tool preserves an input-to-output mapping, reports per-item results carrying the original identities, and returns generated artifacts for automatic chat rendering. " +
+    "Edited images appear in the chat as new images. Do not call export_generated_artifacts afterward, and do not overwrite the source files, unless the user explicitly asked to save a copy into the workspace. " +
     "If some items fail or are cancelled, call the tool again passing only those failed/cancelled items to retry them. " +
-    "If the user requested persistent workspace files, pass the returned artifact URLs to export_generated_artifacts; never copy app-managed paths with shell_execute. " +
+    "Never copy app-managed paths with shell_execute. " +
     "Currently processor='image_edit' is supported. The operation is asynchronous and the runtime waits for the batch job result.",
   parameters: {
     type: "object",

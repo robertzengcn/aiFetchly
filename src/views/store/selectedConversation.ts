@@ -34,6 +34,7 @@ import {
   subscribeDetailEvents,
   subscribeSummaryEvents,
   unsubscribeDetail,
+  type StartWorkspaceRunRequest,
 } from "@/views/api/aiChatWorkspace";
 import {
   denyChatV2ToolPermission,
@@ -78,6 +79,7 @@ export interface SendOptions {
     | "approve_for_me"
     | "full_access";
   readonly showReasoning?: boolean;
+  readonly reasoning?: StartWorkspaceRunRequest["reasoning"];
   /** Encoded attachments forwarded through the workspace start-run IPC. */
   readonly attachments?: readonly {
     fileName: string;
@@ -321,6 +323,7 @@ export const useSelectedConversationStore = defineStore(
         mode: options?.mode ?? null,
         toolApprovalMode: options?.toolApprovalMode ?? null,
         showReasoning: options?.showReasoning ?? null,
+        reasoning: options?.reasoning ?? null,
         attachments: (options?.attachments ?? []).map((a) => ({
           fileName: a.fileName,
           mimeType: a.mimeType,
@@ -1463,6 +1466,7 @@ export const useSelectedConversationStore = defineStore(
           mode: options?.mode,
           toolApprovalMode: options?.toolApprovalMode,
           showReasoning: options?.showReasoning,
+          reasoning: options?.reasoning,
           uploadedFiles: options?.attachments,
           generatedImageReferences: options?.generatedImageReferences,
           pastedContents: options?.pastedContents,

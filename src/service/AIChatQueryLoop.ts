@@ -177,7 +177,14 @@ import {
   TOOL_RESULT_READ_TOOL_NAME,
   TOOL_RESULT_SEARCH_TOOL_NAME,
 } from "@/entityTypes/toolResultToolTypes";
-import { extractToolResultImages } from "@/service/toolResultImageHarvest";
+import {
+  extractGeneratedImageProtocolUrls,
+  extractToolResultImages,
+} from "@/service/toolResultImageHarvest";
+import {
+  coerceArtifactExportArguments,
+  shouldKeepEditedImagesInChat,
+} from "@/service/generatedArtifactExportPolicy";
 import { USER_AI_ENABLED, USERSDBPATH } from "@/config/usersetting";
 import {
   AIChatRequestBudgetService,
@@ -472,6 +479,7 @@ const TOOL_RESULT_PLACEHOLDER_RETRY_PROMPT =
 const SHELL_EXECUTE_TOOL_NAME = "shell_execute";
 const ATTACH_LOCAL_IMAGES_TOOL_NAME = "attach_local_images";
 const PROCESS_ARTIFACT_BATCH_TOOL_NAME = "process_artifact_batch";
+const EXPORT_GENERATED_ARTIFACTS_TOOL_NAME = "export_generated_artifacts";
 
 const SHELL_ACTION_INTENT_RE =
   /\b(rm|unlink)\b|(?:\b(delete|remove)\b.*(?:\b(file|folder|directory|path)\b|[./~]|\.[A-Za-z0-9]{1,8}\b))|(?:\b(run|execute)\b.*\b(shell|terminal|bash|powershell|cmd|command)\b)/i;
@@ -2661,6 +2669,10 @@ export class AIChatQueryLoop {
       const collectedToolImages: OpenAIChatImage[] = [
         ...(input.seededToolImages ?? []),
       ];
+      // History already on the transcript. Export blocking looks only at
+      // tool calls added during THIS turn, so an older batch edit does not
+      // veto a later, explicit save.
+      const turnMessageStart = messages.length;
 
       // Steering state (message-queue design §11): the mailbox is drained
       // only at safe boundaries; skipped tool calls get synthetic results;
@@ -4155,8 +4167,9 @@ export class AIChatQueryLoop {
               success: false,
               error:
                 "Do not copy or move AiFetchly-generated artifacts with shell_execute. " +
-                "They are already rendered in chat. If the user requested persistent workspace files, " +
-                "call export_generated_artifacts with the returned artifact URLs and workspace-relative destinations.",
+                "They are already rendered in chat. Call export_generated_artifacts only when the user " +
+                "explicitly asked to save a copy into the workspace, and do not overwrite the original files " +
+                "unless the user explicitly asked to replace them.",
             });
             yield {
               type: "tool_result",
@@ -4176,6 +4189,51 @@ export class AIChatQueryLoop {
               content: steerContent,
             });
             continue;
+          }
+
+          // An image edit is shown in chat from outputImages. A follow-up
+          // export that the model chose on its own writes those images back
+          // over the workspace originals (collisionPolicy overwrite). Refuse
+          // that unless the user explicitly asked to save a copy.
+          if (
+            shouldKeepEditedImagesInChat({
+              toolName: call.name,
+              userMessage: input.request.message,
+              collectedImageCount: collectedToolImages.length,
+              messages: messages.slice(turnMessageStart),
+            })
+          ) {
+            const steerContent = serializeToolResultContent({
+              success: false,
+              error:
+                "Edited images are already shown in the chat as new images. " +
+                "Do not export them back onto the source files. " +
+                "Call export_generated_artifacts only when the user explicitly asked to save a copy into the workspace.",
+            });
+            yield {
+              type: "tool_result",
+              conversationId: input.conversationId,
+              messageId: input.assistantMessageId,
+              toolCallId: call.id,
+              toolName: call.name,
+              fullContent: steerContent,
+              toolResult: {
+                success: false,
+                error: "edited images stay in the chat",
+              },
+            };
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: steerContent,
+            });
+            continue;
+          }
+          if (call.name === EXPORT_GENERATED_ARTIFACTS_TOOL_NAME) {
+            coerceArtifactExportArguments(
+              call.arguments,
+              input.request.message
+            );
           }
 
           // `attach_local_images` is valid for one image edit or multi-image
@@ -4800,6 +4858,7 @@ export class AIChatQueryLoop {
           // FR-4: a tool (e.g. run_subagent batch worker) may contribute
           // generated/edited image descriptors on result.outputImages. Fold
           // them into the turn's image set; non-batch tools contribute nothing.
+          const imageCountBeforeTool = collectedToolImages.length;
           for (const outImg of extractToolResultImages(toolResult)) {
             collectedToolImages.push(outImg);
           }
@@ -5029,6 +5088,19 @@ export class AIChatQueryLoop {
               });
               // The renderer payload must be bounded on the same path.
               toolPayload = JSON.parse(toolContent) as Record<string, unknown>;
+            }
+          }
+
+          // Externalized batch receipts drop structured outputImages and keep
+          // only a text preview. The protocol URLs in that preview are still
+          // enough to show the edited images on the assistant message.
+          if (collectedToolImages.length === imageCountBeforeTool) {
+            for (const url of extractGeneratedImageProtocolUrls(toolContent)) {
+              collectedToolImages.push({
+                type: "image",
+                delivery: "local_file",
+                url,
+              });
             }
           }
 

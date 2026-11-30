@@ -440,11 +440,13 @@ function mountSurface(
             modelValue: null,
             items: null,
             defaultModel: null,
+            reasoningEffort: null,
             disabled: null,
             loading: null,
             noModels: null,
             compact: Boolean,
           },
+          emits: ["update:modelValue", "update:reasoningEffort"],
           template: '<div data-testid="model-selector-stub" />',
         }),
         AiChatV2ToolApprovalModeSelector: defineComponent({
@@ -521,6 +523,7 @@ function mountSurface(
         "v-card-text": { template: "<div><slot /></div>" },
         "v-card-actions": { template: "<div><slot /></div>" },
         "v-text-field": true,
+        "v-select": true,
         "v-divider": true,
         "v-spacer": true,
       },
@@ -704,6 +707,56 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       conversationId: "fresh-chat",
       message: "hello from empty state",
     });
+  });
+
+  it("sends the selected thinking intensity for Auto's resolved model", async () => {
+    localStorage.setItem("ai-chat-v2-last-model", "auto");
+    localStorage.setItem("aiChatV2.showReasoning", "false");
+    getOpenAIChatModelsMock.mockResolvedValue({
+      data: [{ id: "gpt-5", supports_reasoning_effort: true }],
+      default_model: "gpt-5",
+    });
+    startChatRunMock.mockResolvedValue({
+      conversationId: "fresh-chat",
+      runId: "run-1",
+      status: "running",
+      acceptedAt: "",
+    });
+
+    const wrapper = mountSurface();
+    await flushPromises();
+    const picker = wrapper.getComponent({ name: "AiChatV2ModelSelector" });
+    expect(picker.props("reasoningEffort")).toBe("default");
+    picker.vm.$emit("update:reasoningEffort", "high");
+    await flushPromises();
+    wrapper.findComponent({ name: "AiChatV2Composer" }).vm.$emit("send", "think carefully", []);
+    await flushPromises();
+
+    expect(startChatRunMock).toHaveBeenCalledWith(expect.objectContaining({
+      model: "gpt-5",
+      reasoning: { enabled: true, effort: "high" },
+    }));
+    expect(localStorage.getItem("aiChatV2.reasoningEffort")).toBe("high");
+  });
+
+  it("omits the saved effort from requests for unsupported models", async () => {
+    localStorage.setItem("aiChatV2.reasoningEffort", "high");
+    startChatRunMock.mockResolvedValue({
+      conversationId: "fresh-chat",
+      runId: "run-1",
+      status: "running",
+      acceptedAt: "",
+    });
+    const wrapper = mountSurface();
+    await flushPromises();
+
+
+    wrapper.findComponent({ name: "AiChatV2Composer" }).vm.$emit("send", "hello", []);
+    await flushPromises();
+    expect(startChatRunMock).toHaveBeenCalledWith(expect.objectContaining({
+      model: "m1",
+      reasoning: undefined,
+    }));
   });
 
   /**

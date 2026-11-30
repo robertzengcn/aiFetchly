@@ -171,6 +171,12 @@ export function computeRequestDigestSha256(
     feed(value);
   }
 
+  // Preserve stored hashes for requests that used the model's default effort.
+  if (request.reasoning?.enabled && request.reasoning.effort) {
+    feed("reasoning-effort");
+    feed(request.reasoning.effort);
+  }
+
   return hash.digest("hex");
 }
 

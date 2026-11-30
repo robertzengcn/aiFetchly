@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { extractToolResultImages } from "@/service/toolResultImageHarvest";
+import {
+  extractGeneratedImageProtocolUrls,
+  extractToolResultImages,
+} from "@/service/toolResultImageHarvest";
 import type { OpenAIChatImage } from "@/api/aiChatApi";
 
 const img = (path: string): OpenAIChatImage => ({
@@ -67,5 +70,62 @@ describe("extractToolResultImages", () => {
     });
     expect(out).toHaveLength(1);
     expect(out[0]?.local_path).toBe("/b1.png");
+  });
+
+  it("skips an empty outputImages array and reads per-item images", () => {
+    const out = extractToolResultImages({
+      result: {
+        outputImages: [],
+        items: [
+          { outputImages: [img("/b1.png")] },
+          { outputImages: [img("/b2.png")] },
+        ],
+      },
+    });
+    expect(out.map((image) => image.local_path)).toEqual(["/b1.png", "/b2.png"]);
+  });
+
+  it("drops data-url bytes from harvested descriptors", () => {
+    const protocol =
+      "aifetchly-generated-image://local/u/agent-v2-x/agent-assistant-1/image-1.jpg";
+    const out = extractToolResultImages({
+      result: {
+        outputImages: [
+          {
+            type: "image",
+            delivery: "local_file",
+            url: protocol,
+            local_path: "/Users/me/image-1.jpg",
+            original_url: `data:image/jpeg;base64,${"A".repeat(2000)}`,
+            b64_json: "AAAA",
+            file_name: "image-1.jpg",
+          },
+        ],
+      },
+    });
+    expect(out).toEqual([
+      {
+        type: "image",
+        delivery: "local_file",
+        url: protocol,
+        local_path: "/Users/me/image-1.jpg",
+        file_name: "image-1.jpg",
+      },
+    ]);
+    expect(JSON.stringify(out)).not.toContain("data:image/");
+  });
+
+  it("reads complete protocol URLs out of a truncated receipt preview", () => {
+    const complete =
+      "aifetchly-generated-image://local/u/agent-v2-x/agent-assistant-1/image-1.jpg";
+    const text =
+      `{"preview":"${complete}","original_url":"data:image/jpeg;base64,AAAA` +
+      `… [preview truncated]`;
+    expect(extractGeneratedImageProtocolUrls(text)).toEqual([complete]);
+    expect(
+      extractGeneratedImageProtocolUrls(
+        "aifetchly-generated-image://local/u/agent-v2-x/image-1"
+      )
+    ).toEqual([]);
   });
 });

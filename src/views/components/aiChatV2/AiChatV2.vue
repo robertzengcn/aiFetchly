@@ -471,6 +471,11 @@
             :loading="availableModels.length === 0"
             class="ml-2"
           />
+          <AiChatV2ReasoningEffortSelector
+            :disabled="!supportsReasoningEffort"
+            v-model="reasoningEffort"
+            class="ml-2"
+          />
           <AiChatV2ToolApprovalModeSelector
             v-model="toolApprovalMode"
             class="ml-2"
@@ -803,6 +808,7 @@ import AiChatV2QueuedMessages from "./AiChatV2QueuedMessages.vue";
 import AiChatV2Composer from "./AiChatV2Composer.vue";
 import AiChatV2ModeSelector from "./AiChatV2ModeSelector.vue";
 import AiChatV2ModelSelector from "./AiChatV2ModelSelector.vue";
+import AiChatV2ReasoningEffortSelector from "./AiChatV2ReasoningEffortSelector.vue";
 import AiChatV2ToolApprovalModeSelector from "./AiChatV2ToolApprovalModeSelector.vue";
 import AiChatV2QuestionCard from "./AiChatV2QuestionCard.vue";
 import ManagedBrowserSessionCard from "./ManagedBrowserSessionCard.vue";
@@ -911,6 +917,7 @@ import { isPlanStateActive } from "./planStateUtil";
 import {
   AI_CHAT_REASONING_VISIBILITY_CHANGED_EVENT,
   readAiChatReasoningVisible,
+  useChatReasoningEffort,
   type AiChatReasoningVisibilityChangedDetail,
 } from "@/views/utils/aiChatReasoningPreference";
 import {
@@ -3314,6 +3321,11 @@ const resolveModelForRequest = (): string | undefined => {
   }
   return defaultModelId.value;
 };
+const {
+  effort: reasoningEffort,
+  supportsEffort: supportsReasoningEffort,
+  reasoning: requestReasoning,
+} = useChatReasoningEffort(availableModels, resolveModelForRequest);
 
 // Persist the user's model choice so it survives app restarts.
 watch(selectedModel, (val) => {
@@ -5622,9 +5634,8 @@ const onSend = async (
       pastedContents: options?.pastedContents,
       toolApprovalMode: toolApprovalMode.value,
       showReasoning: showReasoning.value,
-      reasoning: showReasoning.value
-        ? { enabled: true, summary: "auto" }
-        : undefined,
+      reasoning: requestReasoning.value ??
+        (showReasoning.value ? { enabled: true, summary: "auto" } : undefined),
       generatedImageReferences:
         effectiveGeneratedImageRefs.length > 0
           ? [...effectiveGeneratedImageRefs]

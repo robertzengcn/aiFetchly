@@ -269,6 +269,7 @@
       <template #controls>
         <AiChatV2ModelSelector
           v-model="selectedModel"
+          v-model:reasoning-effort="reasoningEffort"
           compact
           :items="availableModels"
           :default-model="defaultModelId"
@@ -702,6 +703,7 @@ import {
 import type { AIChatPlanContinuationRecoveryView } from "@/entityTypes/aiChatPlanTypes";
 import {
   readAiChatReasoningVisible,
+  useChatReasoningEffort,
   AI_CHAT_REASONING_VISIBILITY_CHANGED_EVENT,
   type AiChatReasoningVisibilityChangedDetail,
 } from "@/views/utils/aiChatReasoningPreference";
@@ -1966,6 +1968,15 @@ const LAST_MODEL_STORAGE_KEY = "ai-chat-v2-last-model";
 const selectedModel = ref<string | undefined>(undefined);
 const availableModels = ref<OpenAIModel[]>([]);
 const defaultModelId = ref<string | undefined>(undefined);
+const requestModel = computed((): string | undefined =>
+  selectedModel.value && selectedModel.value !== "auto"
+    ? selectedModel.value
+    : defaultModelId.value
+);
+const {
+  effort: reasoningEffort,
+  reasoning: requestReasoning,
+} = useChatReasoningEffort(availableModels, () => requestModel.value);
 const modelContextWindows = ref<Map<string, number>>(new Map());
 const toolApprovalMode = ref<ChatToolApprovalMode>("ask_for_approval");
 /**
@@ -2042,18 +2053,19 @@ async function loadModels(): Promise<void> {
       const saved = localStorage.getItem(LAST_MODEL_STORAGE_KEY) ?? undefined;
       // Preserve the user's chosen model if still present in the refreshed catalog.
       const currentValid =
-        selectedModel.value && validModels.some((m) => m.id === selectedModel.value);
+        selectedModel.value === "auto" ||
+        validModels.some((m) => m.id === selectedModel.value);
       const usable =
         currentValid
           ? selectedModel.value
-          : saved && validModels.some((m) => m.id === saved)
+          : saved === "auto" || validModels.some((m) => m.id === saved)
             ? saved
             : defaultModelId.value ?? validModels[0]?.id;
       selectedModel.value = usable;
       // R8 P2-11 (FR-REC-005): publish to the shared store so the Context
       // inspector (app-shell mount, no surface props) resolves the SAME
       // denominator as this badge.
-      chatModelsStore.publishModelCatalog(map, usable, resp?.default_model);
+      chatModelsStore.publishModelCatalog(map, requestModel.value, resp?.default_model);
     } catch {
       // Model list unavailable — "Auto" fallback; sending still works.
     } finally {
@@ -2077,7 +2089,7 @@ const contextPercent = computed(() =>
     modelContextWindows: modelContextWindows.value,
     lastTotalTokens: contextUsedTokens.value,
     streamingEstimatedTokens: 0,
-    model: selectedModel.value ?? defaultModelId.value,
+    model: requestModel.value,
   })
 );
 
@@ -2087,7 +2099,7 @@ const contextPercent = computed(() =>
 watch(
   () => selectedModel.value,
   (next) => {
-    chatModelsStore.setSelectedModelId(next);
+    chatModelsStore.setSelectedModelId(requestModel.value);
     if (typeof next === "string" && next.length > 0) {
       try {
         localStorage.setItem(LAST_MODEL_STORAGE_KEY, next);
@@ -2490,7 +2502,8 @@ async function performOrdinarySend(
     // B15: typed queue denials (e.g. full queue) surface localized
     // actionable copy; the draft stays for retry either way.
     localizeError: (raw) => localizeWorkspaceError(raw, (key) => t(key)).text,
-    model: selectedModel.value,
+    model: requestModel.value,
+    reasoning: requestReasoning.value,
     // A command-derived turn (goal plan prompt) overrides the surface mode.
     mode: options?.modeOverride ?? "chat",
     toolApprovalMode: toolApprovalMode.value,

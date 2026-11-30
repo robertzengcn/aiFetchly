@@ -2898,6 +2898,14 @@ export default {
     ai_disabled:
       "La funcionalidad de IA solo está disponible para suscriptores.",
     model_unavailable: "El modelo seleccionado no está disponible.",
+    reasoning_effort: {
+      label: "Intensidad de razonamiento",
+      unavailable: "Elige un modelo que permita ajustar la intensidad de razonamiento.",
+      default: "Predeterminado del modelo",
+      low: "Baja",
+      medium: "Media",
+      high: "Alta",
+    },
     model_selector_label: "Modelo",
     model_loading: "Cargando modelos…",
     model_none_available: "No hay modelos disponibles",
