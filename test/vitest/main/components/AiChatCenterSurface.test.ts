@@ -1938,6 +1938,10 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       });
       const notice = wrapper.get('[data-testid="workspace-genimg-notice"]');
       expect(notice.text()).toContain("image-1.png");
+      const toast = wrapper.get('[data-testid="workspace-genimg-toast"]');
+      expect(toast.text()).toContain("image-1.png");
+      expect(toast.attributes("data-tone")).toBe("success");
+      expect(toast.attributes("data-timeout")).toBe("2800");
     });
 
     it("saves every generated image from one save-all action", async () => {
@@ -1966,6 +1970,10 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       });
       const notice = wrapper.get('[data-testid="workspace-genimg-notice"]');
       expect(notice.text()).toContain("Saved 2 images to your workspace.");
+      const toast = wrapper.get('[data-testid="workspace-genimg-toast"]');
+      expect(toast.text()).toContain("Saved 2 images to your workspace.");
+      expect(toast.attributes("data-tone")).toBe("success");
+      expect(toast.attributes("data-timeout")).toBe("2800");
     });
 
     it("opens workspace setup for an export without changing the active control (FR-INT-002)", async () => {

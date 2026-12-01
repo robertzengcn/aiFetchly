@@ -437,25 +437,6 @@
               </button>
               <button
                 type="button"
-                class="v2-message__edit-image-btn v2-message__image-action-btn"
-                :aria-label="editImageLabel"
-                @click="emitEditGeneratedImage(image)"
-              >
-                <v-icon
-                  icon="mdi-image-edit-outline"
-                  size="16"
-                  aria-hidden="true"
-                />
-                <v-tooltip
-                  activator="parent"
-                  location="top"
-                  :open-delay="250"
-                  :text="editImageLabel"
-                  content-class="v2-message__image-tip"
-                />
-              </button>
-              <button
-                type="button"
                 class="v2-message__save-image-btn v2-message__image-action-btn"
                 :aria-label="saveImageLabel"
                 @click="emitSaveGeneratedImage(image)"
@@ -919,9 +900,6 @@ const useAsReferenceLabel = computed(
   (): string =>
     t("aiChatV2.generatedImageRefs.useAsReference") || "Use as reference"
 );
-const editImageLabel = computed(
-  (): string => t("aiChatV2.generatedImageRefs.edit") || "Edit"
-);
 const saveImageLabel = computed(
   (): string =>
     t("aiChatV2.generatedImageRefs.saveToWorkspace") || "Save to workspace"
@@ -955,13 +933,6 @@ const generatedImages = computed<RenderableGeneratedImage[]>(() => {
 
 function emitUseGeneratedImage(image: RenderableGeneratedImage): void {
   emit("use-generated-image", {
-    messageId: image.messageId,
-    imageIndex: image.imageIndex,
-  });
-}
-
-function emitEditGeneratedImage(image: RenderableGeneratedImage): void {
-  emit("edit-generated-image", {
     messageId: image.messageId,
     imageIndex: image.imageIndex,
   });

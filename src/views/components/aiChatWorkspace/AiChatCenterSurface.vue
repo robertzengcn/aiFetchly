@@ -385,16 +385,25 @@
       </v-btn>
     </div>
 
-    <!-- Generated-image reference notice (over-limit preflight abort). -->
+    <!-- Generated-image notice. The inline line stays for preflight errors;
+         save outcomes also raise the brief toast below, because this line
+         sits under the composer and the shell clips overflow. -->
     <div
       v-if="shownImageNotice !== null"
       class="chat-center__genimg-notice"
       role="alert"
       data-testid="workspace-genimg-notice"
     >
-      <v-icon size="x-small" color="warning" class="mr-1">
-        mdi-image-off-outline
-      </v-icon>
+      <v-icon
+        size="x-small"
+        class="mr-1"
+        :color="shownImageNoticeTone === 'success' ? 'success' : 'warning'"
+        :icon="
+          shownImageNoticeTone === 'success'
+            ? 'mdi-check-circle-outline'
+            : 'mdi-image-off-outline'
+        "
+      />
       <span class="chat-center__genimg-notice-text">
         {{ shownImageNotice }}
       </span>
@@ -409,6 +418,18 @@
         {{ t("common.close") || "Close" }}
       </v-btn>
     </div>
+
+    <v-snackbar
+      v-model="imageSaveToastOpen"
+      :timeout="IMAGE_SAVE_TOAST_MS"
+      location="bottom"
+      :color="imageSaveToastTone"
+      data-testid="workspace-genimg-toast"
+      :data-timeout="IMAGE_SAVE_TOAST_MS"
+      :data-tone="imageSaveToastTone"
+    >
+      {{ imageSaveToastText }}
+    </v-snackbar>
 
     <!-- Spoken-response preference save failure (FR-VOICE-004): recoverable,
          localized, with a retry — the raw IPC error never renders. -->
@@ -1698,16 +1719,51 @@ function enqueuePendingImageExport(
  * to A surfaces the queued outcome exactly where it was earned
  * (FR-IMG-013/015, FR-SUB-007, FR-LIF-002).
  */
-const deferredImageNotices = ref<Map<string, string>>(new Map());
+type GeneratedImageNoticeTone = "success" | "warning";
+
+interface DeferredGeneratedImageNotice {
+  message: string;
+  tone: GeneratedImageNoticeTone;
+}
+
+const deferredImageNotices = ref<Map<string, DeferredGeneratedImageNotice>>(
+  new Map()
+);
+
+/** Brief overlay so a save result is visible even when the inline line is clipped. */
+const IMAGE_SAVE_TOAST_MS = 2800;
+const imageSaveToastOpen = ref(false);
+const imageSaveToastText = ref("");
+const imageSaveToastTone = ref<GeneratedImageNoticeTone>("success");
+let imageSaveToastAlive = true;
+
+function presentImageSaveToast(
+  message: string,
+  tone: GeneratedImageNoticeTone,
+  conversation: string
+): void {
+  imageSaveToastText.value = message;
+  imageSaveToastTone.value = tone;
+  imageSaveToastOpen.value = false;
+  void nextTick(() => {
+    if (!imageSaveToastAlive) return;
+    if (conversationId.value !== conversation) return;
+    imageSaveToastOpen.value = true;
+  });
+}
 
 function queueDeferredImageNotice(
   conversation: string,
-  message: string
+  message: string,
+  tone: GeneratedImageNoticeTone = "warning"
 ): void {
   deferredImageNotices.value = new Map(deferredImageNotices.value).set(
     conversation,
-    message
+    { message, tone }
   );
+  if (conversationId.value === conversation) {
+    presentImageSaveToast(message, tone, conversation);
+  }
 }
 
 /**
@@ -1718,11 +1774,20 @@ function queueDeferredImageNotice(
 const shownImageNotice = computed<string | null>(() => {
   const id = conversationId.value;
   if (!id) return generatedImageNotice.value;
-  return deferredImageNotices.value.get(id) ?? generatedImageNotice.value;
+  return (
+    deferredImageNotices.value.get(id)?.message ?? generatedImageNotice.value
+  );
+});
+
+const shownImageNoticeTone = computed<GeneratedImageNoticeTone>(() => {
+  const id = conversationId.value;
+  if (!id) return "warning";
+  return deferredImageNotices.value.get(id)?.tone ?? "warning";
 });
 
 /** Clear what the current conversation displays (tray action or dismiss). */
 function clearImageNotice(): void {
+  imageSaveToastOpen.value = false;
   generatedImageNotice.value = null;
   const id = conversationId.value;
   if (!id) return;
@@ -1730,6 +1795,19 @@ function clearImageNotice(): void {
   next.delete(id);
   deferredImageNotices.value = next;
 }
+
+watch(conversationId, (id) => {
+  if (!id) {
+    imageSaveToastOpen.value = false;
+    return;
+  }
+  const notice = deferredImageNotices.value.get(id);
+  if (!notice) {
+    imageSaveToastOpen.value = false;
+    return;
+  }
+  presentImageSaveToast(notice.message, notice.tone, id);
+});
 
 /**
  * R08: conversations with a pending export setup while another chat is
@@ -1809,7 +1887,8 @@ async function attemptGeneratedImageExport(
       conversation,
       t("aiChatV2.artifactExport.savedToWorkspace", {
         fileName: result.fileName ?? "",
-      }) || `Saved ${result.fileName ?? ""} to your workspace.`
+      }) || `Saved ${result.fileName ?? ""} to your workspace.`,
+      "success"
     );
   } catch (err) {
     queueDeferredImageNotice(
@@ -1911,7 +1990,8 @@ async function onSaveAllGeneratedImages(
       queueDeferredImageNotice(
         conversation,
         t("aiChatV2.artifactExport.savedAllToWorkspace", { count: saved }) ||
-          `Saved ${saved} images to your workspace.`
+          `Saved ${saved} images to your workspace.`,
+        "success"
       );
       return;
     }
@@ -3842,6 +3922,7 @@ onMounted(async () => {
  * surface itself (the composable's onScopeDispose handles it).
  */
 onUnmounted(() => {
+  imageSaveToastAlive = false;
   deliveredRowsUnsubscribe?.();
   deliveredRowsUnsubscribe = null;
   window.removeEventListener(
@@ -4027,6 +4108,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 4px 12px 8px;
   font-size: 12px;
   color: rgba(var(--v-theme-on-surface), 0.8);

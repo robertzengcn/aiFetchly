@@ -1216,7 +1216,7 @@ describe("AiChatWorkspaceTranscript generated-image reference forwarding", () =>
     ]);
   });
 
-  it("forwards edit-generated-image from the tile button as an opaque reference", async () => {
+  it("keeps use-as-reference and does not render a separate edit button", async () => {
     const message = generatedImageMessage();
     const wrapper = mount(AiChatWorkspaceTranscript, {
       props: {
@@ -1228,12 +1228,11 @@ describe("AiChatWorkspaceTranscript generated-image reference forwarding", () =>
     });
     await flushPromises();
 
-    const editButton = wrapper.find(".v2-message__edit-image-btn");
-    expect(editButton.exists()).toBe(true);
-    await editButton.trigger("click");
+    expect(wrapper.find(".v2-message__edit-image-btn").exists()).toBe(false);
+    const useButton = wrapper.get(".v2-message__use-reference-btn");
+    await useButton.trigger("click");
 
-    const events = wrapper.emitted("edit-generated-image");
-    expect(events).toBeTruthy();
+    const events = wrapper.emitted("use-generated-image");
     expect(events?.[0]?.[0]).toEqual({
       messageId: message.id,
       imageIndex: 0,
