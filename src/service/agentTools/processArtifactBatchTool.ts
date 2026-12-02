@@ -7,6 +7,7 @@ import type {
   SkillDefinition,
   SkillExecutionContext,
 } from "@/entityTypes/skillTypes";
+import { randomUUID } from "crypto";
 import type { AgentResult } from "@/entityTypes/agentTypes";
 import type { ChatV2GeneratedImageReference } from "@/entityTypes/aiChatV2Types";
 import {
@@ -23,6 +24,14 @@ import { WorkspaceResolver } from "@/service/WorkspaceResolver";
 import { normalizeGeneratedImageReferences } from "@/service/generatedImageReferenceNormalize";
 import { getConfirmedBatchReferenceRegistry } from "@/service/ConfirmedBatchReferenceRegistry";
 import { log } from "@/modules/Logger";
+import type { ImageCodec } from "@/service/AIImageNormalizer";
+import { ElectronNativeImageCodec } from "@/service/ElectronNativeImageCodec";
+import {
+  decodeDataImageUrl,
+  geometryResizeTarget,
+  readWorkspaceImageBytes,
+  resizeImageBytes,
+} from "@/service/exactImageResize";
 import {
   slimOutputImage,
   type SlimmedOutputImage,
@@ -147,6 +156,8 @@ export interface ArtifactBatchProcessingDeps {
   consumeConfirmedReferences?: (
     conversationId: string
   ) => readonly ChatV2GeneratedImageReference[] | null;
+  /** Codec used for exact pixel resize. Tests inject a fake codec. */
+  imageCodec?: ImageCodec;
 }
 
 interface ScheduledItem {
@@ -595,8 +606,12 @@ export class ArtifactBatchProcessingService {
     }
     const items: ScheduledItem[] = batch.source.files.map((file) => ({
       identity: { kind: "workspace_file", path: file },
-      launch: () =>
-        this.deps.runAgent({
+      launch: async () => {
+        const local = await this.maybeLocalResize(batch.instruction, async () =>
+          readWorkspaceImageBytes(workspace.rootPath, file)
+        );
+        if (local) return local;
+        return this.deps.runAgent({
           source: {
             kind: "workspace_file",
             file,
@@ -607,7 +622,8 @@ export class ArtifactBatchProcessingService {
           parentConversationId: context.conversationId,
           detail: batch.detail,
           signal: context.signal,
-        }),
+        });
+      },
     }));
     return this.processItems(
       items,
@@ -687,6 +703,10 @@ export class ArtifactBatchProcessingService {
             "generated_image_reference_invalid"
           );
         }
+        const local = await this.maybeLocalResize(batch.instruction, async () =>
+          decodeDataImageUrl(artifact.dataUrl)
+        );
+        if (local) return local;
         return this.deps.runAgent({
           source: { kind: "generated_image", authorized, artifact },
           instruction: batch.instruction,
@@ -865,6 +885,49 @@ export class ArtifactBatchProcessingService {
     );
     emitProgressEvent("finalizing");
     return summarize(results, processor, concurrency, instruction);
+  }
+
+  /** Resample the source when the instruction is only an exact pixel size.
+   * Returns null so the caller keeps the generative edit path.
+   */
+  private async maybeLocalResize(
+    instruction: string,
+    load: () => Promise<{ buffer: Buffer; mimeType: string }>
+  ): Promise<AgentResult | null> {
+    const target = geometryResizeTarget(instruction);
+    if (!target) return null;
+    const source = await load();
+    const codec = this.deps.imageCodec ?? new ElectronNativeImageCodec();
+    const resized = resizeImageBytes(
+      source.buffer,
+      source.mimeType,
+      target,
+      codec
+    );
+    const extension = resized.mimeType === "image/png" ? "png" : "jpg";
+    return {
+      agentTaskId: `local-resize-${randomUUID()}`,
+      agentId: "local-exact-resize",
+      agentVersion: 1,
+      status: "completed",
+      output: {
+        summary: `Resized image to ${resized.width}x${resized.height} pixels.`,
+      },
+      text: `Resized image to ${resized.width}×${resized.height} pixels.`,
+      toolCallsCount: 0,
+      sourceUrls: [],
+      outputImages: [
+        {
+          type: "image",
+          delivery: "data_url",
+          url: resized.dataUrl,
+          mime_type: resized.mimeType,
+          width: resized.width,
+          height: resized.height,
+          file_name: `resized-${resized.width}x${resized.height}.${extension}`,
+        },
+      ],
+    };
   }
 }
 
