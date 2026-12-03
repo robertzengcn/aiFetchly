@@ -91,7 +91,7 @@
         :messages="[...selectedStore.messages]"
         :active-assistant-message-id="selectedStore.activeAssistantMessageId"
         :stream-status="streamStatusForMessages"
-        :is-remote-working="selectedStore.runtimeStatus === 'running' || selectedStore.streamStatus === 'streaming'"
+        :is-remote-working="selectedStore.runtimeStatus === 'running' || selectedStore.runtimeStatus === 'queued' || selectedStore.streamStatus === 'streaming'"
         :error-message="localizedBannerError ?? undefined"
         :show-reasoning="showReasoning"
         :plan-submit-error="planSubmitError"
@@ -945,7 +945,12 @@ const streamStatusForMessages = computed<
   if (selectedStore.streamStatus === "streaming") return "streaming";
   if (selectedStore.streamStatus === "error") return "error";
   if (selectedStore.streamStatus === "cancelled") return "cancelled";
-  if (selectedStore.runtimeStatus === "running") return "streaming";
+  if (
+    selectedStore.runtimeStatus === "running" ||
+    selectedStore.runtimeStatus === "queued"
+  ) {
+    return "streaming";
+  }
   return "idle";
 });
 

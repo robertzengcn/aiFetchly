@@ -1,5 +1,6 @@
 import { computed, markRaw, ref } from "vue";
 import { defineStore } from "pinia";
+import { usePendingMessagesStore } from "@/views/store/pendingMessages";
 import { MessageType } from "@/entityTypes/commonType";
 import type { ChatV2MessageView } from "@/entityTypes/aiChatV2Types";
 import type { AIChatPendingMessageEvent } from "@/entityTypes/aiChatV2Types";
@@ -731,14 +732,43 @@ export const useSelectedConversationStore = defineStore(
      *              ordered fallback (R2 N04 behavior).
      */
     function handleSummaryFact(event: ConversationSummaryEvent): void {
-      if (!event.runId) return;
       if (event.runOwner && event.runOwner !== "interactive") return;
-      if (!isLedgerRelevantReason(event.reason)) return;
-      tryBindSummaryFact(event.conversationId, {
-        runId: event.runId,
-        reason: event.reason,
-        sourceRunId: event.sourceRunId,
-      });
+      if (event.runId && isLedgerRelevantReason(event.reason)) {
+        tryBindSummaryFact(event.conversationId, {
+          runId: event.runId,
+          reason: event.reason,
+          sourceRunId: event.sourceRunId,
+        });
+      }
+      if (
+        event.conversationId === workspaceStore.selectedConversationId &&
+        !deferDetailEventsDuringSelection &&
+        (event.reason === "run_completed" ||
+          event.reason === "run_failed" ||
+          event.reason === "run_cancelled" ||
+          event.reason === "run_interrupted")
+      ) {
+        const currentState = presenter.getState();
+        const matchesActiveRun =
+          Boolean(event.runId) && currentState.activeRunId === event.runId;
+        const clearsQueued =
+          currentState.runtimeStatus === "queued" &&
+          !usePendingMessagesStore()
+            .rowsFor(event.conversationId)
+            .some(
+              (row) => row.status === "queued" || row.status === "dispatching"
+            );
+        if (
+          currentState.streamStatus !== "streaming" &&
+          (clearsQueued || matchesActiveRun)
+        ) {
+          presenter.hydrateRuntime({
+            runtimeStatus: event.runtimeStatus,
+            activeRunId: null,
+          });
+          syncFromPresenter();
+        }
+      }
     }
 
     /** Only these summary reasons participate in run-identity binding. */
