@@ -1222,7 +1222,7 @@ export class AIChatTurnQueueService {
             sourceRunId: `pending-${row.pendingMessageId}`,
           }
         : undefined;
-      const terminalGate = new AIChatTerminalGate(
+      const terminalGate = new PreStartAwareTerminalGate(
         this.deps.streamSinkFactory(streamIdentity)
       );
       let dispatchCaughtError: { code?: string; summary?: string } | null =
@@ -1281,6 +1281,12 @@ export class AIChatTurnQueueService {
               persistErr
             );
           });
+        terminalGate.emitFallbackErrorIfMissing(
+          conversationId,
+          assistantMessageId,
+          safeErr,
+          code
+        );
         terminal = {
           type: "failed",
           conversationId,
@@ -1557,5 +1563,42 @@ export class AIChatTurnQueueService {
     row: Parameters<AIChatPendingMessageModule["toView"]>[0]
   ): AIChatPendingMessageView {
     return this.deps.pendingModule.toView(row);
+  }
+}
+
+/** Terminal gate that emits a fallback error event if dispatch throws before any terminal event. */
+class PreStartAwareTerminalGate extends AIChatTerminalGate {
+  private terminalSeen = false;
+
+  override emit(event: AIChatQueryEvent): void {
+    if (
+      event.type === "complete" ||
+      event.type === "cancelled" ||
+      event.type === "error"
+    ) {
+      this.terminalSeen = true;
+    }
+    super.emit(event);
+  }
+
+  override drop(): void {
+    this.terminalSeen = true;
+    super.drop();
+  }
+
+  emitFallbackErrorIfMissing(
+    conversationId: string,
+    assistantMessageId: string,
+    errorMessage: string,
+    errorCode?: string | null
+  ): void {
+    if (this.terminalSeen) return;
+    this.emit({
+      type: "error",
+      conversationId,
+      messageId: assistantMessageId,
+      errorMessage,
+      ...(errorCode ? { errorCode } : {}),
+    });
   }
 }
