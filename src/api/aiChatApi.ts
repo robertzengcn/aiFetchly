@@ -3333,9 +3333,8 @@ export class AiChatApi {
             return { index, delta: {}, finish_reason: null };
           }
           const choiceIndex = this.getNumberField(choice, "index") ?? index;
-          const finishReason =
-            this.getStringField(choice, "finish_reason") ?? null;
           const delta = choice.delta;
+          const finishReason = this.resolveStreamChoiceFinishReason(choice, delta);
           if (this.isRecord(delta)) {
             return {
               index: choiceIndex,
@@ -3393,7 +3392,7 @@ export class AiChatApi {
       if (usage) {
         chunk.usage = usage;
       }
-      return chunk;
+      return this.attachStreamChunkError(chunk, payload);
     }
 
     // When stream_options.include_usage is true, the server emits a final
@@ -3894,5 +3893,42 @@ export class AiChatApi {
     }
     this._debugLogRequest("/api/ai/v1/rerank", data);
     return this._httpClient.postJson("/api/ai/v1/rerank", data);
+  }
+
+  /** Extract finish_reason from choice or nested delta for providers like Bifrost. */
+  private resolveStreamChoiceFinishReason(
+    choice: Record<string, unknown>,
+    delta: unknown
+  ): string | null {
+    return (
+      this.getStringField(choice, "finish_reason") ??
+      (this.isRecord(delta)
+        ? this.getStringField(delta, "finish_reason")
+        : undefined) ??
+      null
+    );
+  }
+
+  /** Attach top-level stream error payload to normalized chunk when present. */
+  private attachStreamChunkError(
+    chunk: OpenAIChatCompletionChunk,
+    payload: Record<string, unknown>
+  ): OpenAIChatCompletionChunk {
+    const raw = payload.error;
+    if (!this.isRecord(raw)) {
+      return chunk;
+    }
+    const message = this.getStringField(raw, "message");
+    const type = this.getStringField(raw, "type");
+    const code = this.getStringField(raw, "code");
+    if (!message && !type && !code) {
+      return chunk;
+    }
+    chunk.error = {
+      message: message ?? "AI server error",
+      ...(type ? { type } : {}),
+      ...(code ? { code } : {}),
+    };
+    return chunk;
   }
 }
