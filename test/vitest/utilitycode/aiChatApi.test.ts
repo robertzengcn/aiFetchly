@@ -805,6 +805,40 @@ describe("AiChatApi - OpenAI compatibility fallback", () => {
     });
   });
 
+  it("offers thinking intensity only for hosted models with an effort adapter", async () => {
+    mockGetShared.mockResolvedValueOnce({
+      object: "list",
+      data: [
+        { id: "gpt-5", owned_by: "openai", supports_reasoning: true },
+        { id: "o3", owned_by: "openai", supports_reasoning: false },
+        { id: "deepseek-reasoner", owned_by: "deepseek", supports_reasoning: true },
+        { id: "claude-sonnet", owned_by: "anthropic", supports_reasoning: true },
+      ],
+    });
+
+    const { data } = await api.listOpenAIModels();
+
+    expect(data.map((model) => model.supports_reasoning_effort)).toEqual([
+      true, false, false, false,
+    ]);
+  });
+
+  it("honors the hosted catalog's effort capability and default model", async () => {
+    mockGetShared.mockResolvedValueOnce({
+      object: "list",
+      default_model: "gateway-reasoning",
+      data: [
+        { id: "gateway-reasoning", owned_by: "custom", supports_reasoning_effort: true },
+        { id: "gpt-5", owned_by: "openai", supports_reasoning_effort: false },
+      ],
+    });
+
+    const result = await api.listOpenAIModels();
+
+    expect(result.default_model).toBe("gateway-reasoning");
+    expect(result.data.map((model) => model.supports_reasoning_effort)).toEqual([true, false]);
+  });
+
   it("preserves small_model capability metadata on an OpenAI-shaped response", async () => {
     mockGetShared.mockResolvedValueOnce({
       object: "list",
@@ -1549,6 +1583,42 @@ describe("AiChatApi - OpenAI compatibility fallback", () => {
       expect.objectContaining({
         stream: true,
         reasoning: { enabled: true, summary: "auto" },
+      }),
+      {}
+    );
+  });
+
+  it("sends selected thinking intensity through the marketing chat endpoint", async () => {
+    const encoder = new TextEncoder();
+    mockPostStreamShared.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }
+      )
+    );
+
+    await api.openAIChatCompletionStream(
+      {
+        model: "gpt-5",
+        messages: [{ role: "user", content: "Hi" }],
+        reasoning: { enabled: true, effort: "high" },
+      },
+      () => undefined
+    );
+
+    expect(mockPostStreamShared).toHaveBeenCalledWith(
+      "/api/ai/v1/chat/completions",
+      expect.objectContaining({
+        stream: true,
+        reasoning: { enabled: true, effort: "high" },
       }),
       {}
     );

@@ -1,3 +1,6 @@
+import fs from "fs/promises";
+import os from "os";
+import path from "path";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenAIChatImage } from "@/api/aiChatApi";
 import type { AgentResult } from "@/entityTypes/agentTypes";
@@ -838,6 +841,16 @@ describe("ArtifactBatchProcessingService generated-image sources", () => {
       throw new Error("workspace items must carry outputFilePaths");
     }
     expect(result.items[0].outputFilePaths).toEqual(["/generated/a.jpg.png"]);
+    expect(result.items[0].outputImages).toEqual([
+      {
+        url: "aifetchly-generated-image://local/a.jpg.png",
+        delivery: "local_file",
+      },
+    ]);
+    const serializedImages = JSON.stringify(result.outputImages);
+    expect(serializedImages).not.toContain("local_path");
+    expect(serializedImages).not.toContain("original_url");
+    expect(serializedImages).not.toContain("data:image/");
   });
 
   it("normalizeToolResult spread of a sanitized generated payload stays clean", async () => {
@@ -890,6 +903,111 @@ describe("ArtifactBatchProcessingService generated-image sources", () => {
     expect(serialized).not.toContain("original_url");
     expect(serialized).not.toContain("app-store");
     expect(normalized.success).toBe(true);
+  });
+
+  it("resizes a generated image locally and does not call the image model", async () => {
+    const harness = generatedDeps();
+    const service = new ArtifactBatchProcessingService({
+      ...harness.deps,
+      imageCodec: {
+        decode: () => ({
+          width: 320,
+          height: 180,
+          hasAlpha: false,
+          resize(width: number, height: number) {
+            return {
+              width,
+              height,
+              hasAlpha: false,
+              resize: this.resize,
+              toPng: () => Buffer.from(`png:${width}x${height}`),
+              toJpeg: () => Buffer.from(`jpg:${width}x${height}`),
+            };
+          },
+          toPng: () => Buffer.from("png:source"),
+          toJpeg: () => Buffer.from("jpg:source"),
+        }),
+      },
+    });
+
+    const response = await service.execute(
+      {
+        generatedImageReferences: [{ messageId: "m1", imageIndex: 0 }],
+        instruction:
+          "Resize this image to exactly 90x90 pixels. Keep the subject and red background unchanged, maintaining the full composition scaled down to the new dimensions.",
+      },
+      context()
+    );
+
+    expect(harness.runAgent).not.toHaveBeenCalled();
+    expect(response.success).toBe(true);
+    const result = response.result as ArtifactBatchResult;
+    const output = result.outputImages?.[0] as {
+      url?: string;
+      width?: number;
+      height?: number;
+      local_path?: string;
+    };
+    expect(output.width).toBe(90);
+    expect(output.height).toBe(90);
+    expect(output.local_path).toBeUndefined();
+    const payload = output.url?.split(",")[1] ?? "";
+    expect(Buffer.from(payload, "base64").toString()).toBe("png:90x90");
+  });
+
+  it("resizes a workspace image locally and does not call the image model", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "exact-resize-"));
+    try {
+      await fs.writeFile(
+        path.join(root, "photo.jpg"),
+        Buffer.from("not-a-real-jpeg")
+      );
+      const runAgent = vi.fn();
+      const service = new ArtifactBatchProcessingService({
+        resolveWorkspace: vi.fn(async () => ({ rootPath: root })),
+        runAgent,
+        imageCodec: {
+          decode: () => ({
+            width: 320,
+            height: 180,
+            hasAlpha: false,
+            resize(width: number, height: number) {
+              return {
+                width,
+                height,
+                hasAlpha: false,
+                resize: this.resize,
+                toPng: () => Buffer.from(`png:${width}x${height}`),
+                toJpeg: () => Buffer.from(`jpg:${width}x${height}`),
+              };
+            },
+            toPng: () => Buffer.from("png:source"),
+            toJpeg: () => Buffer.from("jpg:source"),
+          }),
+        },
+      });
+
+      const response = await service.execute(
+        {
+          files: ["photo.jpg"],
+          instruction: "please update image size to 90*90",
+        },
+        context()
+      );
+
+      expect(runAgent).not.toHaveBeenCalled();
+      expect(response.success).toBe(true);
+      const result = response.result as ArtifactBatchResult;
+      const output = result.outputImages?.[0] as {
+        width?: number;
+        url?: string;
+      };
+      expect(output.width).toBe(90);
+      const payload = output.url?.split(",")[1] ?? "";
+      expect(Buffer.from(payload, "base64").toString()).toBe("jpg:90x90");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });
 

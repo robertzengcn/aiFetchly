@@ -142,5 +142,36 @@ Both have **Patched: None** on the advisory — the vulnerable version *is* the 
 - Code scanning: 0 open alerts.
 - Secret scanning: 0 open alerts.
 
+---
+
+## Round 6 — 2026-12-02 (4 open Dependabot alerts: glob, minimatch, tar, http-proxy-middleware)
+
+**Source:** `gh api graphql` `vulnerabilityAlerts(states: OPEN)` on `robertzengcn/aiFetchly`. Code scanning open alerts: 0. Code Quality findings API returned 404 (not configured on this repository).
+
+### Fixed (compatible version bumps via `package.json` resolutions)
+
+| Package | From | To | Advisory | Mechanism |
+|---|---|---|---|---|
+| `glob` | 14.0.3 | 14.0.7 | GHSA-qxr8-q827-836c (#357: ignore patterns omit `braceExpandMax`, so a payload rejected as a pattern still burns CPU as an ignore) | Raised the existing scoped pins (`@rollup/plugin-commonjs`, `js-beautify`, `typeorm`) from `^14.0.2` to `^14.0.7`. Glob 7.x and 8.x stay on their own lines. |
+| `minimatch` | 11.0.4 and 11.0.5 | 11.0.10 | GHSA-cf2h-pxjq-68xw (#359: quadratic compile time for long wildcard patterns) | Raised every minimatch 11 resolution and the direct devDependency to `^11.0.10`, including the copies pulled in by glob 14 and `@types/minimatch`. `@electron/asar` stays on minimatch `^3.1.4` (installed 3.1.5). minimatch 5.1.9 is unchanged. |
+| `http-proxy-middleware` | 2.0.10 | 2.0.12 | GHSA-vp89-2qrg-8fwc (#361: `fixRequestBody` can smuggle a second request when it runs before the body arrives) | Added `"http-proxy-middleware": "^2.0.12"`. Only consumer is `@vue/cli-service`'s webpack-dev-server, which already accepts `^2.0.9`. |
+| `tar` | 7.5.22 | 7.5.24 | GHSA-ph3c-p786-j4rp (non-finite PAX size bypass; patched in 7.5.24, still on the v7 API) | Raised the existing global pin `"tar": "^7.5.22"` to `"^7.5.24"`. |
+
+### Still open: `tar` alert #360
+
+| Package | Installed | Advisory | Why it is not cleared |
+|---|---|---|---|
+| `tar` | 7.5.24 | GHSA-25mm-r35j-6hgm (#360, high: `UnpackSync` never finishes after a failing entry). Vulnerable range `>= 7.5.22, < 8.0.0`. Patched only in **8.0.0**. | `tar` 8 removes Node.js streams. `node-gyp` extracts headers with `pipeline(res.body, tar.extract({ strip, cwd, filter, onwarn }))`. That call needs the v7 writable stream. `@electron/node-gyp`, `@electron/rebuild`, and `cacache` also depend on tar 6/7. Forcing 8.0.x would break native-module rebuilds (`better-sqlite3` and the rest). node-gyp 13.1.0 still declares `tar@^7.5.7`. The affected API is the sync stream extractor; the file-based `tar.extract({ file })` path these tools use is outside that hang. Revisit when node-gyp supports tar 8. |
+
+### Verification
+- `yarn install` re-resolved the deleted lockfile blocks.
+- Installed: `glob@14.0.7` (7.2.3 and 8.1.0 unchanged), `minimatch@11.0.10` (3.1.5 and 5.1.9 unchanged), `http-proxy-middleware@2.0.12`, `tar@7.5.24`.
+- No `glob@14.0.0`–`14.0.5`, no `minimatch@11.0.0`–`11.0.9`, no `http-proxy-middleware@2.0.9`–`2.0.11` remain in `yarn.lock`.
+- `npx vitest run --config vite.main.config.mjs test/vitest/main/ForgePackagingDependencies.test.ts`: 12/12 passed, and the vitest `tsc --noEmit` gate was clean.
+
+### Net after Round 6
+- Dependabot: 3 of 4 open alerts cleared by a compatible bump. Alert #360 stays open until a tar 8 consumer exists.
+- Code scanning: 0 open alerts.
+
 
 

@@ -437,25 +437,6 @@
               </button>
               <button
                 type="button"
-                class="v2-message__edit-image-btn v2-message__image-action-btn"
-                :aria-label="editImageLabel"
-                @click="emitEditGeneratedImage(image)"
-              >
-                <v-icon
-                  icon="mdi-image-edit-outline"
-                  size="16"
-                  aria-hidden="true"
-                />
-                <v-tooltip
-                  activator="parent"
-                  location="top"
-                  :open-delay="250"
-                  :text="editImageLabel"
-                  content-class="v2-message__image-tip"
-                />
-              </button>
-              <button
-                type="button"
                 class="v2-message__save-image-btn v2-message__image-action-btn"
                 :aria-label="saveImageLabel"
                 @click="emitSaveGeneratedImage(image)"
@@ -842,15 +823,45 @@ const persistedErrorText = computed<string | undefined>(() => {
   return localizeWorkspaceError(raw, (key) => t(key)).text;
 });
 
+function sameNotice(
+  left: string | undefined,
+  right: string | undefined
+): boolean {
+  const a = left?.trim() ?? "";
+  const b = right?.trim() ?? "";
+  return a.length > 0 && a === b;
+}
+
+/**
+ * The bubble body already is the error notice. A second status line under
+ * the same reply repeats it (subscription denial sets content and
+ * metadata.error to the same sentence, and the transcript also forces
+ * status="error").
+ */
+const contentRepeatsErrorNotice = computed((): boolean => {
+  const content = props.message.content;
+  const raw =
+    typeof props.message.metadata?.error === "string"
+      ? props.message.metadata.error
+      : undefined;
+  return (
+    sameNotice(content, raw) ||
+    sameNotice(content, persistedErrorText.value) ||
+    sameNotice(content, props.errorMessage)
+  );
+});
+
 const effectiveStatus = computed<Status>(() => {
+  if (
+    contentRepeatsErrorNotice.value &&
+    (!props.status || props.status === "idle" || props.status === "error")
+  ) {
+    return "idle";
+  }
   if (props.status && props.status !== "idle") {
     return props.status;
   }
-  if (
-    persistedErrorText.value &&
-    props.message.content !== props.message.metadata?.error &&
-    props.message.content !== persistedErrorText.value
-  ) {
+  if (persistedErrorText.value) {
     return "error";
   }
   if (
@@ -889,9 +900,6 @@ const useAsReferenceLabel = computed(
   (): string =>
     t("aiChatV2.generatedImageRefs.useAsReference") || "Use as reference"
 );
-const editImageLabel = computed(
-  (): string => t("aiChatV2.generatedImageRefs.edit") || "Edit"
-);
 const saveImageLabel = computed(
   (): string =>
     t("aiChatV2.generatedImageRefs.saveToWorkspace") || "Save to workspace"
@@ -925,13 +933,6 @@ const generatedImages = computed<RenderableGeneratedImage[]>(() => {
 
 function emitUseGeneratedImage(image: RenderableGeneratedImage): void {
   emit("use-generated-image", {
-    messageId: image.messageId,
-    imageIndex: image.imageIndex,
-  });
-}
-
-function emitEditGeneratedImage(image: RenderableGeneratedImage): void {
-  emit("edit-generated-image", {
     messageId: image.messageId,
     imageIndex: image.imageIndex,
   });

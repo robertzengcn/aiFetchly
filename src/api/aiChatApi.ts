@@ -626,6 +626,9 @@ export interface OpenAIModel {
   object: string;
   created: number;
   owned_by: string;
+  supports_reasoning?: boolean | null;
+  /** Whether the hosted server accepts an effort setting for this model. */
+  supports_reasoning_effort?: boolean;
   /** Optional context window size in tokens (OpenAI-compatible servers). */
   context_window?: number;
   /** Alias some servers use for context_window. */
@@ -2293,7 +2296,20 @@ export class AiChatApi {
       const obj = response as { object?: unknown; data: unknown[] };
       const passthrough: OpenAIModelsResponse = {
         object: typeof obj.object === "string" ? obj.object : "list",
-        data: obj.data as OpenAIModel[],
+        data: (obj.data as OpenAIModel[]).map((model) => {
+          if (!model || typeof model.id !== "string") return model;
+          if (typeof model.supports_reasoning_effort === "boolean") return model;
+          const id = model.id.toLowerCase();
+          return {
+            ...model,
+            // Infer capability only for older servers that omit the field.
+            supports_reasoning_effort:
+              model.supports_reasoning !== false &&
+              ["openai", "modelscope", "bailian", "custom"].includes(model.owned_by) &&
+              /(?:^|\/)(?:gpt-5|o[1-4])(?:[.-]|$)/.test(id) &&
+              !/deepseek|reasoner/.test(id),
+          };
+        }),
       };
       const defaultModel = this.getStringField(response, "default_model");
       if (defaultModel) {
@@ -2442,8 +2458,12 @@ export class AiChatApi {
     }
     data.reasoning = {
       enabled: true,
-      effort: request.reasoning.effort,
-      summary: request.reasoning.summary ?? "auto",
+      ...(request.reasoning.effort
+        ? { effort: request.reasoning.effort }
+        : {}),
+      ...(request.reasoning.summary || !request.reasoning.effort
+        ? { summary: request.reasoning.summary ?? "auto" }
+        : {}),
     };
   }
 

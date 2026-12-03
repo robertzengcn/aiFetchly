@@ -436,9 +436,10 @@ export const EXPORT_GENERATED_ARTIFACTS_TOOL: SkillDefinition = {
   name: "export_generated_artifacts",
   description:
     "Export AiFetchly-generated artifacts into the approved workspace without shell commands. " +
-    "Use this only when the user wants persistent workspace files; generated artifacts are already displayed in chat without exporting. " +
+    "Generated and edited images are already displayed in chat. Call this only when the user explicitly asked to save a copy into the workspace. " +
+    "Do not use it to write an edit back over the source image. " +
     "Sources must be returned aifetchly-generated-image:// artifact URLs. Destinations are workspace-relative. " +
-    "The default collision policy renames safely; overwrite is allowed only through this confirmed tool call. " +
+    "The default collision policy renames safely. Use overwrite only when the user explicitly asked to replace the existing file. " +
     "Currently generated image artifacts are supported, with a generic contract for future artifact protocols.",
   parameters: {
     type: "object",

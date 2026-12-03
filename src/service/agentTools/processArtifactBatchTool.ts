@@ -7,6 +7,7 @@ import type {
   SkillDefinition,
   SkillExecutionContext,
 } from "@/entityTypes/skillTypes";
+import { randomUUID } from "crypto";
 import type { AgentResult } from "@/entityTypes/agentTypes";
 import type { ChatV2GeneratedImageReference } from "@/entityTypes/aiChatV2Types";
 import {
@@ -23,6 +24,14 @@ import { WorkspaceResolver } from "@/service/WorkspaceResolver";
 import { normalizeGeneratedImageReferences } from "@/service/generatedImageReferenceNormalize";
 import { getConfirmedBatchReferenceRegistry } from "@/service/ConfirmedBatchReferenceRegistry";
 import { log } from "@/modules/Logger";
+import type { ImageCodec } from "@/service/AIImageNormalizer";
+import { ElectronNativeImageCodec } from "@/service/ElectronNativeImageCodec";
+import {
+  decodeDataImageUrl,
+  geometryResizeTarget,
+  readWorkspaceImageBytes,
+  resizeImageBytes,
+} from "@/service/exactImageResize";
 import {
   slimOutputImage,
   type SlimmedOutputImage,
@@ -87,11 +96,12 @@ interface ArtifactBatchItemBase {
   durationMs: number;
 }
 
-/** Workspace-branch item. Legacy shape retained deliberately: workspace file
- * paths are user-visible inputs, not application-internal paths. */
+/** Workspace-branch item. `outputFilePaths` stays on the legacy contract.
+ * `outputImages` is slimmed the same way as the generated-image branch so
+ * data URLs and absolute paths never ride the tool result into chat. */
 interface WorkspaceBatchItemResult extends ArtifactBatchItemBase {
   outputFilePaths: string[];
-  outputImages: OpenAIChatImage[];
+  outputImages: SlimmedOutputImage[];
 }
 
 /** Generated-image branch item. Never carries application paths or bytes:
@@ -146,6 +156,8 @@ export interface ArtifactBatchProcessingDeps {
   consumeConfirmedReferences?: (
     conversationId: string
   ) => readonly ChatV2GeneratedImageReference[] | null;
+  /** Codec used for exact pixel resize. Tests inject a fake codec. */
+  imageCodec?: ImageCodec;
 }
 
 interface ScheduledItem {
@@ -594,8 +606,12 @@ export class ArtifactBatchProcessingService {
     }
     const items: ScheduledItem[] = batch.source.files.map((file) => ({
       identity: { kind: "workspace_file", path: file },
-      launch: () =>
-        this.deps.runAgent({
+      launch: async () => {
+        const local = await this.maybeLocalResize(batch.instruction, async () =>
+          readWorkspaceImageBytes(workspace.rootPath, file)
+        );
+        if (local) return local;
+        return this.deps.runAgent({
           source: {
             kind: "workspace_file",
             file,
@@ -606,7 +622,8 @@ export class ArtifactBatchProcessingService {
           parentConversationId: context.conversationId,
           detail: batch.detail,
           signal: context.signal,
-        }),
+        });
+      },
     }));
     return this.processItems(
       items,
@@ -686,6 +703,10 @@ export class ArtifactBatchProcessingService {
             "generated_image_reference_invalid"
           );
         }
+        const local = await this.maybeLocalResize(batch.instruction, async () =>
+          decodeDataImageUrl(artifact.dataUrl)
+        );
+        if (local) return local;
         return this.deps.runAgent({
           source: { kind: "generated_image", authorized, artifact },
           instruction: batch.instruction,
@@ -824,7 +845,7 @@ export class ArtifactBatchProcessingService {
               : {
                   ...base,
                   outputFilePaths: agent.outputFilePaths ?? [],
-                  outputImages,
+                  outputImages: outputImages.map(slimOutputImage),
                 };
         } catch (error) {
           const cancelled = context.signal?.aborted === true;
@@ -865,6 +886,49 @@ export class ArtifactBatchProcessingService {
     emitProgressEvent("finalizing");
     return summarize(results, processor, concurrency, instruction);
   }
+
+  /** Resample the source when the instruction is only an exact pixel size.
+   * Returns null so the caller keeps the generative edit path.
+   */
+  private async maybeLocalResize(
+    instruction: string,
+    load: () => Promise<{ buffer: Buffer; mimeType: string }>
+  ): Promise<AgentResult | null> {
+    const target = geometryResizeTarget(instruction);
+    if (!target) return null;
+    const source = await load();
+    const codec = this.deps.imageCodec ?? new ElectronNativeImageCodec();
+    const resized = resizeImageBytes(
+      source.buffer,
+      source.mimeType,
+      target,
+      codec
+    );
+    const extension = resized.mimeType === "image/png" ? "png" : "jpg";
+    return {
+      agentTaskId: `local-resize-${randomUUID()}`,
+      agentId: "local-exact-resize",
+      agentVersion: 1,
+      status: "completed",
+      output: {
+        summary: `Resized image to ${resized.width}x${resized.height} pixels.`,
+      },
+      text: `Resized image to ${resized.width}×${resized.height} pixels.`,
+      toolCallsCount: 0,
+      sourceUrls: [],
+      outputImages: [
+        {
+          type: "image",
+          delivery: "data_url",
+          url: resized.dataUrl,
+          mime_type: resized.mimeType,
+          width: resized.width,
+          height: resized.height,
+          file_name: `resized-${resized.width}x${resized.height}.${extension}`,
+        },
+      ],
+    };
+  }
 }
 
 export const PROCESS_ARTIFACT_BATCH_TOOL: SkillDefinition = {
@@ -875,8 +939,9 @@ export const PROCESS_ARTIFACT_BATCH_TOOL: SkillDefinition = {
     "Pass exactly one source, never both. " +
     "Use this for editing 2 or more images; do not attach several editable images in one request and do not spawn one run_subagent call per image. " +
     "The tool preserves an input-to-output mapping, reports per-item results carrying the original identities, and returns generated artifacts for automatic chat rendering. " +
+    "Edited images appear in the chat as new images. Do not call export_generated_artifacts afterward, and do not overwrite the source files, unless the user explicitly asked to save a copy into the workspace. " +
     "If some items fail or are cancelled, call the tool again passing only those failed/cancelled items to retry them. " +
-    "If the user requested persistent workspace files, pass the returned artifact URLs to export_generated_artifacts; never copy app-managed paths with shell_execute. " +
+    "Never copy app-managed paths with shell_execute. " +
     "Currently processor='image_edit' is supported. The operation is asynchronous and the runtime waits for the batch job result.",
   parameters: {
     type: "object",

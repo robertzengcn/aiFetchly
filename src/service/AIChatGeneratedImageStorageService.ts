@@ -25,6 +25,39 @@ const MIME_EXTENSION: Readonly<Record<string, string>> = {
   "image/gif": "gif",
 };
 
+/** Drop inline image bytes once a protocol URL can render the file.
+ * A data-URL `original_url` is hundreds of kilobytes and must not be copied
+ * into the assistant message metadata. */
+function withoutInlineImageBytes(image: OpenAIChatImage): OpenAIChatImage {
+  const dropDataOriginal =
+    typeof image.original_url === "string" &&
+    image.original_url.startsWith("data:");
+  const hasProtocol =
+    typeof image.url === "string" &&
+    image.url.startsWith(`${AI_CHAT_GENERATED_IMAGE_PROTOCOL}:`);
+  const dropB64 = hasProtocol && image.b64_json !== undefined;
+  if (!dropDataOriginal && !dropB64) return image;
+  const next: OpenAIChatImage = { ...image };
+  if (dropDataOriginal) delete next.original_url;
+  if (dropB64) delete next.b64_json;
+  return next;
+}
+
+function retainedProviderUrl(image: OpenAIChatImage): string | undefined {
+  const candidates = [image.original_url, image.url];
+  for (const value of candidates) {
+    if (
+      typeof value === "string" &&
+      value.length > 0 &&
+      !value.startsWith("data:") &&
+      !value.startsWith(`${AI_CHAT_GENERATED_IMAGE_PROTOCOL}:`)
+    ) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 export interface StoreGeneratedImagesInput {
   conversationId: string;
   messageId: string;
@@ -58,13 +91,15 @@ export class AIChatGeneratedImageStorageService {
     for (let index = 0; index < input.images.length; index += 1) {
       const image = input.images[index];
       try {
-        storedImages.push(await this.storeImage(input, image, index));
+        storedImages.push(
+          withoutInlineImageBytes(await this.storeImage(input, image, index))
+        );
       } catch (err) {
         console.warn(
           `[ai-chat-v2] failed to store generated image locally for conversation ${input.conversationId}:`,
           err
         );
-        storedImages.push(image);
+        storedImages.push(withoutInlineImageBytes(image));
       }
     }
     return storedImages;
@@ -105,11 +140,13 @@ export class AIChatGeneratedImageStorageService {
     const rehomedImages: OpenAIChatImage[] = [];
     for (let index = 0; index < input.images.length; index += 1) {
       rehomedImages.push(
-        await this.rehomeImage(input.images[index], index, {
-          directory,
-          conversationPathPart: targetConversation,
-          messagePathPart: targetMessage,
-        })
+        withoutInlineImageBytes(
+          await this.rehomeImage(input.images[index], index, {
+            directory,
+            conversationPathPart: targetConversation,
+            messagePathPart: targetMessage,
+          })
+        )
       );
     }
     return rehomedImages;
@@ -212,7 +249,7 @@ export class AIChatGeneratedImageStorageService {
       image.url?.startsWith("file://") ||
       image.url?.startsWith(`${AI_CHAT_GENERATED_IMAGE_PROTOCOL}:`)
     ) {
-      return image;
+      return withoutInlineImageBytes(image);
     }
     const buffer = image.b64_json
       ? Buffer.from(image.b64_json, "base64")
@@ -242,7 +279,7 @@ export class AIChatGeneratedImageStorageService {
     const filePath = path.join(directory, fileName);
     await fs.writeFile(filePath, buffer);
 
-    return {
+    const stored: OpenAIChatImage = {
       ...image,
       delivery: "local_file",
       url: buildGeneratedImageProtocolUrl({
@@ -251,13 +288,16 @@ export class AIChatGeneratedImageStorageService {
         messageId: messagePathPart,
         fileName,
       }),
-      original_url: image.original_url ?? image.url,
       local_path: filePath,
       file_name: fileName,
       mime_type: mimeType,
       download_required: false,
-      b64_json: undefined,
     };
+    const originalUrl = retainedProviderUrl(image);
+    if (originalUrl) stored.original_url = originalUrl;
+    else delete stored.original_url;
+    delete stored.b64_json;
+    return stored;
   }
 
   private async downloadImage(image: OpenAIChatImage): Promise<Buffer> {

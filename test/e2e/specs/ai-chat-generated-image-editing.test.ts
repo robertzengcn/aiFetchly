@@ -6,7 +6,8 @@
  * ../support/generatedImageSeed.ts):
  *   - a seeded history assistant message carrying
  *     `metadata.generatedImages` renders numbered image tiles with
- *     Use-as-reference / Edit actions;
+ *     Use-as-reference / Save-to-workspace actions (no separate Edit
+ *     control — Edit only attached the same reference);
  *   - clicking the action populates the composer reference tray, with badge
  *     numbers following SELECTION order (not document order);
  *   - tray state is isolated per conversation (new conversation clears the
@@ -442,13 +443,17 @@ test.describe("Workspace-less generated-image editing (Electron integration)", (
     await expect(tileBadges.nth(1)).toHaveText("2");
 
     // Message-level actions are present on every generated image.
+    // Edit is not a separate control: it only attached the same reference.
     for (let index = 0; index < 2; index += 1) {
       await expect(
         imageBlocks.nth(index).getByRole("button", { name: "Use as reference" })
       ).toBeVisible();
       await expect(
-        imageBlocks.nth(index).getByRole("button", { name: "Edit" })
+        imageBlocks.nth(index).getByRole("button", { name: "Save to workspace" })
       ).toBeVisible();
+      await expect(
+        imageBlocks.nth(index).getByRole("button", { name: "Edit" })
+      ).toHaveCount(0);
     }
 
     // Select in REVERSE document order: the tray must number chips by
