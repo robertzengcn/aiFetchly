@@ -120,6 +120,7 @@ jobs:
         run: |
           node scripts/patch-node-abi.js
           node scripts/patch-remote-rebuild.js
+          node scripts/patch-node-gyp-tar.js
           node scripts/rebuild-better-sqlite.js || echo "better-sqlite3 rebuild unavailable; provider tests do not require it"
 
       - name: Run Windows process-provider diagnostic matrix (BLOCKING)
@@ -290,6 +291,7 @@ jobs:
         run: |
           node scripts/patch-node-abi.js
           node scripts/patch-remote-rebuild.js
+          node scripts/patch-node-gyp-tar.js
           node scripts/rebuild-better-sqlite.js || echo "better-sqlite3 rebuild unavailable; smoke does not require it"
 
       # Same disk + swap hardening the ci.yml package-smoke job needs.

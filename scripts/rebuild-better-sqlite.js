@@ -23,6 +23,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { main: patchNodeGypForTar8 } = require("./patch-node-gyp-tar");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
@@ -265,6 +266,13 @@ function rebuildForElectronWithNodeGyp(electronVersion) {
 }
 
 function run() {
+  // Header downloads go through node-gyp's tar extract. tar 8 is not a stream,
+  // so the install.js rewrite has to land before electron-rebuild fetches headers.
+  if (patchNodeGypForTar8() !== 0) {
+    console.error("node-gyp tar 8 compatibility patch failed.");
+    return 1;
+  }
+
   const electronVersion = getElectronTargetVersion();
   if (!electronVersion) {
     console.log(

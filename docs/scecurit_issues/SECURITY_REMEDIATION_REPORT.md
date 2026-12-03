@@ -173,5 +173,31 @@ Both have **Patched: None** on the advisory — the vulnerable version *is* the 
 - Dependabot: 3 of 4 open alerts cleared by a compatible bump. Alert #360 stays open until a tar 8 consumer exists.
 - Code scanning: 0 open alerts.
 
+---
+
+## Round 7 — 2026-12-03 (23 open Dependabot alerts)
+
+**Source:** `gh api repos/robertzengcn/aiFetchly/dependabot/alerts?state=open`. Code scanning open alerts: 0 (alert #66 stays dismissed as a false positive). Code Quality setup API: not available for this repository.
+
+### Fixed (resolutions, plus a node-gyp rewrite for tar 8)
+
+| Package | From | To | Why this clears the alerts |
+|---|---|---|---|
+| `ws` | 8.21.3 | ^8.23.1 | GHSA-37g9-w4hg-h9qr. Direct dependency and the resolution both move. |
+| `cross-spawn` | 7.0.6 | ^7.1.2 | GHSA-ghv9-86vm-4v8m. Stays on 7.x (`7.1.0` is the patched line; `8.0.0` needs Node `>=22.13`). |
+| `fast-xml-parser` | 5.12.0 | ^5.12.1 | GHSA-7cfw-w2rf-f3jc. |
+| `node-forge` | 1.4.3 | ^1.4.4 | GHSA-w73w-hhm4-q25p. |
+| `terser` | 5.44.1 and 5.49.0 | ^5.51.4 | GHSA-6jpm-p5cq-9q44. `html-minifier-terser` already accepts `terser@^5`. |
+| `webpack-dev-middleware` | 7.4.5 | ^7.4.6 | GHSA-g84c-rxfj-3j2c. Stays on 7.x, which `webpack-dev-server@5` accepts. |
+| `websocket-driver` | 0.7.5 | ^0.8.3 | GHSA-v36f-rjg3-3v46. `sockjs@0.3.24` is the latest and still declares `^0.7.4`; the resolution is what moves the dev server onto the patched driver. `faye-websocket` already accepts `>=0.5.1`, and `lib/websocket/driver/headers` is unchanged. |
+| `tar` | 7.5.24 | ^8.1.0 | Sixteen advisories, all patched only in tar 8 (`8.0.2` or later). |
+
+`tar` 8 removes Node.js streams. `node-gyp@12` and `@electron/node-gyp@10` were the only `require("tar")` callers, and both piped the header download into `tar.extract()`. `scripts/patch-node-gyp-tar.js` rewrites that call to `tar.extract({ input })` and drains the gzip trailer tar 8 does not read, so the SHASUM still covers the whole file. `postinstall` and `rebuild-better-sqlite` run the rewrite before Electron's header download. Drop the script when upstream node-gyp extracts with tar 8 (nodejs/node-gyp#3396 is still open).
+
+### Net after Round 7
+- Dependabot: the 23 alerts that were open on `master` are cleared by these pins. No vulnerable version of these eight packages should remain in `yarn.lock`.
+- Code scanning: 0 open alerts.
+- Code quality: not enabled for this repository.
+
 
 
