@@ -173,7 +173,7 @@ export type ToolResultCursorMode = "read" | "search";
 
 /** Internal cursor fields, authenticated by ToolResultCursorCodec. */
 export interface ToolResultCursorPayload {
-  readonly v: 1;
+  readonly v: 1 | 2;
   readonly outputId: string;
   readonly revision: number;
   readonly mode: ToolResultCursorMode;
