@@ -577,6 +577,35 @@ export const useSelectedConversationStore = defineStore(
      * a duplicate that must never re-apply); false when it should wait for
      * an acceptance to exist (caller may buffer it).
      */
+    function reconcileExactRunStart(
+      ledger: AcceptedRunLedgerEntry[],
+      realRunId: string,
+      sourceRunId: string
+    ): boolean {
+      const exactIndex = ledger.findIndex(
+        (candidate) =>
+          !candidate.resolved && candidate.runIdAtAccept === sourceRunId
+      );
+      if (exactIndex < 0) {
+        // No exact candidate: a row already bound to this real run id with
+        // a DIFFERENT accepted identity is a source mismatch — never
+        // consume it as a duplicate start (audit D01).
+        return false;
+      }
+      const entry = ledger[exactIndex];
+      if (entry.boundRunId !== realRunId) {
+        for (const other of ledger) {
+          if (other !== entry && other.boundRunId === realRunId) {
+            // A source-bearing fact is authoritative — release the
+            // stale legacy FIFO bind a preceding fact put somewhere.
+            other.boundRunId = null;
+          }
+        }
+        entry.boundRunId = realRunId;
+      }
+      return true;
+    }
+
     function reconcileRunStartedIdentity(
       conversationId: string,
       realRunId: string,
@@ -584,31 +613,7 @@ export const useSelectedConversationStore = defineStore(
     ): boolean {
       const ledger = acceptedRunLedgerByConversation.get(conversationId) ?? [];
       if (sourceRunId) {
-        const exactIndex = ledger.findIndex(
-          (candidate) =>
-            !candidate.resolved && candidate.runIdAtAccept === sourceRunId
-        );
-        if (exactIndex >= 0) {
-          const entry = ledger[exactIndex];
-          if (entry.boundRunId !== realRunId) {
-            for (const other of ledger) {
-              if (
-                other !== entry &&
-                other.boundRunId === realRunId
-              ) {
-                // A source-bearing fact is authoritative — release the
-                // stale legacy FIFO bind a preceding fact put somewhere.
-                other.boundRunId = null;
-              }
-            }
-            entry.boundRunId = realRunId;
-          }
-          return true;
-        }
-        // No exact candidate: a row already bound to this real run id with
-        // a DIFFERENT accepted identity is a source mismatch — never
-        // consume it as a duplicate start (audit D01).
-        return false;
+        return reconcileExactRunStart(ledger, realRunId, sourceRunId);
       }
       // Duplicate start guard (audit R03): an entry already bound to this
       // real run consumes the fact — never rebind onto the next acceptance.
@@ -759,7 +764,7 @@ export const useSelectedConversationStore = defineStore(
               (row) => row.status === "queued" || row.status === "dispatching"
             );
         if (
-          currentState.streamStatus !== "streaming" &&
+          currentState.streamStatus === "idle" &&
           (clearsQueued || matchesActiveRun)
         ) {
           presenter.hydrateRuntime({
@@ -1422,6 +1427,66 @@ export const useSelectedConversationStore = defineStore(
       presenter.trimToWindow(MAX_MOUNTED_MESSAGES, { retain: "oldest" });
     }
 
+    function seedProvisionalTitleIfUntitled(
+      conversationId: string,
+      text: string
+    ): void {
+      const currentSummary = workspaceStore.conversationsById.get(conversationId);
+      if (
+        !currentSummary ||
+        (currentSummary.title && currentSummary.title.trim() !== "") ||
+        currentSummary.titleRevision !== 0
+      ) {
+        return;
+      }
+      const excerpt = sanitizeExcerpt(text, GENERATED_TITLE_MAX_CODEPOINTS);
+      if (excerpt.length > 0) {
+        workspaceStore.applyTitleUpdate({
+          conversationId,
+          title: excerpt,
+          titleRevision: 0,
+          titleSource: "excerpt",
+        });
+      }
+    }
+
+    function applyRejectedSendError(
+      conversationId: string,
+      optimisticId: string,
+      err: unknown,
+      options?: SendOptions
+    ): void {
+      // T8/D5: rejected — drop the optimistic row (the draft stays in the
+      // composer for retry; keeping both showed the text twice).
+      presenter.removeMessage(optimisticId);
+      syncFromPresenter();
+      const rawText: string =
+        err instanceof Error ? err.message : "Failed to start the run";
+      // B15: typed queue errors map to localized actionable copy
+      // (reason + unblock action preserved in all six languages).
+      const messageText: string =
+        options?.localizeError?.(rawText) ?? rawText;
+      // Pre-V2 parity (AiChatBox + AiChatV2.showAssistantError): surface the
+      // denial as a visible assistant bubble so an AI-disabled
+      // (subscription-required) rejection is not silent. The optimistic user
+      // row is kept for retry; the error bubble carries the backend's
+      // user-safe message (e.g. hosted-subscription notice).
+      presenter.appendLocalUserMessage({
+        id: `local-error-${Date.now()}`,
+        conversationId,
+        role: "assistant",
+        content: messageText,
+        timestamp: new Date().toISOString(),
+        messageType: MessageType.MESSAGE,
+        metadata: { source: "chat-v2", error: messageText },
+      });
+      syncFromPresenter();
+      // syncFromPresenter copies the presenter's (null) errorMessage, so
+      // re-apply the rejection AFTER the sync or the banner stays silent.
+      errorMessage.value = messageText;
+      streamStatus.value = "error";
+    }
+
     /**
      * Send a message through the coordinator with send-button retry safety.
      * Returns whether THIS send was accepted (a run started or the durable
@@ -1459,22 +1524,7 @@ export const useSelectedConversationStore = defineStore(
       syncFromPresenter();
 
       // FR-01: immediately seed the provisional excerpt title if the conversation is new/untitled
-      const currentSummary = workspaceStore.conversationsById.get(conversationId);
-      if (
-        currentSummary &&
-        (!currentSummary.title || currentSummary.title.trim() === "") &&
-        currentSummary.titleRevision === 0
-      ) {
-        const excerpt = sanitizeExcerpt(text, GENERATED_TITLE_MAX_CODEPOINTS);
-        if (excerpt.length > 0) {
-          workspaceStore.applyTitleUpdate({
-            conversationId,
-            title: excerpt,
-            titleRevision: 0,
-            titleSource: "excerpt",
-          });
-        }
-      }
+      seedProvisionalTitleIfUntitled(conversationId, text);
 
       // T8/D5 (audit): the optimistic row is the request's identity holder —
       // a REJECTION removes it so the draft (still in the composer) is not
@@ -1572,35 +1622,7 @@ export const useSelectedConversationStore = defineStore(
         if (workspaceStore.selectedConversationId !== originConversationId) {
           return false;
         }
-        // T8/D5: rejected — drop the optimistic row (the draft stays in the
-        // composer for retry; keeping both showed the text twice).
-        presenter.removeMessage(optimisticId);
-        syncFromPresenter();
-        const rawText: string =
-          err instanceof Error ? err.message : "Failed to start the run";
-        // B15: typed queue errors map to localized actionable copy
-        // (reason + unblock action preserved in all six languages).
-        const messageText: string =
-          options?.localizeError?.(rawText) ?? rawText;
-        // Pre-V2 parity (AiChatBox + AiChatV2.showAssistantError): surface the
-        // denial as a visible assistant bubble so an AI-disabled
-        // (subscription-required) rejection is not silent. The optimistic user
-        // row is kept for retry; the error bubble carries the backend's
-        // user-safe message (e.g. hosted-subscription notice).
-        presenter.appendLocalUserMessage({
-          id: `local-error-${Date.now()}`,
-          conversationId,
-          role: "assistant",
-          content: messageText,
-          timestamp: new Date().toISOString(),
-          messageType: MessageType.MESSAGE,
-          metadata: { source: "chat-v2", error: messageText },
-        });
-        syncFromPresenter();
-        // syncFromPresenter copies the presenter's (null) errorMessage, so
-        // re-apply the rejection AFTER the sync or the banner stays silent.
-        errorMessage.value = messageText;
-        streamStatus.value = "error";
+        applyRejectedSendError(conversationId, optimisticId, err, options);
         return false;
       }
     }

@@ -480,6 +480,186 @@ describe("AiChatCenterSurface real un-stubbed default workspace send", () => {
     wrapper.unmount();
   });
 
+  it("keeps the error banner visible when run_failed summary follows a detail error event", async () => {
+    const queuedPendingView = {
+      pendingMessageId: "pending-err-1",
+      conversationId: "v2-new-1",
+      clientRequestId: "req-default-1",
+      sequence: 1,
+      content: "hello",
+      status: "queued" as const,
+      createdAt: "2026-12-06T07:00:12.000Z",
+      updatedAt: "2026-12-06T07:00:12.000Z",
+      canSteer: false,
+    };
+    startChatRunMock.mockImplementation(async () => {
+      emitPending({
+        conversationId: "v2-new-1",
+        pendingMessageId: "pending-err-1",
+        status: "queued",
+        occurredAt: "2026-12-06T07:00:12.000Z",
+        pendingMessage: queuedPendingView,
+      });
+      return {
+        conversationId: "v2-new-1",
+        runId: "pending-err-1",
+        status: "queued",
+        acceptedAt: "2026-12-06T07:00:12.000Z",
+      };
+    });
+
+    const wrapper = mountRealCenterSurface();
+    const workspaceStore = useChatWorkspaceStore();
+    await workspaceStore.bootstrap();
+    await flushPromises();
+
+    const textarea = wrapper.get('[data-testid="composer-input"]');
+    await textarea.setValue("hello");
+    await textarea.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+
+    emitPending({
+      conversationId: "v2-new-1",
+      pendingMessageId: "pending-err-1",
+      status: "sent",
+      occurredAt: "2026-12-06T07:00:12.500Z",
+      pendingMessage: {
+        ...queuedPendingView,
+        status: "sent",
+        sentMessageId: "user-pending-err-1",
+      },
+    });
+    emitDetail({
+      conversationId: "v2-new-1",
+      runId: "run-err-1",
+      sequence: 1,
+      emittedAt: "2026-12-06T07:00:12.700Z",
+      eventType: "start",
+      payload: {
+        eventType: "start",
+        conversationId: "v2-new-1",
+        messageId: "assistant-pending-err-1",
+      },
+    });
+    const safeError =
+      "The AI service is busy or had a transient issue. Please try again in a moment.";
+    emitDetail({
+      conversationId: "v2-new-1",
+      runId: "run-err-1",
+      sequence: 2,
+      emittedAt: "2026-12-06T07:01:11.400Z",
+      eventType: "error",
+      payload: {
+        eventType: "error",
+        conversationId: "v2-new-1",
+        messageId: "assistant-pending-err-1",
+        errorMessage: safeError,
+      },
+    });
+    emitSummary({
+      conversationId: "v2-new-1",
+      workspaceKey: null,
+      runtimeStatus: "idle",
+      attention: "failure",
+      unread: true,
+      lastActivityAt: "2026-12-06T07:01:11.500Z",
+      runId: "run-err-1",
+      sourceRunId: "pending-err-1",
+      reason: "run_failed",
+    });
+    await flushPromises();
+
+    const selectedStore = useSelectedConversationStore();
+    expect(selectedStore.streamStatus).toBe("error");
+    expect(selectedStore.runtimeStatus).toBe("idle");
+    expect(selectedStore.isBusy).toBe(false);
+    expect(
+      wrapper.find('[data-testid="workspace-transcript-working"]').exists()
+    ).toBe(false);
+    const errorBanner = wrapper.find('[data-testid="workspace-transcript-error"]');
+    expect(errorBanner.exists()).toBe(true);
+    expect(errorBanner.text()).toContain(safeError);
+    wrapper.unmount();
+  });
+
+  it("shows partial content and a single exact error banner when an error follows streamed tokens", async () => {
+    startChatRunMock.mockResolvedValue({
+      conversationId: "v2-new-1",
+      runId: "pending-partial-err-1",
+      status: "queued",
+      acceptedAt: "2026-12-06T07:00:12.000Z",
+    });
+
+    const wrapper = mountRealCenterSurface();
+    const workspaceStore = useChatWorkspaceStore();
+    await workspaceStore.bootstrap();
+    await flushPromises();
+
+    const textarea = wrapper.get('[data-testid="composer-input"]');
+    await textarea.setValue("hello");
+    await textarea.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+
+    emitDetail({
+      conversationId: "v2-new-1",
+      runId: "run-partial-err-1",
+      sequence: 1,
+      emittedAt: "2026-12-06T07:00:12.700Z",
+      eventType: "start",
+      payload: {
+        eventType: "start",
+        conversationId: "v2-new-1",
+        messageId: "assistant-partial-err-1",
+      },
+    });
+    emitDetail({
+      conversationId: "v2-new-1",
+      runId: "run-partial-err-1",
+      sequence: 2,
+      emittedAt: "2026-12-06T07:00:13.000Z",
+      eventType: "token",
+      payload: {
+        eventType: "token",
+        conversationId: "v2-new-1",
+        messageId: "assistant-partial-err-1",
+        contentDelta: "Partial answer",
+      },
+    });
+    const safeError =
+      "The AI service is busy or had a transient issue. Please try again in a moment.";
+    emitDetail({
+      conversationId: "v2-new-1",
+      runId: "run-partial-err-1",
+      sequence: 3,
+      emittedAt: "2026-12-06T07:00:14.000Z",
+      eventType: "error",
+      payload: {
+        eventType: "error",
+        conversationId: "v2-new-1",
+        messageId: "assistant-partial-err-1",
+        errorMessage: safeError,
+      },
+    });
+    emitSummary({
+      conversationId: "v2-new-1",
+      workspaceKey: null,
+      runtimeStatus: "idle",
+      attention: "failure",
+      unread: true,
+      lastActivityAt: "2026-12-06T07:00:14.100Z",
+      runId: "run-partial-err-1",
+      sourceRunId: "pending-partial-err-1",
+      reason: "run_failed",
+    });
+    await flushPromises();
+
+    const transcript = wrapper.get('[data-testid="workspace-transcript"]');
+    expect(transcript.text()).toContain("Partial answer");
+    expect(transcript.text()).toContain(safeError);
+    expect(transcript.findAll(".v2-stream-status")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   it("renders a visible error when sending in empty default workspace is rejected (e.g. AI not enabled)", async () => {
     startChatRunMock.mockRejectedValue(
       new Error("AI chat requires an active subscription or local AI provider.")
