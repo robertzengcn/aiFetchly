@@ -147,7 +147,10 @@ import {
   fetchUnreadEmails,
   getEmailMessage,
 } from "@/service/EmailReceiveAiTools";
-import { createEmailReplyDraftSchema } from "@/entityTypes/emailReceiveAiTypes";
+import {
+  createEmailReplyDraftSchema,
+  listEmailInboxesSchema,
+} from "@/entityTypes/emailReceiveAiTypes";
 import { emailReplyDraftCreateInputSchema } from "@/schemas/ipc/emailReply";
 import {
   SendPolicyRejection,
@@ -202,6 +205,14 @@ describe("Email receive AI tools registration", () => {
     const skill = SkillRegistry.getSkill("mark_email_processed")!;
     expect(skill.parameters.required).toContain("message_id");
     expect(skill.parameters.required).toContain("status");
+  });
+
+  it("listEmailInboxesSchema treats empty, whitespace, and null search as omitted", () => {
+    expect(listEmailInboxesSchema.parse({}).search).toBeUndefined();
+    expect(listEmailInboxesSchema.parse({ search: "" }).search).toBeUndefined();
+    expect(listEmailInboxesSchema.parse({ search: "   " }).search).toBeUndefined();
+    expect(listEmailInboxesSchema.parse({ search: null }).search).toBeUndefined();
+    expect(listEmailInboxesSchema.parse({ search: " david " }).search).toBe("david");
   });
 });
 

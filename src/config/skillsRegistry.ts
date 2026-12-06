@@ -2413,7 +2413,8 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
         },
         search: {
           type: "string",
-          description: "Optional name/address/host search text.",
+          description:
+            "Optional name/address/host filter text. Omit to list all receive-enabled inboxes.",
         },
       },
     },

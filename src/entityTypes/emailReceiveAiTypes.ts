@@ -46,10 +46,19 @@ export type EmailReceiveAiToolResult<T> =
 
 const emailReceiveId = z.coerce.number().int().positive();
 
+const optionalNonEmptySearch = z.preprocess((value) => {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return value;
+}, z.string().optional());
+
 export const listEmailInboxesSchema = z.object({
   page: z.coerce.number().int().min(0).default(0),
   size: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().trim().min(1).optional(),
+  search: optionalNonEmptySearch,
 });
 
 export const fetchUnreadEmailsSchema = z.object({

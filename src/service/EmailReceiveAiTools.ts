@@ -159,7 +159,7 @@ export async function listEmailInboxes(args: unknown): Promise<
   }>
 > {
   try {
-    const input = listEmailInboxesSchema.parse(args);
+    const input = listEmailInboxesSchema.parse(args ?? {});
     const serviceModule = new EmailServiceModule();
     await serviceModule.ensureConnection();
     let services = await serviceModule.listReceiveEnabledServices();
