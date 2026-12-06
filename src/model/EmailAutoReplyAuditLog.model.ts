@@ -1,7 +1,13 @@
 import { BaseDb } from "@/model/Basedb";
 import { Repository, MoreThan, In } from "typeorm";
 import { EmailAutoReplyAuditLogEntity } from "@/entity/EmailAutoReplyAuditLog.entity";
+import { EmailReplyDraftEntity } from "@/entity/EmailReplyDraft.entity";
+import { EmailReceivedMessageEntity } from "@/entity/EmailReceivedMessage.entity";
 import { SortBy } from "@/entityTypes/commonType";
+
+export type HydratedAutoReplyAuditLog = EmailAutoReplyAuditLogEntity & {
+  messageSubject?: string | null;
+};
 import {
   EmailAutoReplyDecisionStatus,
   EmailMessageClassification,
@@ -86,7 +92,7 @@ export class EmailAutoReplyAuditLogModel extends BaseDb {
 
   async list(
     input: AutoReplyAuditListInput
-  ): Promise<EmailAutoReplyAuditLogEntity[]> {
+  ): Promise<HydratedAutoReplyAuditLog[]> {
     let qb = this.repository.createQueryBuilder("log");
     qb = this.applyFilters(qb, input);
 
@@ -104,7 +110,8 @@ export class EmailAutoReplyAuditLogModel extends BaseDb {
       qb = qb.orderBy("log.createdAt", "DESC");
     }
     qb = qb.skip(input.page).take(input.size);
-    return await qb.getMany();
+    const rows = await qb.getMany();
+    return await this.hydrateSubjects(rows);
   }
 
   async count(input: AutoReplyAuditListInput): Promise<number> {
@@ -115,8 +122,98 @@ export class EmailAutoReplyAuditLogModel extends BaseDb {
 
   async readWithRelations(
     id: number
-  ): Promise<EmailAutoReplyAuditLogEntity | null> {
-    return await this.repository.findOne({ where: { id } });
+  ): Promise<HydratedAutoReplyAuditLog | null> {
+    const row = await this.repository.findOne({ where: { id } });
+    if (!row) return null;
+    const [hydrated] = await this.hydrateSubjects([row]);
+    return hydrated ?? row;
+  }
+
+  /**
+   * Hydrate missing subjects/body previews from the linked draft and attach the
+   * original inbound message subject. Ensures existing mirrored rows (written
+   * before subject mirroring) and skipped/blocked rows (no draft) display the
+   * real email title instead of `(no subject)`.
+   */
+  private async hydrateSubjects(
+    rows: EmailAutoReplyAuditLogEntity[]
+  ): Promise<HydratedAutoReplyAuditLog[]> {
+    if (rows.length === 0) return [];
+    const draftIds = Array.from(
+      new Set(
+        rows
+          .filter(
+            (r) =>
+              r.draftId !== null &&
+              r.draftId !== undefined &&
+              (!r.sentSubject || !r.generatedSubject)
+          )
+          .map((r) => r.draftId as number)
+      )
+    );
+    const messageIds = Array.from(
+      new Set(rows.map((r) => r.messageId).filter((id) => id > 0))
+    );
+    const draftMap = await this.loadDraftSubjectMap(draftIds);
+    const messageSubjectMap = await this.loadMessageSubjectMap(messageIds);
+    return rows.map((row) => this.applyHydratedSubject(row, draftMap, messageSubjectMap));
+  }
+
+  private async loadDraftSubjectMap(
+    draftIds: number[]
+  ): Promise<Map<number, { subject: string | null; bodyPreview: string | null }>> {
+    const map = new Map<number, { subject: string | null; bodyPreview: string | null }>();
+    if (draftIds.length === 0) return map;
+    const drafts = await this.sqliteDb.connection
+      .getRepository(EmailReplyDraftEntity)
+      .find({
+        where: { id: In(draftIds) },
+        select: ["id", "subject", "bodyText"],
+      });
+    for (const d of drafts) {
+      map.set(d.id, {
+        subject: d.subject ?? null,
+        bodyPreview: d.bodyText ? d.bodyText.slice(0, 400) : null,
+      });
+    }
+    return map;
+  }
+
+  private async loadMessageSubjectMap(
+    messageIds: number[]
+  ): Promise<Map<number, string | null>> {
+    const map = new Map<number, string | null>();
+    if (messageIds.length === 0) return map;
+    const messages = await this.sqliteDb.connection
+      .getRepository(EmailReceivedMessageEntity)
+      .find({
+        where: { id: In(messageIds) },
+        select: ["id", "subject"],
+      });
+    for (const m of messages) {
+      map.set(m.id, m.subject ?? null);
+    }
+    return map;
+  }
+
+  private applyHydratedSubject(
+    row: EmailAutoReplyAuditLogEntity,
+    draftMap: Map<number, { subject: string | null; bodyPreview: string | null }>,
+    messageSubjectMap: Map<number, string | null>
+  ): HydratedAutoReplyAuditLog {
+    const enriched: HydratedAutoReplyAuditLog = Object.assign(row, {
+      messageSubject: messageSubjectMap.get(row.messageId) ?? null,
+    });
+    const draft = row.draftId !== null ? draftMap.get(row.draftId) : undefined;
+    if (!draft) return enriched;
+    if (row.decisionStatus === "auto_sent") {
+      enriched.sentSubject = enriched.sentSubject || draft.subject;
+      enriched.sentBodyPreview = enriched.sentBodyPreview || draft.bodyPreview;
+    } else if (!enriched.generatedSubject) {
+      enriched.generatedSubject = draft.subject;
+      enriched.generatedBodyPreview = enriched.generatedBodyPreview || draft.bodyPreview;
+    }
+    return enriched;
   }
 
   // ---- Policy-evaluator send counters ----

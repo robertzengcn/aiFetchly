@@ -377,3 +377,57 @@ describe("mirror persistence failure is fail-stop (G03-1c)", () => {
     expect(drainCountersForTest().get("audit_failure{stage=pre_send}")).toBe(1);
   });
 });
+
+describe("auto-reply audit subject mirroring and read hydration", () => {
+  it("mirrors sentSubject/sentBodyPreview on reply_sent and hydrates legacy/skipped rows", async () => {
+    const { draftId, token, messageId } = await seedValidApproval();
+    const delivery = new EmailReplyDeliveryService({
+      senderFactory: (() => ({
+        sendReplyEmail: async (): Promise<EmailSendResult> => ({
+          receiver: "prospect@example.com",
+          status: true,
+          title: "Re: Pricing",
+          content: CLEAN_BODY,
+          info: "250 OK",
+        }),
+      })) as never,
+      serviceLoader: async (): Promise<typeof FAKE_MAILBOX> => FAKE_MAILBOX,
+      detectionServiceFactory: detectionFactory(),
+    });
+    const outcome = await delivery.sendApprovedReply({
+      draftId,
+      approvalToken: token,
+    });
+    expect(outcome.status).toBe("sent");
+
+    const autoModule = new EmailAutoReplyAuditLogModule();
+    const { records } = await autoModule.list({
+      emailServiceId: FAKE_MAILBOX.id,
+      page: 0,
+      size: 50,
+    });
+    const sentRow = records.find(
+      (r) => r.messageId === messageId && r.decisionStatus === "auto_sent"
+    );
+    expect(sentRow).toBeDefined();
+    expect(sentRow?.sentSubject).toBe("Re: Pricing");
+    expect(sentRow?.sentBodyPreview).toBe(CLEAN_BODY);
+    expect(sentRow?.messageSubject).toBe("Pricing");
+
+    // Simulate a legacy mirrored skipped row (null sentSubject/generatedSubject, no draftId)
+    const legacySkipped = buildAutoReplyAuditMirrorRow({
+      emailServiceId: FAKE_MAILBOX.id,
+      messageId,
+      draftId: null,
+      action: "reply_skipped",
+      reason: "[sensitive_topic] Needs review",
+      metadataJson: JSON.stringify({ stage: "pre_draft", code: "sensitive_topic" }),
+    });
+    expect(legacySkipped).not.toBeNull();
+    const legacyId = await autoModule.create(legacySkipped!);
+    const hydratedDetail = await autoModule.readWithRelations(legacyId);
+    expect(hydratedDetail?.sentSubject).toBeNull();
+    expect(hydratedDetail?.generatedSubject).toBeNull();
+    expect(hydratedDetail?.messageSubject).toBe("Pricing");
+  });
+});

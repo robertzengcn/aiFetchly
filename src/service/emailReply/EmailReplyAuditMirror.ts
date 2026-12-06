@@ -48,6 +48,10 @@ export function buildAutoReplyAuditMirrorRow(input: {
   action: EmailReplyAuditAction;
   reason: string | null;
   metadataJson: string | null;
+  generatedSubject?: string | null;
+  generatedBodyPreview?: string | null;
+  sentSubject?: string | null;
+  sentBodyPreview?: string | null;
 }): EmailAutoReplyAuditLogEntity | null {
   const mapping = MIRRORED_ACTIONS[input.action];
   if (!mapping) {
@@ -66,6 +70,10 @@ export function buildAutoReplyAuditMirrorRow(input: {
   row.decisionStatus = mapping.decisionStatus;
   row.reason = input.reason;
   row.metadataJson = input.metadataJson;
+  row.generatedSubject = input.generatedSubject ?? null;
+  row.generatedBodyPreview = input.generatedBodyPreview ?? null;
+  row.sentSubject = input.sentSubject ?? null;
+  row.sentBodyPreview = input.sentBodyPreview ?? null;
   row.requiresUserApproval = 1;
   row.approvedByUser = 0;
   return row;

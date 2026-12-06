@@ -131,6 +131,8 @@ export interface AutoReplyAuditDto {
   generatedBodyPreview: string | null;
   sentSubject: string | null;
   sentBodyPreview: string | null;
+  /** Subject of the original inbound email (fallback when no draft/sent subject exists). */
+  messageSubject?: string | null;
   requiresUserApproval: boolean;
   approvedByUser: boolean;
   errorMessage: string | null;
