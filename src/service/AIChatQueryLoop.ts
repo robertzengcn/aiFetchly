@@ -176,10 +176,7 @@ import {
   type ToolTimeoutClass,
 } from "@/service/ToolTimeoutPolicy";
 import { CancellationToken } from "@/service/CancellationToken";
-import {
-  prepareTrustedIntentText,
-  resolveEmailOrganizationIntent,
-} from "@/service/emailOrganization/EmailOrganizationIntentResolver";
+import { evaluateOrganizationMutationGate } from "@/service/emailOrganization/EmailOrganizationSendGate";
 import {
   resolveDirectSendPayloadBinding as resolveDirectSendPayload,
 } from "@/service/emailOrganization/EmailOrganizationDirectSendBinding";
@@ -4672,85 +4669,24 @@ export class AIChatQueryLoop {
           // negation blocks the call and tells the model to present instead.
           let organizationSendGateAllowed = false;
           if (ORGANIZATION_EMAIL_MUTATION_TOOLS.has(call.name)) {
-            // Trusted current-turn text: the last user message in the loop
-            // input (host state — never a tool argument).
             const lastUserMessage = [...input.messages]
               .reverse()
               .find((message) => message.role === "user");
-            // R5-07 (AC-13): quoted/pasted email content is stripped BEFORE
-            // intent matching — instruction phrases inside a paste belong to
-            // the pasted message, not to the user's own instruction.
-            const userText = prepareTrustedIntentText(
-              extractUserMessageText(lastUserMessage)
-            );
-            const organizationDecision = resolveEmailOrganizationIntent(userText);
-            // R03 (review hardening) + R5-07 + R6-01: review/draft/negation
-            // intents refuse the mutation. A trusted current-turn `send_now`
-            // skips the card ONLY when the host binds the FULL payload: the
-            // VERB the sentence names must be the tool being called, the
-            // frozen payload's addresses must be the addresses the sentence
-            // names, and "undo" must reference the single restorable
-            // operation. Anything unbound degrades to the review path.
-            let payloadBound = false;
-            if (organizationDecision.mode === "send_now") {
-              let parsedArgs: unknown = undefined;
-              try {
-                parsedArgs =
-                  typeof call.arguments === "string" && call.arguments !== ""
-                    ? (JSON.parse(call.arguments) as unknown)
-                    : call.arguments;
-              } catch {
-                parsedArgs = undefined;
-              }
-              payloadBound = await this.resolveDirectSendPayloadBinding({
-                toolName: call.name,
-                args: parsedArgs,
-                userText,
-                conversationId: input.conversationId,
-              });
-            }
-            if (organizationDecision.mode === "send_now" && payloadBound) {
-              // PRD §5.1/AC-01: the explicit user request IS the
-              // confirmation, bound to this turn and this frozen payload;
-              // the tool still runs entitlement, validation, durable
-              // operation and once-only authorization internally.
+            const gate = await evaluateOrganizationMutationGate({
+              toolName: call.name,
+              rawArguments: call.arguments,
+              rawUserText: extractUserMessageText(lastUserMessage),
+              conversationId: input.conversationId,
+              resolvePayloadBinding: (bindingInput) =>
+                this.resolveDirectSendPayloadBinding(bindingInput),
+            });
+            if (gate.allowed) {
               organizationSendGateAllowed = true;
-            } else if (organizationDecision.mode === "send_now") {
-              yield buildToolCallEvent(call.arguments ?? {});
-              const blockedContent = serializeToolResultContent({
-                success: false,
-                organizationGateBlocked: true,
-                code: "review_required",
-                reason:
-                  "The request to act immediately did not resolve to one unambiguous payload. Present the draft or selection for review and wait for the user's explicit go-ahead.",
-              });
-              yield {
-                type: "tool_result",
-                conversationId: input.conversationId,
-                messageId: input.assistantMessageId,
-                toolCallId: call.id,
-                toolName: call.name,
-                fullContent: blockedContent,
-                toolResult: {
-                  success: false,
-                  organizationGateBlocked: true,
-                  code: "review_required",
-                },
-              };
-              messages.push({
-                role: "tool",
-                tool_call_id: call.id,
-                content: blockedContent,
-              });
-              continue;
             } else {
               yield buildToolCallEvent(call.arguments ?? {});
               const blockedContent = serializeToolResultContent({
-                success: false,
-                organizationGateBlocked: true,
-                code: "review_required",
-                reason:
-                  "The user asked for a review/draft rather than immediate action. Present the draft or selection for review and wait for the user's explicit go-ahead.",
+                ...gate.payload,
+                reason: gate.reason,
               });
               yield {
                 type: "tool_result",
@@ -4759,11 +4695,7 @@ export class AIChatQueryLoop {
                 toolCallId: call.id,
                 toolName: call.name,
                 fullContent: blockedContent,
-                toolResult: {
-                  success: false,
-                  organizationGateBlocked: true,
-                  code: "review_required",
-                },
+                toolResult: gate.payload,
               };
               messages.push({
                 role: "tool",

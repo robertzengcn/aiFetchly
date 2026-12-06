@@ -85,7 +85,7 @@ const updateForwardDraftSchema = z.object({
 
 const sendForwardSchema = z.object({
   draft_id: positiveInt,
-  revision_id: positiveInt,
+  revision_id: positiveInt, skip_review: z.boolean().optional(),
 });
 
 const moveToTrashSchema = z

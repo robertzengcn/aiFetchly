@@ -2803,13 +2803,20 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       "revision_id the user approved. Executes at most once: duplicates resolve " +
       "to the existing operation. Outcomes distinguish accepted, rejected and " +
       "unknown envelope recipients; an unknown is NEVER retried automatically. " +
-      "Only call this when the user explicitly asked to send; if they asked to " +
-      "review first, present the draft instead and wait. AI must be enabled.",
+      "By default, calling this without skip_review shows an interactive Forward " +
+      "review card in chat so the user can inspect the email content and click Forward. " +
+      "Set skip_review=true ONLY when the user explicitly asked to forward immediately " +
+      "without review / auto-forward, or explicitly confirmed sending in chat. AI must be enabled.",
     parameters: {
       type: "object",
       properties: {
         draft_id: { type: "number", description: "Forward draft id." },
         revision_id: { type: "number", description: "Approved revision id." },
+        skip_review: {
+          type: "boolean",
+          description:
+            "Set to true ONLY when the user explicitly asked to forward immediately without review / auto-forward, or explicitly confirmed sending the draft in chat. Omit or set false to let the user review and click Forward in the UI.",
+        },
       },
       required: ["draft_id", "revision_id"],
     },

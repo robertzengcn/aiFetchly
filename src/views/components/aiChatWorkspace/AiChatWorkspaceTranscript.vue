@@ -88,6 +88,12 @@
           :draft-id="item.draftId"
         />
 
+        <AiChatEmailForwardReviewCard
+          v-else-if="item.kind === 'email-forward'"
+          :draft-id="item.draftId"
+          :revision-id="item.revisionId"
+        />
+
         <!-- Outbound-email batch (§18): the review/approve/send card IS the
              authorization surface (AD-003) — interactive, never a collapsed
              execution receipt. -->
@@ -236,6 +242,8 @@ import type { AIChatPlanQuestionView } from "@/entityTypes/aiChatPlanTypes";
 import { MessageType } from "@/entityTypes/commonType";
 import AiChatEmailReplyReviewCard from "./AiChatEmailReplyReviewCard.vue";
 import { emailReplyDraftId } from "./emailReplyCardModel";
+import AiChatEmailForwardReviewCard from "./AiChatEmailForwardReviewCard.vue";
+import { emailForwardDraftRef } from "./emailForwardCardModel";
 import { isOutboundBatchResultMessage } from "@/views/components/outboundEmail/outboundBatchCardModel";
 import EmailOrganizationOperationCard from "@/views/components/emailOrganization/EmailOrganizationOperationCard.vue";
 import type { ReportableOutputDescriptor } from "@/views/components/aiContentReport/reportableOutput";
@@ -350,6 +358,7 @@ type ProjectedItem =
   | { kind: "plan-question"; key: string; question: AIChatPlanQuestionView }
   | { kind: "permission-prompt"; key: string; message: ChatV2MessageView }
   | { kind: "email-reply"; key: string; draftId: number }
+  | { kind: "email-forward"; key: string; draftId: number; revisionId?: number }
   | { kind: "outbound-batch"; key: string; message: ChatV2MessageView }
   | { kind: "email-organization"; key: string; operationId: string }
   | { kind: "skill-install"; key: string; message: ChatV2MessageView }
@@ -462,6 +471,15 @@ const projectedItems = computed<ProjectedItem[]>(() => {
         kind: "email-organization",
         key: `email-organization-${targetMsg.id}`,
         operationId: orgOperationId,
+      };
+    }
+    const forwardDraft = emailForwardDraftRef(targetMsg);
+    if (forwardDraft !== null) {
+      return {
+        kind: "email-forward",
+        key: `email-forward-${targetMsg.id}`,
+        draftId: forwardDraft.draftId,
+        revisionId: forwardDraft.revisionId,
       };
     }
     if (isOutboundBatchResultMessage(targetMsg)) {

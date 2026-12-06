@@ -35,6 +35,12 @@ const ORGANIZATION_CARD_STUB = {
     '<article data-testid="organization-card" :data-operation-id="operationId"></article>',
 };
 
+const FORWARD_REVIEW_CARD_STUB = {
+  props: ["draftId", "revisionId"],
+  template:
+    '<article data-testid="forward-review-card" :data-draft-id="draftId" :data-revision-id="revisionId"></article>',
+};
+
 type Role = "user" | "assistant";
 
 let idCounter = 0;
@@ -81,7 +87,10 @@ function mountTranscript(
     props: { messages, activeAssistantMessageId: null, streamStatus: "idle" },
     global: {
       plugins: [i18n],
-      stubs: { EmailOrganizationOperationCard: ORGANIZATION_CARD_STUB },
+      stubs: {
+        EmailOrganizationOperationCard: ORGANIZATION_CARD_STUB,
+        AiChatEmailForwardReviewCard: FORWARD_REVIEW_CARD_STUB,
+      },
     },
   });
 }
@@ -266,5 +275,49 @@ describe("AiChatWorkspaceTranscript email-organization operation card (R12/T14)"
     expect(
       wrapper.findAllComponents({ name: "AiChatExecutionGroup" }).length
     ).toBe(1);
+  });
+
+  it("renders the interactive forward review card for create_email_forward_draft and review-blocked send_email_forward", async () => {
+    const messages = [
+      row(MessageType.MESSAGE, "user", {}, "Forward the purchase email"),
+      toolCall("tc-draft", "create_email_forward_draft"),
+      organizationResult("tc-draft", "create_email_forward_draft", {
+        success: true,
+        draft: { draftId: 1, revisionId: 1 },
+      }),
+      toolCall("tc-send-blocked", "send_email_forward"),
+      row(
+        MessageType.TOOL_RESULT,
+        "assistant",
+        {
+          toolCallId: "tc-send-blocked",
+          toolName: "send_email_forward",
+          toolResult: {
+            success: false,
+            organizationGateBlocked: true,
+            code: "review_required",
+            draftId: 1,
+            revisionId: 1,
+          },
+          toolResultStatus: "error",
+        },
+        JSON.stringify({
+          success: false,
+          organizationGateBlocked: true,
+          code: "review_required",
+          draftId: 1,
+          revisionId: 1,
+        })
+      ),
+    ];
+    const wrapper = mountTranscript(messages);
+    await flushPromises();
+
+    const cards = wrapper.findAll('[data-testid="forward-review-card"]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].attributes("data-draft-id")).toBe("1");
+    expect(cards[1].attributes("data-draft-id")).toBe("1");
+    expect(cards[1].attributes("data-revision-id")).toBe("1");
+    expect(organizationCardIds(wrapper)).toEqual([]);
   });
 });
