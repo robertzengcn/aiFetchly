@@ -355,7 +355,8 @@ export async function markEmailProcessed(
 // ---- create_email_reply_draft ----
 
 export async function createEmailReplyDraft(
-  args: unknown
+  args: unknown,
+  options?: { signal?: AbortSignal }
 ): Promise<EmailReceiveAiToolResult<AiEmailReplyDraftResult>> {
   try {
     // N08: kill-switch + readiness BEFORE any reservation/retrieval/model
@@ -387,10 +388,9 @@ export async function createEmailReplyDraft(
       goal: input.goal,
       extraInstructions: input.extra_instructions,
       useKnowledgeLibrary: input.use_knowledge_library,
-      // Reviewed flag: an explicit human confirmation in conversation
-      // ("yes, please reply it") carried by the tool call. Exempts ONLY the
-      // classification-family blocks; machine-safety checks stay enforced.
       humanReviewed: input.reviewed === true,
+      // Propagate caller abort signal so in-flight LLM calls cancel promptly.
+      signal: options?.signal,
     });
     if (!result.success) {
       // B12: surface the typed code + next_action + existing_draft_id directly

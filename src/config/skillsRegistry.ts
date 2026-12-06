@@ -2605,11 +2605,19 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       required: ["message_id"],
     },
     tier: "main",
+    // Multi-step LLM workflow (classification + knowledge retrieval + draft
+    // generation + optional correction retry; EmailReplyGenerationBudget caps
+    // individual model calls at 120s and the invocation at 300s). Defaulting to
+    // "network" (90s) aborted healthy calls before even the first LLM call
+    // finished and leaked the generation_in_progress reservation lock.
+    timeoutClass: "browser",
     requiresConfirmation: false,
     permissionCategory: "automation",
     source: "built-in",
-    execute: async (args) => {
-      const result = await createEmailReplyDraft(args);
+    execute: async (args, context) => {
+      const result = await createEmailReplyDraft(args, {
+        signal: context?.signal,
+      });
       return {
         success: result.success,
         result: result as unknown as Record<string, unknown>,
