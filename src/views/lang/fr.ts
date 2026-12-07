@@ -1164,6 +1164,7 @@ export default {
       OPERATION_NOT_FOUND: "Opération introuvable",
       OPERATION_NOT_CANCELLABLE: "Non annulable pour le moment",
       ALREADY_IN_TRASH: "Déjà dans la corbeille",
+      ALREADY_FORWARDED: "Déjà transféré à ce destinataire",
       AI_DISABLED: "IA désactivée",
       ACTION_NOT_AUTHORIZED: "Action non autorisée",
       MIME_UNSUPPORTED: "Type de contenu non pris en charge",

@@ -11,6 +11,8 @@ import {
   emailOrganizationAttemptWriteSchema,
 } from "@/schemas/entity/emailOrganization";
 import { parseAndStrip } from "@/utils/parseAndStrip";
+import { parseStringArrayJson } from "@/utils/jsonArray";
+import { normalizeEmailAddress } from "@/service/emailOrganization/EmailForwardEnvelopeHasher";
 import {
   deriveOperationStatus,
   countItemsForDisplay,
@@ -416,30 +418,10 @@ export class EmailOrganizationOperationModel extends BaseDb {
       if (destinations[item.messageId] !== undefined || item.beforeFolderPath === null) {
         continue;
       }
-      let destinationUid: string | null = null;
-      let destinationUidValidity: string | null = null;
       const attempts = await this.attemptRepository
         .find({ where: { itemId: item.id }, order: { attemptNumber: "DESC" } });
-      for (const attempt of attempts) {
-        if (attempt.resultJson === null) continue;
-        try {
-          const evidence = JSON.parse(attempt.resultJson) as {
-            destinationUid?: string | null;
-            destinationUidValidity?: string | null;
-          };
-          if (destinationUid === null && typeof evidence.destinationUid === "string") {
-            destinationUid = evidence.destinationUid;
-          }
-          if (
-            destinationUidValidity === null &&
-            typeof evidence.destinationUidValidity === "string"
-          ) {
-            destinationUidValidity = evidence.destinationUidValidity;
-          }
-        } catch {
-          // malformed evidence → uid stays null
-        }
-      }
+      const { destinationUid, destinationUidValidity } =
+        extractTrashDestinationEvidence(attempts);
       destinations[item.messageId] = {
         folder: item.beforeFolderPath,
         trashFolder: item.destinationFolderPath,
@@ -712,6 +694,59 @@ export class EmailOrganizationOperationModel extends BaseDb {
     });
   }
 
+  /**
+   * Returns the deduplicated, normalized (lowercase) recipient addresses that
+   * have already accepted a prior forward of each message. Only durable
+   * `forward` operations whose item reached `succeeded` or
+   * `partially_succeeded` with recorded `acceptedRecipientsJson` count;
+   * failed, rejected, cancelled, or unknown attempts are excluded.
+   */
+  async findForwardedRecipientsByMessageIds(
+    messageIds: readonly number[]
+  ): Promise<Record<number, string[]>> {
+    const uniqueIds = Array.from(new Set(messageIds)).filter(
+      (id) => Number.isSafeInteger(id) && id > 0
+    );
+    if (uniqueIds.length === 0) return {};
+
+    const rows = await this.itemRepository
+      .createQueryBuilder("item")
+      .innerJoin(EmailOrganizationOperationEntity, "op", "op.operationId = item.operationId")
+      .where("item.messageId IN (:...messageIds)", { messageIds: uniqueIds })
+      .andWhere("op.kind = :kind", { kind: "forward" })
+      .andWhere("item.status IN (:...statuses)", {
+        statuses: ["succeeded", "partially_succeeded"],
+      })
+      .andWhere("item.acceptedRecipientsJson IS NOT NULL")
+      .select(["item.messageId", "item.acceptedRecipientsJson"])
+      .getMany();
+
+    const sets = new Map<number, Set<string>>();
+    for (const row of rows) {
+      const accepted = parseStringArrayJson(row.acceptedRecipientsJson);
+      if (accepted.length === 0) continue;
+      let bucket = sets.get(row.messageId);
+      if (!bucket) {
+        bucket = new Set<string>();
+        sets.set(row.messageId, bucket);
+      }
+      for (const raw of accepted) {
+        const normalized = normalizeEmailAddress(raw);
+        if (normalized !== "") {
+          bucket.add(normalized);
+        }
+      }
+    }
+
+    const result: Record<number, string[]> = {};
+    for (const [messageId, bucket] of sets.entries()) {
+      if (bucket.size > 0) {
+        result[messageId] = Array.from(bucket).sort();
+      }
+    }
+    return result;
+  }
+
   /** Aggregate derivation against the operation's live items. */
   private async recomputeAggregate(
     manager: EntityManager,
@@ -767,4 +802,32 @@ export class EmailOrganizationOperationModel extends BaseDb {
   private isUniqueViolation(error: unknown): boolean {
     return isUniqueConstraintError(error);
   }
+}
+
+function extractTrashDestinationEvidence(
+  attempts: ReadonlyArray<{ resultJson: string | null }>
+): { destinationUid: string | null; destinationUidValidity: string | null } {
+  let destinationUid: string | null = null;
+  let destinationUidValidity: string | null = null;
+  for (const attempt of attempts) {
+    if (attempt.resultJson === null) continue;
+    try {
+      const evidence = JSON.parse(attempt.resultJson) as {
+        destinationUid?: string | null;
+        destinationUidValidity?: string | null;
+      };
+      if (destinationUid === null && typeof evidence.destinationUid === "string") {
+        destinationUid = evidence.destinationUid;
+      }
+      if (
+        destinationUidValidity === null &&
+        typeof evidence.destinationUidValidity === "string"
+      ) {
+        destinationUidValidity = evidence.destinationUidValidity;
+      }
+    } catch {
+      // malformed evidence → uid stays null
+    }
+  }
+  return { destinationUid, destinationUidValidity };
 }

@@ -1174,6 +1174,7 @@ export default {
       OPERATION_NOT_FOUND: "Vorgang nicht gefunden",
       OPERATION_NOT_CANCELLABLE: "Jetzt nicht abbrechbar",
       ALREADY_IN_TRASH: "Bereits im Papierkorb",
+      ALREADY_FORWARDED: "Bereits an diesen Empfänger weitergeleitet",
       AI_DISABLED: "KI deaktiviert",
       ACTION_NOT_AUTHORIZED: "Aktion nicht autorisiert",
       MIME_UNSUPPORTED: "Inhaltstyp nicht unterstützt",

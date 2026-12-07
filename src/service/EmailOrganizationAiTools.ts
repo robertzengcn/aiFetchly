@@ -31,6 +31,10 @@ import deMessages from "@/views/lang/de";
 import jaMessages from "@/views/lang/ja";
 import { SystemSettingController } from "@/controller/SystemSettingController";
 import { parseStringArrayJson } from "@/utils/jsonArray";
+import {
+  buildEnvelopeRecipients,
+  normalizeEmailAddress,
+} from "@/service/emailOrganization/EmailForwardEnvelopeHasher";
 
 /**
  * AI-facing organization tool functions (technical design §7). Tool
@@ -70,6 +74,7 @@ const createForwardDraftSchema = z.object({
   note: z.string().max(2000).optional(),
   subject: z.string().max(998).optional(),
   attachments: attachmentSelectionSchema.optional(),
+  allow_reforward: z.boolean().optional(),
 });
 
 const updateForwardDraftSchema = z.object({
@@ -81,11 +86,14 @@ const updateForwardDraftSchema = z.object({
   note: z.string().max(2000).optional(),
   subject: z.string().max(998).optional(),
   attachments: attachmentSelectionSchema.optional(),
+  allow_reforward: z.boolean().optional(),
 });
 
 const sendForwardSchema = z.object({
   draft_id: positiveInt,
-  revision_id: positiveInt, skip_review: z.boolean().optional(),
+  revision_id: positiveInt,
+  skip_review: z.boolean().optional(),
+  allow_reforward: z.boolean().optional(),
 });
 
 const moveToTrashSchema = z
@@ -355,6 +363,86 @@ export async function getEmailOperation(
 
 // ---- Draft tools (never send) ----
 
+async function filterForwardDraftRecipients(input: {
+  message_id: number;
+  to: readonly string[];
+  cc?: readonly string[];
+  bcc?: readonly string[];
+  allow_reforward?: boolean;
+}): Promise<
+  | {
+      kind: "skip";
+      response: EmailOrganizationToolResult<never>;
+    }
+  | {
+      kind: "proceed";
+      to: readonly string[];
+      cc: readonly string[] | undefined;
+      bcc: readonly string[] | undefined;
+      skippedAlreadyForwardedTo: readonly string[];
+    }
+> {
+  if (input.allow_reforward === true) {
+    return {
+      kind: "proceed",
+      to: input.to,
+      cc: input.cc,
+      bcc: input.bcc,
+      skippedAlreadyForwardedTo: [],
+    };
+  }
+  const requestedEnvelope = buildEnvelopeRecipients(
+    input.to,
+    input.cc ?? [],
+    input.bcc ?? []
+  );
+  const operationModule = new EmailOrganizationOperationModule();
+  const forwardedMap = await operationModule.findForwardedRecipientsByMessageIds([
+    input.message_id,
+  ]);
+  const priorSet = new Set(forwardedMap[input.message_id] ?? []);
+  const alreadyForwarded = requestedEnvelope.filter((addr) => priorSet.has(addr));
+  if (alreadyForwarded.length === 0) {
+    return {
+      kind: "proceed",
+      to: input.to,
+      cc: input.cc,
+      bcc: input.bcc,
+      skippedAlreadyForwardedTo: [],
+    };
+  }
+  const isNotPrior = (addr: string): boolean => !priorSet.has(normalizeEmailAddress(addr));
+  const remainingTo = input.to.filter(isNotPrior);
+  const remainingCc = (input.cc ?? []).filter(isNotPrior);
+  const remainingBcc = (input.bcc ?? []).filter(isNotPrior);
+  if (buildEnvelopeRecipients(remainingTo, remainingCc, remainingBcc).length === 0) {
+    log.info(
+      `[EmailOrganizationAiTools] skipping create_email_forward_draft for message=${input.message_id} (already forwarded to ${alreadyForwarded.join(", ")})`
+    );
+    return {
+      kind: "skip",
+      response: {
+        success: false,
+        code: "ALREADY_FORWARDED",
+        error: `Message ${input.message_id} was already forwarded to ${alreadyForwarded.join(", ")}. Skipped duplicate forward. Pass allow_reforward=true only if the user explicitly asked to forward it again.`,
+        result: {
+          skipped: true,
+          message_id: input.message_id,
+          already_forwarded_to: alreadyForwarded,
+          remaining_recipients: [],
+        },
+      },
+    };
+  }
+  return {
+    kind: "proceed",
+    to: remainingTo,
+    cc: remainingCc.length > 0 ? remainingCc : undefined,
+    bcc: remainingBcc.length > 0 ? remainingBcc : undefined,
+    skippedAlreadyForwardedTo: alreadyForwarded,
+  };
+}
+
 export async function createEmailForwardDraft(
   args: unknown,
   context?: SkillExecutionContext
@@ -362,16 +450,19 @@ export async function createEmailForwardDraft(
   const readinessGate = gateOrganizationReadiness();
   if (readinessGate !== null) return readinessGate;
   const gate = await gateAiEntitlement();
-    if (gate !== null) return gate;
-    try {
+  if (gate !== null) return gate;
+  try {
     const input = createForwardDraftSchema.parse(args);
+    const filtered = await filterForwardDraftRecipients(input);
+    if (filtered.kind === "skip") return filtered.response;
+
     const service = new EmailForwardDraftService();
     const draft = await service.createDraft({
       messageId: input.message_id,
       locale: input.locale ?? null,
-      to: input.to,
-      cc: input.cc,
-      bcc: input.bcc,
+      to: filtered.to,
+      cc: filtered.cc,
+      bcc: filtered.bcc,
       note: input.note ?? null,
       subject: input.subject ?? null,
       attachmentSelection: mapSelection(input.attachments),
@@ -380,7 +471,13 @@ export async function createEmailForwardDraft(
       origin: "tool_confirmation",
       conversationId: context?.conversationId ? Number(context.conversationId) || null : null,
     });
-    return { success: true, draft };
+    return {
+      success: true,
+      draft,
+      ...(filtered.skippedAlreadyForwardedTo.length > 0
+        ? { skipped_already_forwarded_to: filtered.skippedAlreadyForwardedTo }
+        : {}),
+    };
   } catch (error) {
     return failure(error);
   }
@@ -414,23 +511,138 @@ export async function updateEmailForwardDraft(
 
 // ---- Mutating tools (request-scoped authorization enforced in the executor) ----
 
+async function checkDraftAlreadyForwarded(
+  draftModule: EmailForwardDraftModule,
+  draftId: number,
+  envelopeRecipientsJson: string | null | undefined,
+  allowReforward: boolean | undefined
+): Promise<EmailOrganizationToolResult<never> | null> {
+  if (allowReforward === true || typeof draftModule.readDraft !== "function") {
+    return null;
+  }
+  const draft = await draftModule.readDraft(draftId);
+  if (!draft || draft.status === "submitted") return null;
+
+  const envelopeRecipients = parseStringArrayJson(envelopeRecipientsJson ?? "[]")
+    .map(normalizeEmailAddress)
+    .filter((addr) => addr !== "");
+  if (envelopeRecipients.length === 0) return null;
+
+  const operationModule = new EmailOrganizationOperationModule();
+  const forwardedMap = await operationModule.findForwardedRecipientsByMessageIds([
+    draft.messageId,
+  ]);
+  const priorSet = new Set(forwardedMap[draft.messageId] ?? []);
+  const alreadyForwarded = envelopeRecipients.filter((addr) => priorSet.has(addr));
+  if (alreadyForwarded.length !== envelopeRecipients.length) return null;
+
+  log.info(
+    `[EmailOrganizationAiTools] skipping send_email_forward for draft=${draft.id} message=${draft.messageId} (already forwarded to ${alreadyForwarded.join(", ")})`
+  );
+  return {
+    success: false,
+    code: "ALREADY_FORWARDED",
+    error: `Message ${draft.messageId} was already forwarded to ${alreadyForwarded.join(", ")}. Skipped duplicate forward. Pass allow_reforward=true only if the user explicitly asked to forward it again.`,
+    result: {
+      skipped: true,
+      message_id: draft.messageId,
+      draft_id: draft.id,
+      already_forwarded_to: alreadyForwarded,
+    },
+  };
+}
+
+async function resolveSentCopyWarning(
+  status: EmailSentCopyStatus | undefined
+): Promise<string | undefined> {
+  if (status === "failed" || status === "unknown") {
+    return await sentCopyWarningSentence(status);
+  }
+  return undefined;
+}
+
+async function mapSendForwardOutcome(
+  outcome: Awaited<ReturnType<EmailForwardDeliveryService["sendApprovedForward"]>>
+): Promise<EmailOrganizationToolResult<{ result: Record<string, unknown> }>> {
+  const resultRecord = { ...outcome } as unknown as Record<string, unknown>;
+  const warning = await resolveSentCopyWarning(outcome.sentCopyStatus);
+  const warningField = warning !== undefined ? { warning } : {};
+
+  if (outcome.status === "already_processed") {
+    if (outcome.priorOutcome !== "succeeded") {
+      return {
+        success: false,
+        error: `This forward was already attempted; the prior operation is ${outcome.priorOutcome}.`,
+        code: "ALREADY_ATTEMPTED",
+        ...warningField,
+        result: resultRecord,
+      };
+    }
+    return {
+      success: true,
+      ...(warning !== undefined ? { warning, code: "SENT_COPY_UNVERIFIED" } : {}),
+      result: resultRecord,
+    };
+  }
+  if (outcome.status === "failed") {
+    return {
+      success: false,
+      error: outcome.error,
+      code: outcome.code,
+      ...warningField,
+      result: resultRecord,
+    };
+  }
+  if (outcome.status === "outcome_unknown") {
+    return {
+      success: false,
+      error: "Forward outcome unknown; check status before retrying.",
+      code: "OUTCOME_UNKNOWN",
+      ...warningField,
+      result: resultRecord,
+    };
+  }
+  if (outcome.outcome === "partially_succeeded") {
+    return {
+      success: false,
+      error: "Partial recipient acceptance: not all recipients were accepted.",
+      code: "PARTIAL_RECIPIENT_ACCEPTANCE",
+      ...warningField,
+      result: resultRecord,
+    };
+  }
+  return {
+    success: true,
+    ...(warning !== undefined ? { warning, code: "SENT_COPY_UNVERIFIED" } : {}),
+    result: resultRecord,
+  };
+}
+
 export async function sendEmailForward(
   args: unknown,
   context?: SkillExecutionContext
 ): Promise<EmailOrganizationToolResult<{ result: Record<string, unknown> }>> {
   const scheduledGuard = assertInteractive(context);
-    if (scheduledGuard !== null) return scheduledGuard;
-    const readinessGate = gateOrganizationReadiness();
+  if (scheduledGuard !== null) return scheduledGuard;
+  const readinessGate = gateOrganizationReadiness();
   if (readinessGate !== null) return readinessGate;
   const gate = await gateAiEntitlement();
-    if (gate !== null) return gate;
-    try {
+  if (gate !== null) return gate;
+  try {
     const input = sendForwardSchema.parse(args);
     const draftModule = new EmailForwardDraftModule();
     const revision = await draftModule.readRevision(input.revision_id);
     if (!revision || revision.draftId !== input.draft_id) {
       return { success: false, error: "Revision does not belong to the draft.", code: "REVISION_CHANGED" };
     }
+    const duplicateSkip = await checkDraftAlreadyForwarded(
+      draftModule,
+      input.draft_id,
+      revision.envelopeRecipientsJson,
+      input.allow_reforward
+    );
+    if (duplicateSkip !== null) return duplicateSkip;
+
     const authorizationModule = new EmailOrganizationAuthorizationModule();
     const authorization = await authorizationModule.issue({
       draftId: input.draft_id,
@@ -449,100 +661,7 @@ export async function sendEmailForward(
     log.info(
       `[EmailOrganizationAiTools] send_email_forward outcome=${outcome.status} correlation=${outcome.requestCorrelationId}`
     );
-    // R10: top-level success only for VERIFIED complete success; partial
-    // acceptance, failure and unknowns surface through the envelope.
-    if (outcome.status === "already_processed") {
-      // R10-02 (AC-22): a replay repeats the Sent-copy warning when the
-      // prior attempt stored an unverified copy — the status rides the
-      // replay return now, so the user re-sees the sentence without the
-      // tool re-sending anything.
-      const replayWarning =
-        outcome.sentCopyStatus === "failed" || outcome.sentCopyStatus === "unknown"
-          ? await sentCopyWarningSentence(outcome.sentCopyStatus)
-          : undefined;
-      if (outcome.priorOutcome !== "succeeded") {
-        return {
-          success: false,
-          error: `This forward was already attempted; the prior operation is ${outcome.priorOutcome}.`,
-          code: "ALREADY_ATTEMPTED",
-          ...(replayWarning !== undefined ? { warning: replayWarning } : {}),
-          result: { ...outcome } as unknown as Record<string, unknown>,
-        };
-      }
-      return {
-        success: true,
-        ...(replayWarning !== undefined
-          ? { warning: replayWarning, code: "SENT_COPY_UNVERIFIED" }
-          : {}),
-        result: { ...outcome } as unknown as Record<string, unknown>,
-      };
-    }
-    if (outcome.status === "failed" || outcome.status === "outcome_unknown") {
-      // R9-02: the all-rejected delivery return now carries sentCopyStatus
-      // — the failed branch warns from it (AC-22 covers this surface too).
-      if (
-        outcome.status === "failed" &&
-        (outcome.sentCopyStatus === "failed" || outcome.sentCopyStatus === "unknown")
-      ) {
-        const failedCopyWarning = await sentCopyWarningSentence(outcome.sentCopyStatus);
-        return {
-          success: false,
-          error: outcome.error,
-          code: outcome.code,
-          warning: failedCopyWarning,
-          result: { ...outcome } as unknown as Record<string, unknown>,
-        };
-      }
-      // R8-03 (AC-22): the UNKNOWN return carries the Sent-copy warning too
-      // — the status rides inside `result`, and the transcript sentence
-      // uses the shared translated label instead of the raw token.
-      const unknownCopyWarning =
-        outcome.status === "outcome_unknown" &&
-        outcome.sentCopyStatus !== undefined &&
-        (outcome.sentCopyStatus === "failed" || outcome.sentCopyStatus === "unknown")
-          ? await sentCopyWarningSentence(outcome.sentCopyStatus)
-          : undefined;
-      return {
-        success: false,
-        error:
-          outcome.status === "failed"
-            ? outcome.error
-            : "Forward outcome unknown; check status before retrying.",
-        code:
-          outcome.status === "failed"
-            ? outcome.code
-            : "OUTCOME_UNKNOWN",
-        ...(unknownCopyWarning !== undefined ? { warning: unknownCopyWarning } : {}),
-        result: { ...outcome } as unknown as Record<string, unknown>,
-      };
-    }
-    if (outcome.status === "submitted" && outcome.outcome === "partially_succeeded") {
-      // R9-02 (AC-22): partial acceptance carries the Sent-copy sentence on
-      // the surface the user is looking at — this turn's tool result.
-      const partialCopyWarning =
-        outcome.sentCopyStatus === "failed" || outcome.sentCopyStatus === "unknown"
-          ? await sentCopyWarningSentence(outcome.sentCopyStatus)
-          : undefined;
-      return {
-        success: false,
-        error: "Partial recipient acceptance: not all recipients were accepted.",
-        code: "PARTIAL_RECIPIENT_ACCEPTANCE",
-        ...(partialCopyWarning !== undefined ? { warning: partialCopyWarning } : {}),
-        result: { ...outcome } as unknown as Record<string, unknown>,
-      };
-    }
-    // R7-03 (AC-22): the Sent-copy warning surfaces in the CHAT transcript
-    // too — the status rides the envelope with a machine-readable code, so
-    // a user who never opens the detail page still sees it.
-    if (outcome.status === "submitted" && (outcome.sentCopyStatus === "failed" || outcome.sentCopyStatus === "unknown")) {
-      return {
-        success: true,
-        warning: await sentCopyWarningSentence(outcome.sentCopyStatus),
-        code: "SENT_COPY_UNVERIFIED",
-        result: { ...outcome } as unknown as Record<string, unknown>,
-      };
-    }
-    return { success: true, result: { ...outcome } };
+    return await mapSendForwardOutcome(outcome);
   } catch (error) {
     return failure(error);
   }

@@ -1155,6 +1155,7 @@ export default {
       OPERATION_NOT_FOUND: "操作が見つかりません",
       OPERATION_NOT_CANCELLABLE: "現在キャンセルできません",
       ALREADY_IN_TRASH: "既にゴミ箱にあります",
+      ALREADY_FORWARDED: "この宛先には既に転送済みです",
       AI_DISABLED: "AI は無効です",
       ACTION_NOT_AUTHORIZED: "操作が承認されていません",
       MIME_UNSUPPORTED: "対応していない内容形式です",

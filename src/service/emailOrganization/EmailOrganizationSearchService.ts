@@ -3,6 +3,7 @@ import { BaseModule } from "@/modules/baseModule";
 import { EmailReceivedMessageModule } from "@/modules/EmailReceivedMessageModule";
 import { EmailServiceModule } from "@/modules/emailServiceModule";
 import { EmailMessageLocationModule } from "@/modules/EmailMessageLocationModule";
+import { EmailOrganizationOperationModule } from "@/modules/EmailOrganizationOperationModule";
 import type { EmailMailboxAdapter } from "@/service/emailOrganization/EmailMailboxAdapter";
 import { ImapEmailMailboxAdapter } from "@/service/emailOrganization/ImapEmailMailboxAdapter";
 import { EmailOrganizationCapabilityService } from "@/service/emailOrganization/EmailOrganizationCapabilityService";
@@ -56,6 +57,8 @@ export interface OrganizationSearchResultRow {
   readonly isUnread: boolean;
   /** null = unknown (server rows cannot report attachment presence). */
   readonly hasAttachments: boolean | null;
+  /** Normalized recipient addresses this message was already forwarded to. */
+  readonly forwardedTo: readonly string[];
 }
 
 export interface OrganizationSearchResult {
@@ -79,6 +82,7 @@ export class EmailOrganizationSearchService extends BaseModule {
   private readonly messageModule: EmailReceivedMessageModule;
   private readonly serviceModule: EmailServiceModule;
   private readonly locationModule: EmailMessageLocationModule;
+  private readonly operationModule: EmailOrganizationOperationModule;
   private readonly adapter: EmailMailboxAdapter;
   private readonly capabilityService: EmailOrganizationCapabilityService;
 
@@ -90,6 +94,7 @@ export class EmailOrganizationSearchService extends BaseModule {
     this.messageModule = new EmailReceivedMessageModule();
     this.serviceModule = new EmailServiceModule();
     this.locationModule = new EmailMessageLocationModule();
+    this.operationModule = new EmailOrganizationOperationModule();
     this.adapter = options?.adapter ?? new ImapEmailMailboxAdapter();
     this.capabilityService =
       options?.capabilityService ?? new EmailOrganizationCapabilityService();
@@ -150,9 +155,11 @@ export class EmailOrganizationSearchService extends BaseModule {
       keysetBefore,
       limit: pageSize,
     });
-    const folders = await this.locationModule.readByMessageIds(
-      result.rows.map((row) => row.id)
-    );
+    const messageIds = result.rows.map((row) => row.id);
+    const [folders, forwardedByMessageId] = await Promise.all([
+      this.locationModule.readByMessageIds(messageIds),
+      this.operationModule.findForwardedRecipientsByMessageIds(messageIds),
+    ]);
     const folderByMessageId = new Map(folders.map((row) => [row.messageId, row.folderPath]));
     const lastRow = result.rows[result.rows.length - 1];
     return {
@@ -169,6 +176,7 @@ export class EmailOrganizationSearchService extends BaseModule {
         receivedAt: row.receivedAt.toISOString(),
         isUnread: row.isUnread === 1,
         hasAttachments: row.hasAttachments === 1,
+        forwardedTo: forwardedByMessageId[row.id] ?? [],
       })),
       totalMatched: result.totalMatched,
       complete: !result.truncated,
@@ -200,8 +208,61 @@ export class EmailOrganizationSearchService extends BaseModule {
   private async searchServer(
     input: OrganizationSearchInput
   ): Promise<OrganizationSearchResult> {
+    const receiveConfig = await this.loadServerReceiveConfig(input.emailServiceId);
+    const { folders, pageSize } = validateServerSearchInput(input, receiveConfig);
+    const queryHash = searchQueryHash(input, folders);
+    const cursorState = decodeServerCursor(input.cursor, queryHash, folders.length);
+    const scan = await this.scanServerFolders({
+      input,
+      receiveConfig,
+      folders,
+      pageSize,
+      cursorState,
+    });
+
+    const pageCutShort = scan.rows.length >= pageSize;
+    const nextCursor =
+      !scan.foldersExhausted && scan.resumePosition !== null
+        ? encodeCursor({
+            v: 1,
+            q: queryHash,
+            folderIndex: scan.resumePosition.folderIndex,
+            resumeUid: scan.resumePosition.resumeUid,
+          })
+        : null;
+
+    const scanFinished =
+      !scan.capped &&
+      !scan.budgetExhausted &&
+      scan.failedFolders.length === 0 &&
+      !pageCutShort &&
+      scan.foldersExhausted;
+
+    return {
+      source: "server",
+      emailServiceId: input.emailServiceId,
+      searchedFolders: scan.searchedFolders,
+      failedFolders: scan.failedFolders,
+      rows: scan.rows,
+      totalMatched: scanFinished ? scan.rows.length : null,
+      complete: scanFinished,
+      truncated: pageCutShort,
+      lastSyncAt: null,
+      limitation: buildServerLimitation({
+        capped: scan.capped,
+        budgetExhausted: scan.budgetExhausted,
+        failedFolders: scan.failedFolders,
+        scanFinished,
+      }),
+      nextCursor,
+    };
+  }
+
+  private async loadServerReceiveConfig(
+    emailServiceId: number
+  ): Promise<EmailReceiveConnectionConfig> {
     const receiveConfig: EmailReceiveConnectionConfig | null =
-      await this.serviceModule.getEmailServiceReceiveConfig(input.emailServiceId);
+      await this.serviceModule.getEmailServiceReceiveConfig(emailServiceId);
     if (!receiveConfig) {
       throw new EmailOrganizationActionError(
         "ACCOUNT_NOT_AVAILABLE",
@@ -209,207 +270,271 @@ export class EmailOrganizationSearchService extends BaseModule {
         false
       );
     }
-    const folders = input.folderPaths && input.folderPaths.length > 0
-      ? [...input.folderPaths]
-      : [receiveConfig.folder];
-    if (folders.length === 0) {
-      throw new EmailOrganizationActionError(
-        "VALIDATION_FAILED",
-        "folderPaths must contain at least one folder when provided.",
-        false
-      );
-    }
-    const pageSize = Math.min(Math.max(input.pageSize ?? 25, 1), SERVER_SCAN_PAGE_MAX);
-    // R5-09: an exact true/false attachment filter the server cannot apply
-    // is REFUSED — returning the unfiltered page would be a silent broader
-    // hit list (PRD §7). Attachment presence on server rows reports unknown.
-    if (input.hasAttachments !== undefined) {
-      throw new EmailOrganizationActionError(
-        "VALIDATION_FAILED",
-        "Attachment presence cannot be evaluated by a server search; use source: 'local' or drop the hasAttachments filter.",
-        false
-      );
-    }
-    const rows: OrganizationSearchResultRow[] = [];
-    const failedFolders: Array<{ folderPath: string; reasonCode: string }> = [];
-    const searchedFolders: string[] = [];
-    let candidatesSeen = 0;
-    let capped = false;
-    // Design §11: bounded work — 1000 candidates or 30 seconds overall.
-    const deadline = Date.now() + SERVER_SCAN_BUDGET_MS;
-    let budgetExhausted = false;
-    // R5-09: the resume position is the (folder, matched-UID offset) the
-    // previous page actually stopped at; the query hash refuses foreign
-    // cursors and out-of-range/negative fields are rejected outright.
-    const queryHash = searchQueryHash(input, folders);
-    const cursorState = decodeServerCursor(input.cursor, queryHash, folders.length);
-    const fromMs = input.receivedFrom ? new Date(input.receivedFrom).getTime() : null;
-    const toMs = input.receivedTo ? new Date(input.receivedTo).getTime() : null;
-    // R8-02: the resume position is a UID high-water mark per folder —
-    // stable when the mailbox changes between pages (an index into a fresh
-    // SEARCH shifts and repeats rows).
-    let resumePosition: { folderIndex: number; resumeUid: number } | null = null;
-    let foldersExhausted = true;
+    return receiveConfig;
+  }
 
-    outer: for (let folderIndex = cursorState.folderIndex; folderIndex < folders.length; folderIndex += 1) {
-      const folder = folders[folderIndex];
-      let resumeUid = folderIndex === cursorState.folderIndex ? cursorState.resumeUid : 0;
-      for (;;) {
-        if (rows.length >= pageSize) {
-          resumePosition = { folderIndex, resumeUid };
-          foldersExhausted = false;
-          break outer;
-        }
-        if (candidatesSeen >= SERVER_SCAN_CANDIDATE_CAP) {
-          capped = true;
-          resumePosition = { folderIndex, resumeUid };
-          foldersExhausted = false;
-          break outer;
-        }
-        if (Date.now() >= deadline) {
-          budgetExhausted = true;
-          resumePosition = { folderIndex, resumeUid };
-          foldersExhausted = false;
-          break outer;
-        }
-        const windowCap = Math.min(SERVER_SCAN_WINDOW, SERVER_SCAN_CANDIDATE_CAP - candidatesSeen);
-        const result = await this.adapter.searchUids(
-          receiveConfig,
-          folder,
-          {
-            fromAddress: input.fromAddress,
-            subject: input.subject,
-            since: input.receivedFrom ? new Date(input.receivedFrom) : undefined,
-            before: input.receivedTo ? new Date(input.receivedTo) : undefined,
-            unreadOnly: input.unreadOnly,
-            cap: windowCap,
-            resumeUid,
-          }
-        );
-        // Review (false completeness): a failed folder search is never a
-        // "no matches" result — it is disclosed and forces complete:false.
-        if (result.status !== "listed") {
-          failedFolders.push({ folderPath: folder, reasonCode: result.reasonCode });
-          // R7-02: STOP at the hole. The rows already returned come from
-          // folders BEFORE the failure; the cursor points AT the failed
-          // folder so the next page retries it and then walks forward.
-          // Scanning past the hole (R6-02) either replaced the resume point
-          // with a later folder or re-served the later folders' rows twice.
-          resumePosition = { folderIndex, resumeUid };
-          foldersExhausted = false;
-          break outer;
-        }
-        searchedFolders.push(folder);
-        // R6-02: the adapter's per-window `capped` bit is NOT ORed here —
-        // during a windowed scan every non-final window reports "cut before
-        // the end", and the service's own counters (candidatesSeen ceiling,
-        // unfinished folder scan) are what honestly force incomplete.
-        candidatesSeen += result.candidates.length;
-        // R15: exact UTC post-filter over the coarse IMAP date search.
-        // R5-09: the cursor advances by the candidates actually CONSUMED —
-        // date-filtered candidates included — and stops mid-window when the
-        // page fills, so the next page resumes at the first unprocessed UID.
-        let consumedInWindow = 0;
-        let pageFilled = false;
-        let lastConsumedUid = resumeUid;
-        for (const candidate of result.candidates) {
-          if (rows.length >= pageSize) {
-            pageFilled = true;
-            break;
-          }
-          consumedInWindow += 1;
-          // R8-02: the high-water mark advances over every CONSUMED
-          // candidate — date-filtered ones included (they were seen and
-          // must not be re-served).
-          const candidateUid = Number(candidate.uid);
-          if (Number.isFinite(candidateUid) && candidateUid > lastConsumedUid) {
-            lastConsumedUid = candidateUid;
-          }
-          const rowMs = candidate.date !== null ? new Date(candidate.date).getTime() : null;
-          if (fromMs !== null && (rowMs === null || rowMs < fromMs)) continue;
-          if (toMs !== null && (rowMs === null || rowMs >= toMs)) continue;
-          rows.push({
-            messageId: null,
-            providerUid: candidate.uid,
-            folderPath: folder,
-            fromAddress: candidate.fromAddress ?? "",
-            subject: candidate.subject ?? "",
-            receivedAt: candidate.date ?? "",
-            isUnread: candidate.seen === false,
-            hasAttachments: null,
-          });
-        }
-        void consumedInWindow;
-        resumeUid = lastConsumedUid;
-        if (pageFilled) {
-          resumePosition = { folderIndex, resumeUid };
-          foldersExhausted = false;
-          break outer;
-        }
-        if (result.candidates.length < windowCap) {
-          // Folder exhausted: continue with the next folder at resume 0.
-          break;
-        }
-      }
-    }
-    // R8-02: the cursor points at the folder being scanned and the last
-    // consumed UID — the page-stable resume point.
-    const pageCutShort = rows.length >= pageSize;
-    const nextCursor =
-      !foldersExhausted && resumePosition !== null
-        ? encodeCursor({
-            v: 1,
-            q: queryHash,
-            folderIndex: resumePosition.folderIndex,
-            resumeUid: resumePosition.resumeUid,
-          })
-        : null;
+  private async scanServerFolders(params: {
+    input: OrganizationSearchInput;
+    receiveConfig: EmailReceiveConnectionConfig;
+    folders: readonly string[];
+    pageSize: number;
+    cursorState: { folderIndex: number; resumeUid: number };
+  }): Promise<{
+    rows: OrganizationSearchResultRow[];
+    failedFolders: Array<{ folderPath: string; reasonCode: string }>;
+    searchedFolders: string[];
+    capped: boolean;
+    budgetExhausted: boolean;
+    foldersExhausted: boolean;
+    resumePosition: { folderIndex: number; resumeUid: number } | null;
+  }> {
+    const { input, receiveConfig, folders, pageSize, cursorState } = params;
+    const state = {
+      rows: [] as OrganizationSearchResultRow[],
+      failedFolders: [] as Array<{ folderPath: string; reasonCode: string }>,
+      searchedFolders: [] as string[],
+      candidatesSeen: 0,
+      capped: false,
+      budgetExhausted: false,
+      foldersExhausted: true,
+      resumePosition: null as { folderIndex: number; resumeUid: number } | null,
+      deadline: Date.now() + SERVER_SCAN_BUDGET_MS,
+      fromMs: input.receivedFrom ? new Date(input.receivedFrom).getTime() : null,
+      toMs: input.receivedTo ? new Date(input.receivedTo).getTime() : null,
+    };
 
-    const limitationParts: string[] = [];
-    if (capped) {
-      limitationParts.push(
-        `The server scan stopped at the ${SERVER_SCAN_CANDIDATE_CAP}-candidate bound; results are incomplete and not an exact total.`
-      );
-    }
-    if (budgetExhausted) {
-      limitationParts.push(
-        `The server scan exceeded its ${Math.round(SERVER_SCAN_BUDGET_MS / 1000)}s budget; remaining folders were not searched.`
-      );
-    }
-    if (failedFolders.length > 0) {
-      limitationParts.push(
-        `${failedFolders.length} folder(s) could not be searched (${failedFolders.map((f) => f.reasonCode).join(", ")}).`
-      );
-    }
-    if (!capped && !budgetExhausted && failedFolders.length === 0) {
-      limitationParts.push(
-        "Server metadata is a bounded scan, not an exact total; attachment presence is not server-filtered and reports unknown."
-      );
-    }
-
-    const scanFinished = !capped && !budgetExhausted && failedFolders.length === 0 && !pageCutShort && foldersExhausted;
-    if (!scanFinished) {
-      // R6-02: the numeric field is the page size, never a matched total
-      // when the scan stopped early.
-      limitationParts.push("rows is the current page, not a matched total.");
+    for (let folderIndex = cursorState.folderIndex; folderIndex < folders.length; folderIndex += 1) {
+      const startUid = folderIndex === cursorState.folderIndex ? cursorState.resumeUid : 0;
+      const stopped = await this.scanSingleServerFolder({
+        input,
+        receiveConfig,
+        folder: folders[folderIndex],
+        folderIndex,
+        startUid,
+        pageSize,
+        state,
+      });
+      if (stopped) break;
     }
 
     return {
-      source: "server",
-      emailServiceId: input.emailServiceId,
-      searchedFolders: searchedFolders,
-      failedFolders,
-      rows,
-      // R7-02: the page length is not a matched total — publish a number
-      // ONLY when the scan completed; otherwise null (never a fake total).
-      totalMatched: scanFinished ? rows.length : null,
-      complete: !capped && !budgetExhausted && failedFolders.length === 0 && !pageCutShort && foldersExhausted,
-      truncated: rows.length >= pageSize,
-      lastSyncAt: null,
-      limitation: limitationParts.join(" "),
-      nextCursor,
+      rows: state.rows,
+      failedFolders: state.failedFolders,
+      searchedFolders: state.searchedFolders,
+      capped: state.capped,
+      budgetExhausted: state.budgetExhausted,
+      foldersExhausted: state.foldersExhausted,
+      resumePosition: state.resumePosition,
     };
   }
+
+  private async scanSingleServerFolder(params: {
+    input: OrganizationSearchInput;
+    receiveConfig: EmailReceiveConnectionConfig;
+    folder: string;
+    folderIndex: number;
+    startUid: number;
+    pageSize: number;
+    state: {
+      rows: OrganizationSearchResultRow[];
+      failedFolders: Array<{ folderPath: string; reasonCode: string }>;
+      searchedFolders: string[];
+      candidatesSeen: number;
+      capped: boolean;
+      budgetExhausted: boolean;
+      foldersExhausted: boolean;
+      resumePosition: { folderIndex: number; resumeUid: number } | null;
+      deadline: number;
+      fromMs: number | null;
+      toMs: number | null;
+    };
+  }): Promise<boolean> {
+    const { input, receiveConfig, folder, folderIndex, pageSize, state } = params;
+    let resumeUid = params.startUid;
+
+    for (;;) {
+      const limitReason = checkServerScanLimit(state, pageSize);
+      if (limitReason !== null) {
+        recordServerLimitStop(state, limitReason, folderIndex, resumeUid);
+        return true;
+      }
+
+      const windowCap = Math.min(SERVER_SCAN_WINDOW, SERVER_SCAN_CANDIDATE_CAP - state.candidatesSeen);
+      const result = await this.adapter.searchUids(receiveConfig, folder, {
+        fromAddress: input.fromAddress,
+        subject: input.subject,
+        since: input.receivedFrom ? new Date(input.receivedFrom) : undefined,
+        before: input.receivedTo ? new Date(input.receivedTo) : undefined,
+        unreadOnly: input.unreadOnly,
+        cap: windowCap,
+        resumeUid,
+      });
+
+      if (result.status !== "listed") {
+        state.failedFolders.push({ folderPath: folder, reasonCode: result.reasonCode });
+        state.resumePosition = { folderIndex, resumeUid };
+        state.foldersExhausted = false;
+        return true;
+      }
+
+      state.searchedFolders.push(folder);
+      state.candidatesSeen += result.candidates.length;
+      const consumed = consumeServerCandidates({
+        candidates: result.candidates,
+        folder,
+        pageSize,
+        fromMs: state.fromMs,
+        toMs: state.toMs,
+        resumeUid,
+        rows: state.rows,
+      });
+      resumeUid = consumed.lastConsumedUid;
+      if (consumed.pageFilled) {
+        state.resumePosition = { folderIndex, resumeUid };
+        state.foldersExhausted = false;
+        return true;
+      }
+      if (result.candidates.length < windowCap) {
+        return false;
+      }
+    }
+  }
+}
+
+function recordServerLimitStop(
+  state: {
+    capped: boolean;
+    budgetExhausted: boolean;
+    resumePosition: { folderIndex: number; resumeUid: number } | null;
+    foldersExhausted: boolean;
+  },
+  limitReason: "page" | "capped" | "budget",
+  folderIndex: number,
+  resumeUid: number
+): void {
+  if (limitReason === "capped") state.capped = true;
+  if (limitReason === "budget") state.budgetExhausted = true;
+  state.resumePosition = { folderIndex, resumeUid };
+  state.foldersExhausted = false;
+}
+
+function validateServerSearchInput(
+  input: OrganizationSearchInput,
+  receiveConfig: EmailReceiveConnectionConfig
+): { folders: string[]; pageSize: number } {
+  const folders = input.folderPaths && input.folderPaths.length > 0
+    ? [...input.folderPaths]
+    : [receiveConfig.folder];
+  if (folders.length === 0) {
+    throw new EmailOrganizationActionError(
+      "VALIDATION_FAILED",
+      "folderPaths must contain at least one folder when provided.",
+      false
+    );
+  }
+  if (input.hasAttachments !== undefined) {
+    throw new EmailOrganizationActionError(
+      "VALIDATION_FAILED",
+      "Attachment presence cannot be evaluated by a server search; use source: 'local' or drop the hasAttachments filter.",
+      false
+    );
+  }
+  const pageSize = Math.min(Math.max(input.pageSize ?? 25, 1), SERVER_SCAN_PAGE_MAX);
+  return { folders, pageSize };
+}
+
+function checkServerScanLimit(
+  state: { rows: readonly unknown[]; candidatesSeen: number; deadline: number },
+  pageSize: number
+): "page" | "capped" | "budget" | null {
+  if (state.rows.length >= pageSize) return "page";
+  if (state.candidatesSeen >= SERVER_SCAN_CANDIDATE_CAP) return "capped";
+  if (Date.now() >= state.deadline) return "budget";
+  return null;
+}
+
+function consumeServerCandidates(params: {
+  candidates: ReadonlyArray<{
+    uid: string;
+    fromAddress?: string | null;
+    subject?: string | null;
+    date: string | null;
+    seen?: boolean;
+  }>;
+  folder: string;
+  pageSize: number;
+  fromMs: number | null;
+  toMs: number | null;
+  resumeUid: number;
+  rows: OrganizationSearchResultRow[];
+}): { pageFilled: boolean; lastConsumedUid: number } {
+  let lastConsumedUid = params.resumeUid;
+  for (const candidate of params.candidates) {
+    if (params.rows.length >= params.pageSize) {
+      return { pageFilled: true, lastConsumedUid };
+    }
+    const candidateUid = Number(candidate.uid);
+    if (Number.isFinite(candidateUid) && candidateUid > lastConsumedUid) {
+      lastConsumedUid = candidateUid;
+    }
+    if (!matchesDateBounds(candidate.date, params.fromMs, params.toMs)) continue;
+    params.rows.push({
+      messageId: null,
+      providerUid: candidate.uid,
+      folderPath: params.folder,
+      fromAddress: candidate.fromAddress ?? "",
+      subject: candidate.subject ?? "",
+      receivedAt: candidate.date ?? "",
+      isUnread: candidate.seen === false,
+      hasAttachments: null,
+      forwardedTo: [],
+    });
+  }
+  return { pageFilled: false, lastConsumedUid };
+}
+
+function matchesDateBounds(
+  dateIso: string | null,
+  fromMs: number | null,
+  toMs: number | null
+): boolean {
+  const rowMs = dateIso !== null ? new Date(dateIso).getTime() : null;
+  if (fromMs !== null && (rowMs === null || rowMs < fromMs)) return false;
+  if (toMs !== null && (rowMs === null || rowMs >= toMs)) return false;
+  return true;
+}
+
+function buildServerLimitation(params: {
+  capped: boolean;
+  budgetExhausted: boolean;
+  failedFolders: ReadonlyArray<{ folderPath: string; reasonCode: string }>;
+  scanFinished: boolean;
+}): string {
+  const limitationParts: string[] = [];
+  if (params.capped) {
+    limitationParts.push(
+      `The server scan stopped at the ${SERVER_SCAN_CANDIDATE_CAP}-candidate bound; results are incomplete and not an exact total.`
+    );
+  }
+  if (params.budgetExhausted) {
+    limitationParts.push(
+      `The server scan exceeded its ${Math.round(SERVER_SCAN_BUDGET_MS / 1000)}s budget; remaining folders were not searched.`
+    );
+  }
+  if (params.failedFolders.length > 0) {
+    limitationParts.push(
+      `${params.failedFolders.length} folder(s) could not be searched (${params.failedFolders.map((f) => f.reasonCode).join(", ")}).`
+    );
+  }
+  if (!params.capped && !params.budgetExhausted && params.failedFolders.length === 0) {
+    limitationParts.push(
+      "Server metadata is a bounded scan, not an exact total; attachment presence is not server-filtered and reports unknown."
+    );
+  }
+  if (!params.scanFinished) {
+    limitationParts.push("rows is the current page, not a matched total.");
+  }
+  return limitationParts.join(" ");
 }
 
 /** Opaque cursor payload: version + query binding + mode position. */

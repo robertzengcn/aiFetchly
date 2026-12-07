@@ -1132,6 +1132,7 @@ export default {
       OPERATION_NOT_FOUND: "未找到操作",
       OPERATION_NOT_CANCELLABLE: "操作当前无法取消",
       ALREADY_IN_TRASH: "已在废件箱",
+      ALREADY_FORWARDED: "已转发给该收件人",
       AI_DISABLED: "AI 已禁用",
       ACTION_NOT_AUTHORIZED: "操作未获授权",
       MIME_UNSUPPORTED: "不支持的内容类型",

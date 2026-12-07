@@ -324,4 +324,87 @@ describe("EmailOrganizationOperationModel + AuthorizationModel", () => {
     const revoked = await authorizations.revokeAllForDraft(77, "draft edited", new Date());
     expect(revoked).toBe(1);
   });
+
+  it("finds previously accepted forward recipients per message and ignores failed or non-forward operations", async () => {
+    await seedMessage(220);
+    await seedMessage(221);
+    await seedMessage(222);
+
+    // 1. Succeeded forward to two recipients (mixed case)
+    await operations.createOperation({
+      operationId: "op-fwd-220-1",
+      kind: "forward",
+      emailServiceId: 1,
+      origin: "tool_confirmation",
+      payloadHash: "1".repeat(64),
+      idempotencyKey: "k-fwd-220-1",
+      messageIds: [220],
+    });
+    const fwdItems1 = await operations.listItems("op-fwd-220-1");
+    await operations.finalizeItem({
+      itemId: fwdItems1[0].id,
+      operationId: "op-fwd-220-1",
+      status: "succeeded",
+      acceptedRecipients: ["ZengJianZe@Gmail.com", "boss@example.test"],
+      rejectedRecipients: [],
+      unknownRecipients: [],
+    });
+
+    // 2. Partially succeeded forward on message 221: one accepted, one rejected
+    await operations.createOperation({
+      operationId: "op-fwd-221-1",
+      kind: "forward",
+      emailServiceId: 1,
+      origin: "tool_confirmation",
+      payloadHash: "2".repeat(64),
+      idempotencyKey: "k-fwd-221-1",
+      messageIds: [221],
+    });
+    const fwdItems2 = await operations.listItems("op-fwd-221-1");
+    await operations.finalizeItem({
+      itemId: fwdItems2[0].id,
+      operationId: "op-fwd-221-1",
+      status: "partially_succeeded",
+      acceptedRecipients: ["alice@example.test"],
+      rejectedRecipients: ["bob@example.test"],
+      unknownRecipients: [],
+    });
+
+    // 3. Failed forward on message 222: should NOT count
+    await operations.createOperation({
+      operationId: "op-fwd-222-fail",
+      kind: "forward",
+      emailServiceId: 1,
+      origin: "tool_confirmation",
+      payloadHash: "3".repeat(64),
+      idempotencyKey: "k-fwd-222-fail",
+      messageIds: [222],
+    });
+    const fwdItems3 = await operations.listItems("op-fwd-222-fail");
+    await operations.finalizeItem({
+      itemId: fwdItems3[0].id,
+      operationId: "op-fwd-222-fail",
+      status: "failed",
+      acceptedRecipients: [],
+      rejectedRecipients: ["zengjianze@gmail.com"],
+      unknownRecipients: [],
+      errorCode: "PROVIDER_REJECTED",
+    });
+
+    // 4. Trash operation on message 222: should NOT count
+    await operations.createOperation(createInput("op-trash-222", [222]));
+    const trashItems = await operations.listItems("op-trash-222");
+    await operations.finalizeItem({
+      itemId: trashItems[0].id,
+      operationId: "op-trash-222",
+      status: "succeeded",
+    });
+
+    const map = await operations.findForwardedRecipientsByMessageIds([220, 221, 222]);
+    expect(map).toEqual({
+      220: ["boss@example.test", "zengjianze@gmail.com"],
+      221: ["alice@example.test"],
+    });
+    expect(await operations.findForwardedRecipientsByMessageIds([])).toEqual({});
+  });
 });

@@ -186,6 +186,8 @@ export interface AiEmailMessageSummary {
    * blocking on a `not_started`/`sent` row without a separate detection call.
    */
   replyEvidence: AiEmailReplyEvidence;
+  /** Normalized recipient addresses this message was already forwarded to. */
+  forwardedTo?: string[];
 }
 
 /** Detailed view of one stored message, with sanitized body. */

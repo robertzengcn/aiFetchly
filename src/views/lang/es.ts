@@ -1175,6 +1175,7 @@ export default {
       OPERATION_NOT_FOUND: "Operación no encontrada",
       OPERATION_NOT_CANCELLABLE: "No cancelable ahora",
       ALREADY_IN_TRASH: "Ya en la papelera",
+      ALREADY_FORWARDED: "Ya reenviado a este destinatario",
       AI_DISABLED: "IA deshabilitada",
       ACTION_NOT_AUTHORIZED: "Acción no autorizada",
       MIME_UNSUPPORTED: "Tipo de contenido no compatible",

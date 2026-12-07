@@ -2,6 +2,7 @@ import { ZodError } from "zod";
 import { log } from "@/modules/Logger";
 import { EmailServiceModule } from "@/modules/emailServiceModule";
 import { EmailReceivedMessageModule } from "@/modules/EmailReceivedMessageModule";
+import { EmailOrganizationOperationModule } from "@/modules/EmailOrganizationOperationModule";
 import { EmailReplyDraftModule } from "@/modules/EmailReplyDraftModule";
 import { EmailReplyAuditLogModule } from "@/modules/EmailReplyAuditLogModule";
 import { EmailReplyAuditLogEntity } from "@/entity/EmailReplyAuditLog.entity";
@@ -218,7 +219,13 @@ export async function fetchUnreadEmails(args: unknown): Promise<
       result.messageIds.length > 0
         ? await messageModule.readByIds(result.messageIds)
         : [];
-    const messages = records.map(toMessageSummary);
+    const forwardedByMessageId = await loadForwardedRecipientsSafe(
+      records.map((r) => r.id)
+    );
+    const messages = records.map((r) => ({
+      ...toMessageSummary(r),
+      forwardedTo: forwardedByMessageId[r.id] ?? [],
+    }));
 
     // Audit the AI mailbox read.
     await writeReadAudit(
@@ -264,8 +271,10 @@ export async function getEmailMessage(
       await messageModule.markRead(input.message_id, false);
     }
 
+    const forwardedByMessageId = await loadForwardedRecipientsSafe([msg.id]);
     const detail: AiEmailMessageDetail = {
       ...toMessageSummary(msg),
+      forwardedTo: forwardedByMessageId[msg.id] ?? [],
       replyToAddress: msg.replyToAddress,
       toAddresses: decodeAddresses(msg.toAddressesJson),
       ccAddresses: decodeAddresses(msg.ccAddressesJson),
@@ -412,6 +421,43 @@ export async function createEmailReplyDraft(
 
 // ---- send_email_reply ----
 
+async function prepareDraftForReplySend(
+  draftModule: EmailReplyDraftModule,
+  draft: { id: number; status: string }
+): Promise<{ success: false; error: string } | null> {
+  if (draft.status === "approved") {
+    const inFlight = await draftModule.countActiveSendAttempts(draft.id);
+    if (inFlight > 0) {
+      return {
+        success: false,
+        error: "A send for this draft is already in flight",
+      };
+    }
+    const approvalModule = new EmailReplyApprovalModule();
+    await approvalModule.invalidateAllForDraft(
+      draft.id,
+      "Re-confirmed send: retiring the previous confirmation before re-approval",
+      new Date()
+    );
+    const demoted = await draftModule.demoteApprovedToDraft(draft.id);
+    if (!demoted) {
+      return {
+        success: false,
+        error:
+          "Draft state changed while re-confirming (concurrent approve or send); retry the request",
+      };
+    }
+    return null;
+  }
+  if (draft.status !== "draft" && draft.status !== "failed") {
+    return {
+      success: false,
+      error: `Cannot send a draft in state '${draft.status}'; only an unapproved 'draft' (or a definitely-failed draft the approval service reopens) may be sent`,
+    };
+  }
+  return null;
+}
+
 export async function sendEmailReply(args: unknown): Promise<
   EmailReceiveAiToolResult<{
     draft_id: number;
@@ -448,49 +494,9 @@ export async function sendEmailReply(args: unknown): Promise<
     if (!draft) {
       return { success: false, error: "Draft not found" };
     }
-    // R13: a `failed` draft (definite SMTP rejection) reaches the fenced
-    // reopen inside `approveDraft`; the reopen refuses when retry is unsafe
-    // (cluster positive / unknown / sent / in-flight sibling). An `approved`
-    // draft whose previous send stopped before SMTP is returned to `draft`
-    // so this confirmation can approve and deliver it. Other non-`draft`
-    // states stay refused at this gate.
-    if (draft.status === "approved") {
-      // A previous confirmed send approved this draft and then stopped before
-      // SMTP. The one-time token from that attempt is gone, so retire the
-      // unused approval, return the draft to `draft`, and approve again.
-      const inFlight = await draftModule.countActiveSendAttempts(draft.id);
-      if (inFlight > 0) {
-        return {
-          success: false,
-          error: "A send for this draft is already in flight",
-        };
-      }
-      // Bulk-retire every active approval for this draft in one UPDATE — the
-      // hand-rolled bounded loop could exit with rows still active (CAS loss,
-      // >N rows) and silently proceed with stale approvals live.
-      const approvalModule = new EmailReplyApprovalModule();
-      await approvalModule.invalidateAllForDraft(
-        draft.id,
-        "Re-confirmed send: retiring the previous confirmation before re-approval",
-        new Date()
-      );
-      // CAS fence: the status write only lands on a row still `approved`.
-      // A concurrent renderer approve+send or a late finalization moved the
-      // row → refuse instead of overwriting (an unfenced write here could
-      // resurrect a sending/sent draft as sendable and double-send).
-      const demoted = await draftModule.demoteApprovedToDraft(draft.id);
-      if (!demoted) {
-        return {
-          success: false,
-          error:
-            "Draft state changed while re-confirming (concurrent approve or send); retry the request",
-        };
-      }
-    } else if (draft.status !== "draft" && draft.status !== "failed") {
-      return {
-        success: false,
-        error: `Cannot send a draft in state '${draft.status}'; only an unapproved 'draft' (or a definitely-failed draft the approval service reopens) may be sent`,
-      };
+    const prepareError = await prepareDraftForReplySend(draftModule, draft);
+    if (prepareError !== null) {
+      return prepareError;
     }
     const approval = await new EmailReplyApprovalService().approveDraft({
       draftId: draft.id,
@@ -823,6 +829,18 @@ function toMessageSummary(e: {
       replyStatus: e.replyStatus,
     }),
   };
+}
+
+async function loadForwardedRecipientsSafe(
+  messageIds: readonly number[]
+): Promise<Record<number, string[]>> {
+  if (messageIds.length === 0) return {};
+  try {
+    const opModule = new EmailOrganizationOperationModule();
+    return await opModule.findForwardedRecipientsByMessageIds(messageIds);
+  } catch {
+    return {};
+  }
 }
 
 async function writeReadAudit(
