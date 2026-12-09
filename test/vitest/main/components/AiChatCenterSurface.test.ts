@@ -6,7 +6,6 @@ import { createRouter, createMemoryHistory } from "vue-router";
 import { createI18n } from "vue-i18n";
 
 const getWorkspaceMock = vi.fn();
-const createDefaultChatWorkspaceMock = vi.fn();
 const revokeWorkspaceMock = vi.fn();
 const workspaceMemoryListMock = vi.fn();
 const acquireWorkspaceWatchMock = vi.fn();
@@ -33,7 +32,6 @@ vi.mock("@/views/components/aiChatV2/aiChatV2Attachment", () => ({
 }));
 
 vi.mock("@/views/api/workspace", () => ({
-  createDefaultChatWorkspace: (): unknown => createDefaultChatWorkspaceMock(),
   getWorkspace: (...args: unknown[]) => getWorkspaceMock(...args),
   revokeWorkspace: (...args: unknown[]) => revokeWorkspaceMock(...args),
 }));
@@ -709,24 +707,6 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       conversationId: "fresh-chat",
       message: "hello from empty state",
     });
-  });
-
-  it("keeps an empty-state draft out of a different chat selected during workspace creation", async () => {
-    const workspaceCreation = Promise.withResolvers<null>();
-    createDefaultChatWorkspaceMock.mockReturnValueOnce(workspaceCreation.promise);
-    const wrapper = mountSurface();
-    await flushPromises();
-
-    wrapper.findComponent({ name: "AiChatV2Composer" }).vm.$emit(
-      "send", "draft for the new chat", []
-    );
-    await flushPromises();
-    await useSelectedConversationStore().loadSelection("existing-chat");
-    workspaceCreation.resolve(null);
-    await flushPromises();
-
-    expect(useChatWorkspaceStore().selectedConversationId).toBe("existing-chat");
-    expect(startChatRunMock).not.toHaveBeenCalled();
   });
 
   it("sends the selected thinking intensity for Auto's resolved model", async () => {

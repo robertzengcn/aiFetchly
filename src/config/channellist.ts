@@ -969,7 +969,6 @@ export const AI_PORTABLE_WORKSPACE_MEMORY_CHANGED =
   "ai:portable-workspace-memory:changed";
 
 // Workspace Management Channels
-export const AI_WORKSPACE_CREATE_DEFAULT_CHAT = "ai-workspace:create-default-chat";
 export const AI_WORKSPACE_SET = "ai-workspace:set";
 export const AI_WORKSPACE_GET = "ai-workspace:get";
 export const AI_WORKSPACE_APPROVE = "ai-workspace:approve";

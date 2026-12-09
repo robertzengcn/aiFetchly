@@ -234,40 +234,19 @@ describe("AuthenticatedWorkspaceLayout (chat-first shell design §7.2, TODO gap 
     expect(selectConversationMock).toHaveBeenCalledTimes(1);
   });
 
-  it("routes to chat and selects the conversation created with a default workspace", async () => {
+  it("routes to chat and creates a conversation on new-chat from an inner page", async () => {
     const { wrapper, router } = await mountLayout();
     await router.push("/insights");
     await router.isReady();
     await flushPromises();
-    const invoke = vi.mocked(window.api.invoke);
-    const originalInvoke = invoke.getMockImplementation();
-    invoke.mockImplementation(async (channel, payload) =>
-      channel === "ai-workspace:create-default-chat"
-        ? {
-            status: true,
-            msg: "",
-            data: {
-              conversationId: "v2-default",
-              workspaceKey: "ws_default",
-              approvalState: "approved",
-            },
-          }
-        : await originalInvoke?.(channel, payload)
-    );
 
-    try {
-      await wrapper.get('[data-testid="workspace-new-chat"]').trigger("click");
-      await flushPromises();
+    wrapper.findComponent(AiChatWorkspaceSidebar).vm.$emit("new-chat");
+    await flushPromises();
 
-      expect(router.currentRoute.value.name).toBe("AI_Chat_Workspace");
-      const chatWorkspace = useChatWorkspaceStore();
-      expect(chatWorkspace.selectedConversationId).toBe("v2-default");
-      expect(chatWorkspace.conversationsById.get("v2-default")?.workspaceKey).toBe(
-        "ws_default"
-      );
-    } finally {
-      invoke.mockImplementation(originalInvoke ?? (async (): Promise<undefined> => undefined));
-    }
+    expect(router.currentRoute.value.name).toBe("AI_Chat_Workspace");
+    expect(createWorkspaceConversationIdMock).toHaveBeenCalled();
+    const chatWorkspace = useChatWorkspaceStore();
+    expect(chatWorkspace.selectedConversationId).toBe("fresh-1");
   });
 
   it("never owns transcript or AI execution during mount and navigation", async () => {

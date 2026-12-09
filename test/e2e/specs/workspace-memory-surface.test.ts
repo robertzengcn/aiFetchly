@@ -66,7 +66,7 @@ async function approveWorkspaceViaUi(
   page: import("@playwright/test").Page,
   workDir: string
 ): Promise<void> {
-  await page.getByTestId("workspace-badge-path").click();
+  await page.getByTestId("workspace-badge-choose").click();
   const card = page.getByTestId("workspace-required");
   await expect(card).toBeVisible({ timeout: 10_000 });
   await card.getByRole("button", { name: /pick folder/i }).click();

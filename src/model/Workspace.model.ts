@@ -38,7 +38,6 @@ export class WorkspaceModel extends BaseDb {
       rootPath: input.rootPath,
       label: input.label,
       approvalState: input.approvalState,
-      approvedAt: input.approvalState === "approved" ? new Date() : null,
       workspaceKey: input.workspaceKey ?? null,
       canonicalRootPath: input.canonicalRootPath ?? null,
     });

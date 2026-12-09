@@ -47,35 +47,6 @@ test.describe("Generated-image editing round-trip (Electron integration)", () =>
     }
   });
 
-  test("saves a chat image to the default workspace without choosing a folder", async ({
-    aiApp,
-    fakeAi,
-    testRoot,
-  }) => {
-    await fakeAi.setScenario("stream-text");
-    const marker = `e2e-default-workspace-save-${Date.now()}`;
-    await createConversationWithStreamedTurn(aiApp, marker);
-    await seedGeneratedImagesOnLastTurn(aiApp, testRoot, marker);
-    await startNewConversation(aiApp);
-    await switchToConversationByMarker(aiApp, marker);
-
-    const page = aiApp.mainWindow;
-    const badge = page.getByTestId("workspace-badge");
-    await expect(badge.locator(".workspace-badge__status")).toHaveText(/approved/i);
-    const defaultFolder = await badge.getAttribute("title");
-    expect(path.dirname(defaultFolder!)).toBe(
-      path.join(fs.realpathSync(testRoot.userDataPath), "chat-workspaces")
-    );
-    const source = chatRoot(aiApp).locator(".v2-message__generated-image").first();
-    await source.getByRole("button", { name: "Save to workspace" }).click();
-
-    await expect(page.getByTestId("workspace-genimg-notice")).toContainText(
-      "Saved image-1.png to your workspace."
-    );
-    const savedImage = path.join(defaultFolder!, "generated-artifacts", "image-1.png");
-    expect(fs.statSync(savedImage).isFile()).toBe(true);
-  });
-
   test("generate → use-as-reference → edit returns an edited image without any workspace", async ({
     aiApp,
     fakeAi,

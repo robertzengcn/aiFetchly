@@ -388,20 +388,12 @@ export async function switchToConversationByMarker(
   await expect(composerTextarea(app)).toBeVisible({ timeout: 30_000 });
 }
 
-/** Create a fresh conversation and wait for it to be selected. */
+/** Create a fresh (workspace-less) conversation view. */
 export async function startNewConversation(app: LaunchedApp): Promise<void> {
   // Chat-first shell strip button; legacy dock header button fallback.
   const shellNewChat = app.mainWindow.getByTestId("workspace-new-chat");
   if (await shellNewChat.isVisible().catch(() => false)) {
-    const activeChat = app.mainWindow.locator('[data-nav-row="conversation"][aria-current="true"]');
-    const previousId = await activeChat.evaluateAll(
-      (rows) => rows[0]?.getAttribute("data-testid") ?? null
-    );
     await shellNewChat.click();
-    await expect.poll(async () => activeChat.evaluateAll(
-      (rows, previous) => rows.some((row) => row.getAttribute("data-testid") !== previous),
-      previousId
-    )).toBe(true);
   } else {
     await app.mainWindow.getByTestId("new-conversation").click();
   }

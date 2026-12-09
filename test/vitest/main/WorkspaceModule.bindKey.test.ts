@@ -78,30 +78,6 @@ describe("WorkspaceModule.setWorkspace key-at-bind resolution", () => {
     SqliteDb.getInstance(tmpDir);
   });
 
-  it("provisions distinct, approved chat workspaces before any messages are sent", async () => {
-    const workspaceModule = new WorkspaceModule();
-    const [first, second] = await Promise.all([
-      workspaceModule.createDefaultChatWorkspace(tmpDir),
-      workspaceModule.createDefaultChatWorkspace(tmpDir),
-    ]);
-
-    expect(first.conversationId).toMatch(/^v2-/);
-    expect(second.conversationId).not.toBe(first.conversationId);
-    expect(second.workspaceKey).not.toBe(first.workspaceKey);
-    for (const workspace of [first, second]) {
-      expect(path.dirname(workspace.rootPath)).toBe(
-        path.join(fs.realpathSync(tmpDir), "chat-workspaces")
-      );
-      expect(fs.readdirSync(workspace.rootPath)).toEqual([]);
-      expect(await workspaceModule.getActiveWorkspace(workspace.conversationId))
-        .toMatchObject({
-          rootPath: workspace.rootPath,
-          approvalState: "approved",
-          approvedAt: expect.any(String),
-        });
-    }
-  });
-
   it("persists the resolved workspaceKey and canonicalRootPath on the new binding", async () => {
     await SqliteDb.ensureInitialized();
     const dir = fs.mkdtempSync(path.join(tmpDir, "root-"));

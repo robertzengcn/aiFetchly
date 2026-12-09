@@ -67,7 +67,6 @@ test.describe("workspace chooser (acceptance criteria 9/10/12, FR-WS-004)", () =
         await expect(composerTextarea(page)).toBeVisible({ timeout: 10_000 });
 
         // No workspace: the explicit Choose action is offered (criterion 10).
-        await page.getByTestId("workspace-badge-remove").click();
         await expect(page.getByTestId("workspace-badge-choose")).toBeVisible();
         await page.getByTestId("workspace-badge-choose").click();
 
@@ -360,7 +359,7 @@ test.describe("accessibility contract (PRD §16.4/§21, FR-QUAL-004)", () => {
       ["microphone", page.getByTestId("ai-chat-microphone")],
       ["attach", page.getByTestId("ai-chat-attach")],
       ["spoken-response", page.getByTestId("spoken-response-toggle")],
-      ["workspace-change", page.getByTestId("workspace-badge-path")],
+      ["workspace-choose", page.getByTestId("workspace-badge-choose")],
     ];
     for (const [name, locator] of targets) {
       await expect(locator).toBeVisible({ timeout: 10_000 });

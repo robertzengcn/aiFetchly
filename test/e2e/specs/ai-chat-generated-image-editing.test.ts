@@ -1,5 +1,5 @@
 /**
- * Generated-image editing flow (E2E, task 14).
+ * Workspace-less generated-image editing flow (E2E, task 14).
  *
  * Covers the UI-level contract of "Use as reference" on rendered generated
  * images without any workspace tools involved (seeding helpers live in
@@ -25,7 +25,6 @@
 
 import { e2eTest as test, expect } from "../fixtures/base";
 import { assertCleanTeardown, assertImagesDecoded } from "../support/assertions";
-import { startNewConversation } from "../support/generatedImageSeed";
 import { STREAM_TEXT_FINAL } from "../scenarios/aiChatScenarios";
 import type { LaunchedApp } from "../fixtures/electronApp";
 import type { E2ETestRoot } from "../fixtures/types";
@@ -383,6 +382,13 @@ async function switchToConversationByMarker(
 }
 
 /** Create a fresh (workspace-less) conversation view. */
+async function startNewConversation(app: LaunchedApp): Promise<void> {
+  await app.mainWindow.getByTestId("workspace-new-chat").click();
+  await expect(
+    app.mainWindow.getByTestId("ai-chat-generated-ref-tray")
+  ).toHaveCount(0);
+}
+
 /** Run one deterministic text turn so a real conversation exists. */
 async function createConversationWithStreamedTurn(
   app: LaunchedApp,

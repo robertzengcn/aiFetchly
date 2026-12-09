@@ -12,7 +12,7 @@
 /**
  * Approval lifecycle for a workspace.
  *  - pending: created but not yet acknowledged in the UI
- *  - approved: the user confirmed access or the app created a fresh chat folder
+ *  - approved: user confirmed access to this folder
  *  - revoked: user removed access; tools must refuse further use
  */
 export type WorkspaceApprovalState = "pending" | "approved" | "revoked";

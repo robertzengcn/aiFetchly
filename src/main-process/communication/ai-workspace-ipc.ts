@@ -1,9 +1,8 @@
-import { app, BrowserWindow } from "electron";
+import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { lazySchema } from "@/utils/lazySchema";
 import { getNativeDialogService } from "@/service/dialogs/NativeDialogServiceProvider";
 import {
-  AI_WORKSPACE_CREATE_DEFAULT_CHAT,
   AI_WORKSPACE_SET,
   AI_WORKSPACE_GET,
   AI_WORKSPACE_APPROVE,
@@ -16,7 +15,6 @@ import { registerValidatedHandler } from "@/main-process/communication/_shared/r
 import { byIdInputSchema, noInputSchema } from "@/schemas/ipc/_shared/common";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
 import { sharedWorkspaceEventRouter } from "@/service/aiChatWorkspaceRuntime";
-import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 
 // WS-1 R1.5: input schemas (replacing the manual safeParse + typeof checks).
 const workspaceSetSchema = lazySchema(() =>
@@ -29,28 +27,6 @@ const workspaceSetSchema = lazySchema(() =>
 const conversationIdSchema = lazySchema(() =>
   z.strictObject({ conversationId: z.string() })
 );
-
-async function publishWorkspaceAssignment(record: WorkspaceRecord): Promise<void> {
-  const { conversationId, workspaceKey } = record;
-  try {
-    await new AIChatConversationModule().ensureConversationProjection(
-      conversationId,
-      workspaceKey
-    );
-    sharedWorkspaceEventRouter.broadcastSummary({
-      conversationId,
-      workspaceKey,
-      runtimeStatus: "idle",
-      attention: "none",
-      unread: false,
-      lastActivityAt: new Date().toISOString(),
-      reason: "conversation_updated",
-    });
-  } catch (err: unknown) {
-    // A sidebar refresh failure must not invalidate a persisted workspace.
-    console.warn("[ai-workspace-ipc] sidebar assignment broadcast failed:", err);
-  }
-}
 
 /**
  * Test-only: reset module cache so the next handler call builds a fresh
@@ -69,14 +45,6 @@ export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
   // emits the {status,msg,data} envelope and converts thrown errors to
   // {status:false,msg}. The renderer reads result.status / result.data.
 
-  registerValidatedHandler(AI_WORKSPACE_CREATE_DEFAULT_CHAT, noInputSchema, async () => {
-    const record = await new WorkspaceModule().createDefaultChatWorkspace(
-      app.getPath("userData")
-    );
-    await publishWorkspaceAssignment(record);
-    return record;
-  });
-
   registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetSchema, async (payload) => {
     const module = new WorkspaceModule();
     const record = await module.setWorkspace({
@@ -84,7 +52,33 @@ export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
       rootPath: payload.rootPath,
       label: payload.label ?? null,
     });
-    await publishWorkspaceAssignment(record);
+    // BUGFIX 2026-11-02 (left menu never shows the new chat's workspace
+    // folder): workspace assignment must reach the live sidebar. Ensure the
+    // conversation projection row exists first (a brand-new chat has no
+    // messages yet — without the row the next sidebar projection would drop
+    // the chat entirely), then broadcast a REDACTED conversation_updated
+    // summary so every live window refreshes its grouping. Failures here
+    // are a display hint — never fail the binding itself.
+    try {
+      await new AIChatConversationModule().ensureConversationProjection(
+        payload.conversationId,
+        record?.workspaceKey ?? null
+      );
+      sharedWorkspaceEventRouter.broadcastSummary({
+        conversationId: payload.conversationId,
+        workspaceKey: record?.workspaceKey ?? null,
+        runtimeStatus: "idle",
+        attention: "none",
+        unread: false,
+        lastActivityAt: new Date().toISOString(),
+        reason: "conversation_updated",
+      });
+    } catch (err) {
+      console.warn(
+        "[ai-workspace-ipc] sidebar assignment broadcast failed:",
+        err
+      );
+    }
     return record;
   });
 

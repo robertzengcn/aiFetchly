@@ -1,6 +1,5 @@
 import { windowInvoke } from "@/views/utils/apirequest";
 import {
-  AI_WORKSPACE_CREATE_DEFAULT_CHAT,
   AI_WORKSPACE_SET,
   AI_WORKSPACE_GET,
   AI_WORKSPACE_APPROVE,
@@ -12,10 +11,6 @@ import type {
   WorkspaceRecord,
   WorkspaceSummary,
 } from "@/entityTypes/workspaceTypes";
-
-export async function createDefaultChatWorkspace(): Promise<WorkspaceRecord> {
-  return windowInvoke(AI_WORKSPACE_CREATE_DEFAULT_CHAT);
-}
 
 export async function setWorkspace(payload: {
   conversationId: string;
