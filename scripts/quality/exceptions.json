@@ -11513,32 +11513,32 @@
       "maxTotalComplexity": 152,
       "functions": [
         {
-          "line": 1389,
+          "line": 1422,
           "column": 10,
           "maxComplexity": 26
         },
         {
-          "line": 1873,
+          "line": 1964,
           "column": 16,
           "maxComplexity": 23
         },
         {
-          "line": 2252,
+          "line": 2354,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 2355,
+          "line": 2457,
           "column": 16,
           "maxComplexity": 38
         },
         {
-          "line": 3454,
+          "line": 3557,
           "column": 16,
           "maxComplexity": 33
         },
         {
-          "line": 3642,
+          "line": 3745,
           "column": 16,
           "maxComplexity": 16
         }

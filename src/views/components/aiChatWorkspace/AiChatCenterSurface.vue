@@ -61,6 +61,10 @@
       data-testid="workspace-browser-region"
     >
       <ManagedBrowserSessionCard />
+      <!-- Password / account cards for browser_sign_in. The session card
+           only shows the "a chat card will ask" notice; the card itself
+           is rendered here so the workspace chat can collect it. -->
+      <BrowserControlCards :conversation-id="conversationId" />
     </div>
 
     <div class="chat-center__messages">
@@ -690,6 +694,7 @@ import { invokePromptSkill } from "@/views/api/skillInstallation";
 import { dispatchSlashCommand } from "@/views/api/slashCommands";
 import ScheduledLoopToolApprovalDialog from "@/views/components/aiChatV2/ScheduledLoopToolApprovalDialog.vue";
 import ManagedBrowserSessionCard from "@/views/components/aiChatV2/ManagedBrowserSessionCard.vue";
+import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
 import AiChatHistoryDrawer from "@/views/components/aiChatV2/AiChatHistoryDrawer.vue";
 import AiChatSelectedContext from "@/views/components/aiChatV2/AiChatSelectedContext.vue";
 import AiChatCompactionStatus from "@/views/components/aiChatV2/AiChatCompactionStatus.vue";

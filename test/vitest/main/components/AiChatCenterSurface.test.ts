@@ -133,6 +133,12 @@ vi.mock("@/views/api/managedBrowser", () => ({
   onManagedBrowserChatNotice: vi.fn(() => () => undefined),
   onManagedBrowserProgress: vi.fn(() => () => undefined),
   onManagedBrowserApprovalRequired: vi.fn(() => () => undefined),
+  onManagedBrowserBatchEvent: vi.fn(() => () => undefined),
+  onManagedBrowserCredentialRequest: vi.fn(() => () => undefined),
+  onManagedBrowserAccountPickerRequest: vi.fn(() => () => undefined),
+  onManagedBrowserSiteConfirmRequest: vi.fn(() => () => undefined),
+  onManagedBrowserBatchConfirmRequest: vi.fn(() => () => undefined),
+  onManagedBrowserBatchConfirmCancelled: vi.fn(() => () => undefined),
 }));
 
 vi.mock("@/views/api/aiChatWorkspace", () => ({
@@ -3963,6 +3969,11 @@ describe("AiChatCenterSurface generated-image reference drafts (legacy parity)",
     expect(
       wrapper.findComponent({ name: "ManagedBrowserSessionCard" }).exists()
     ).toBe(true);
+    const credentialCards = wrapper.findComponent({
+      name: "BrowserControlCards",
+    });
+    expect(credentialCards.exists()).toBe(true);
+    expect(credentialCards.props("conversationId")).toBe("conv-1");
     // The region sits in the center column — reachable while the inspector
     // is closed (the store defaults to closed).
     const inspector = useAppInspectorStore();
@@ -4301,7 +4312,10 @@ describe("AiChatCenterSurface generated-image reference drafts (legacy parity)",
 
 describe("AiChatCenterSurface workspace chooser states (FR-WS-002/007)", () => {
   /** Untyped stub accessor: the stub's props/emits are asserted dynamically. */
-  function badgeStub(wrapper: ReturnType<typeof mountSurface>) {
+  function badgeStub(wrapper: ReturnType<typeof mountSurface>): {
+    props: (name: string) => unknown;
+    vm: { $emit: (event: string, ...args: unknown[]) => void };
+  } {
     return wrapper.findComponent({ name: "WorkspaceBadge" }) as unknown as {
       props: (name: string) => unknown;
       vm: { $emit: (event: string, ...args: unknown[]) => void };
@@ -4787,7 +4801,9 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     return pending;
   }
 
-  function approvalSelector(wrapper: ReturnType<typeof mountSurface>) {
+  function approvalSelector(
+    wrapper: ReturnType<typeof mountSurface>
+  ): ReturnType<ReturnType<typeof mountSurface>["findComponent"]> {
     return wrapper.findComponent({
       name: "AiChatV2ToolApprovalModeSelector",
     });
@@ -5556,7 +5572,7 @@ describe("AiChatCenterSurface image-reference identity resolution (audit R2 N04)
   function summaryCaptureMock(): void {
     vi.mocked(subscribeSummaryEvents).mockImplementation((callback) => {
       summaryHandler = callback;
-      return () => {
+      return (): void => {
         summaryHandler = null;
       };
     });
@@ -5867,13 +5883,13 @@ describe("AiChatCenterSurface queued image sends survive steer and cancel (audit
     vi.mocked(subscribeChatV2PendingEvents).mockImplementation((callback) => {
       const handler = callback as unknown as (event: unknown) => void;
       pendingHandlers = [...pendingHandlers, handler];
-      return () => {
+      return (): void => {
         pendingHandlers = pendingHandlers.filter((h) => h !== handler);
       };
     });
     vi.mocked(subscribeSummaryEvents).mockImplementation((callback) => {
       summaryHandler = callback;
-      return () => {
+      return (): void => {
         summaryHandler = null;
       };
     });
@@ -6840,7 +6856,7 @@ describe("AiChatCenterSurface clear refused while parked (P1-1)", () => {
     // jsdom's confirm may be undefined (custom element env) — force "OK" so
     // the ONLY thing standing between the click and the IPC is the parked
     // guard. Restored in afterEach (jsdom does not define confirm here).
-    window.confirm = () => true;
+    window.confirm = (): boolean => true;
     vi.mocked(clearChatV2Conversation).mockReset();
     vi.mocked(clearChatV2Conversation).mockResolvedValue({ deleted: 4 });
   });
