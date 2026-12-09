@@ -5849,19 +5849,23 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_sign_in",
       description:
-        "Sign in to the CURRENT site with a saved account (PRD A-FR-01). Call this at a " +
-        "login wall instead of browser_request_handoff when the user likely has a saved " +
-        "account. You may pass account_id (from list_social_accounts) and username_hint. " +
-        "You NEVER provide or see the password: the app fills the credential form " +
-        "itself. If no saved account exists, the user is asked in a secure card; if " +
-        "automated sign-in fails, the existing handoff dialog opens with a reason.",
+        "Sign in to the CURRENT site, or create an account there (PRD A-FR-01/A-FR-12). " +
+        "Call this at a login wall or when the user asks to create/register an account. " +
+        "Use intent \"register\" to create an account. You may pass account_id (from " +
+        "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
+        "or see the password, and you NEVER fill a password with browser_run_actions or " +
+        "browser_evaluate_script. If no saved account exists, or intent is register, the " +
+        "app shows a chat card for email and password and fills the form itself. If the " +
+        "site is not registered, call browser_site_upsert with the homepage URL first, " +
+        "then call this again. Do not refuse account creation: the card is the confirmation.",
       parameters: {
         type: "object",
         properties: {
           session_id: { type: "string", description: "Session id." },
           intent: {
             type: "string",
-            description: "login (default) or register (needs explicit user confirmation).",
+            description:
+              "login (default) uses a saved account or a sign-in card. register shows a create-account card for email and password, then fills the signup form. Use register when the user asks to create an account.",
           },
           account_id: { type: "number", description: "Saved account id, when you must pick among several." },
           username_hint: { type: "string", description: "Optional username pre-fill for the credential card (max 256 chars)." },

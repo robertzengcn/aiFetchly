@@ -419,18 +419,6 @@ export class BrowserCredentialLoginService {
 
   public async signIn(input: BrowserSignInInput): Promise<BrowserSignInResult> {
     const browserModule = getDefaultManagedBrowserModule();
-    // A-FR-12 / PRD Q-02: registration is out of scope for automated v1 —
-    // an agent can NEVER auto-register with saved or card credentials.
-    // The session hands off so the user can register themselves.
-    if (input.intent === "register") {
-      // E17/Q-02 decision: automated v1 is LOGIN-ONLY. Registration is out
-      // of scope (an agent can NEVER auto-register with saved or card
-      // credentials), so the tool returns a STABLE reason and opens no
-      // handoff — the model reports the limitation instead of spawning a
-      // dialog the user did not ask for. The card's "Create account" label
-      // is unreachable by design (documented cut, PRD Q-02).
-      return { status: "failed", reasonCode: "registration_disabled" };
-    }
     const status = browserModule.getStatus(input.sessionId);
     if (!status) {
       return { status: "failed", reasonCode: "no_active_session" };
@@ -444,11 +432,11 @@ export class BrowserCredentialLoginService {
     if (!origin || !origin.startsWith("https://")) {
       return { status: "failed", reasonCode: "insecure_page" };
     }
-    const siteModule = getDefaultBrowserSiteModule();
-    const site: SiteMatch | null = await siteModule.matchByUrl(origin);
-    if (!site) {
-      return { status: "failed", reasonCode: "origin_mismatch" };
+    const prepared = await this.prepareSignInSite(input, origin);
+    if ("result" in prepared) {
+      return prepared.result;
     }
+    const site = prepared.site;
 
     const accountModule = new SocialAccountModule();
     const candidates = await accountModule.getAccountsForSite(site.siteId, {
@@ -644,6 +632,163 @@ export class BrowserCredentialLoginService {
       this.inFlightAccounts.delete(attemptKey);
       this.inFlightAccounts.delete(sessionKey);
     }
+  }
+
+  /**
+   * Resolve the live page to a site. Registration of an unknown host
+   * upserts a site limited to that registrable domain, then always
+   * returns the create-account card result so signIn stays on the
+   * login path.
+   */
+  private async prepareSignInSite(
+    input: BrowserSignInInput,
+    origin: string
+  ): Promise<{ site: SiteMatch } | { result: BrowserSignInResult }> {
+    const siteModule = getDefaultBrowserSiteModule();
+    let site: SiteMatch | null = await siteModule.matchByUrl(origin);
+    if (!site && input.intent === "register") {
+      const created = await this.upsertRegistrationSite(siteModule, input, origin);
+      if ("result" in created) return created;
+      site = created.site;
+    }
+    if (!site) {
+      return { result: { status: "failed", reasonCode: "origin_mismatch" } };
+    }
+    if (input.intent === "register") {
+      return { result: await this.createAccountWithCard(input, site) };
+    }
+    return { site };
+  }
+
+  private async upsertRegistrationSite(
+    siteModule: ReturnType<typeof getDefaultBrowserSiteModule>,
+    input: BrowserSignInInput,
+    origin: string
+  ): Promise<{ site: SiteMatch | null } | { result: BrowserSignInResult }> {
+    try {
+      const hostname = new URL(origin).hostname;
+      await siteModule.upsertSite({
+        name: hostname,
+        url: origin,
+        source: "ai",
+        createdInConversationId: displayConversationOf(input),
+      });
+      return { site: await siteModule.matchByUrl(origin) };
+    } catch (error: unknown) {
+      const reason =
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "site_upsert_failed";
+      return { result: { status: "failed", reasonCode: reason } };
+    }
+  }
+
+  private shouldRestoreCookies(
+    credential: { readonly accountId: number | null },
+    input: BrowserSignInInput
+  ): boolean {
+    return credential.accountId !== null && input.intent !== "register";
+  }
+
+  private async resumeHandoffBeforeFill(sessionId: string): Promise<void> {
+    const browserModule = getDefaultManagedBrowserModule();
+    const beforeFill = browserModule.getStatus(sessionId);
+    if (beforeFill?.state === "handoff") {
+      await browserModule.resumeAfterHandoff(sessionId);
+    }
+  }
+
+  private accountCreatedReason(
+    input: BrowserSignInInput
+  ): { readonly reasonCode: "account_created" } | Record<string, never> {
+    if (input.intent === "register") {
+      return { reasonCode: "account_created" };
+    }
+    return {};
+  }
+
+  /**
+   * Account creation. The user types the email and password into the
+   * chat card. The password stays on the secure channel and the worker
+   * fills the registration form. A saved account is never used here.
+   */
+  private async createAccountWithCard(
+    input: BrowserSignInInput,
+    site: SiteMatch
+  ): Promise<BrowserSignInResult> {
+    const browserModule = getDefaultManagedBrowserModule();
+    const accountModule = new SocialAccountModule();
+    const { request, promise } = registry.create({
+      conversationId: displayConversationOf(input),
+      sessionId: input.sessionId,
+      siteId: site.siteId,
+      siteDomain: site.registrableDomain,
+      mode: "register",
+      prefillUsername: input.usernameHint ?? null,
+    });
+    void request;
+    beginCardUserWait(input, "credential_card");
+    const onAbort = (): void => {
+      registry
+        .consume({
+          requestId: request.requestId,
+          conversationId: displayConversationOf(input),
+        })
+        ?.resolve({
+          username: "",
+          password: "",
+          save: false,
+          cancelled: true,
+        });
+    };
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+    let submitted: {
+      username: string;
+      password: string;
+      save: boolean;
+      cancelled: boolean;
+    };
+    try {
+      submitted = await promise;
+    } finally {
+      input.signal?.removeEventListener("abort", onAbort);
+      endCardUserWait(input, "credential_card");
+    }
+    if (submitted.cancelled) {
+      if (input.signal?.aborted) {
+        return { status: "failed", siteId: site.siteId, reasonCode: "cancelled" };
+      }
+      await browserModule
+        .requestHandoff(input.sessionId, "user_requested")
+        .catch(() => undefined);
+      return {
+        status: "handoff_required",
+        reasonCode: "user_cancelled",
+        siteId: site.siteId,
+      };
+    }
+    if (input.signal?.aborted) {
+      return { status: "failed", siteId: site.siteId, reasonCode: "cancelled" };
+    }
+    if (!submitted.save) {
+      return this.fillWithSessionReservation(input, site, {
+        username: submitted.username,
+        password: submitted.password,
+        accountId: null,
+      });
+    }
+    const newAccountId = await accountModule.saveSubmittedCredential({
+      siteId: site.siteId,
+      platformId: site.siteId,
+      username: submitted.username,
+      password: submitted.password,
+      save: true,
+    });
+    return this.fillWithSessionReservation(input, site, {
+      username: submitted.username,
+      password: submitted.password,
+      accountId: newAccountId,
+    });
   }
 
   /**
@@ -936,7 +1081,7 @@ export class BrowserCredentialLoginService {
       // re-observe FIRST — a still-valid cookie session reaches
       // authenticated WITHOUT typing the password (saving the 15-minute
       // attempt budget). An expired snapshot still fills the form once.
-      if (credential.accountId !== null) {
+      if (this.shouldRestoreCookies(credential, input)) {
         try {
           const restored = await browserModule.restoreAccountCookies?.(
             input.sessionId,
@@ -963,6 +1108,9 @@ export class BrowserCredentialLoginService {
           // Cookie restore is best-effort — the fill proceeds normally.
         }
       }
+      // A credential card is the user choosing automated fill. A session
+      // left in handoff would reject FILL_LOGIN_FORM, so resume first.
+      await this.resumeHandoffBeforeFill(browserModule, input.sessionId);
       const result = await browserModule.fillLoginForm(input.sessionId, {
         mode: input.intent,
         allowedDomainSuffixes: [...site.allowedDomainSuffixes],
@@ -1038,6 +1186,7 @@ export class BrowserCredentialLoginService {
           ...(credential.accountId !== null ? { accountId: credential.accountId } : {}),
           username: credential.username,
           siteId: site.siteId,
+          ...this.accountCreatedReason(input),
         };
       }
       // A-FR-10: record the failure with a reason (cooldown + UI) — but

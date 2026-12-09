@@ -63,6 +63,27 @@ const CONSEQUENTIAL_PATTERN =
 const CREDENTIAL_URL_PATTERN =
   /(login|log-in|log_in|signin|sign-in|sign_up|signup|password|passkey|\/auth\/|accounts\.|2fa|otp|mfa|recover|verify[-_]?identity)/i;
 
+/**
+ * Account-creation pages the model may open. browser_sign_in then shows
+ * the credential card and fills the form. Password-reset and 2FA URLs
+ * stay handoff even when they also look like a signup link.
+ */
+const ACCOUNT_CREATION_URL_PATTERN =
+  /(signup|sign[-_]up|register|create[-_]?account)/i;
+
+const CREDENTIAL_CHALLENGE_URL_PATTERN =
+  /(password|passkey|2fa|otp|mfa|recover|verify[-_]?identity)/i;
+
+function navigateRequiresCredentialHandoff(url: string): boolean {
+  if (
+    ACCOUNT_CREATION_URL_PATTERN.test(url) &&
+    !CREDENTIAL_CHALLENGE_URL_PATTERN.test(url)
+  ) {
+    return false;
+  }
+  return CREDENTIAL_URL_PATTERN.test(url);
+}
+
 /** Field descriptors that identify credential/secret inputs. */
 const CREDENTIAL_FIELD_PATTERN =
   /\b(password|passcode|passkey|otp|one[- ]?time|2fa|mfa|two[- ]?factor|verification code|security code|recovery (code|key|email|phone))\b/i;
@@ -133,7 +154,7 @@ export class BrowserActionRiskClassifier {
 
     switch (context.actionType) {
       case "navigate":
-        if (context.url && CREDENTIAL_URL_PATTERN.test(context.url)) {
+        if (context.url && navigateRequiresCredentialHandoff(context.url)) {
           riskClass = "credential_or_security";
           reasonCode = "credential_url";
         } else {

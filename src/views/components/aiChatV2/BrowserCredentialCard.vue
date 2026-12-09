@@ -9,9 +9,9 @@
       </p>
       <v-text-field
         v-model="username"
-        :label="t('browserSignIn.username') || 'Username'"
+        :label="usernameLabel"
         density="compact"
-        autocomplete="username"
+        :autocomplete="props.mode === 'register' ? 'email' : 'username'"
         :disabled="props.passwordOnly === true"
         data-testid="credential-username"
       />
@@ -20,7 +20,7 @@
         :label="t('browserSignIn.password') || 'Password'"
         density="compact"
         type="password"
-        autocomplete="current-password"
+        :autocomplete="props.mode === 'register' ? 'new-password' : 'current-password'"
         data-testid="credential-password"
       />
       <v-checkbox
@@ -74,7 +74,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 // The site domain ALWAYS comes from the main process (A-FR-05).
-const title = `${t('browserSignIn.cardTitle')} — ${props.siteDomain}`;
+const title = computed(() => {
+  const heading =
+    props.mode === "register"
+      ? t("browserSignIn.createAccountTitle")
+      : t("browserSignIn.cardTitle");
+  return `${heading} — ${props.siteDomain}`;
+});
+const usernameLabel = computed(() =>
+  props.mode === "register"
+    ? t("browserSignIn.email")
+    : t("browserSignIn.username")
+);
 const username = ref(props.prefillUsername ?? "");
 const password = ref("");
 const save = ref(true);
@@ -89,7 +100,10 @@ const canSubmit = computed(
 
 async function submit(): Promise<void> {
   if (!canSubmit.value) {
-    errorMessage.value = t('browserSignIn.missingFields') || 'Enter a username and password.';
+    errorMessage.value =
+      props.mode === "register"
+        ? t("browserSignIn.missingFieldsRegister")
+        : t("browserSignIn.missingFields");
     return;
   }
   const result = await submitBrowserLoginCredential({

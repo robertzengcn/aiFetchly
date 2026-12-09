@@ -314,6 +314,21 @@ export function fillLoginPageFunction(input: {
     const a = (el.getAttribute("autocomplete") ?? "").toLowerCase();
     return values.includes(a);
   };
+  const selectPasswordInput = (
+    passwordInputs: HTMLInputElement[]
+  ): HTMLInputElement => {
+    const fingerprinted = passwordInputs.find((el) =>
+      matchByFingerprint(el, input.passwordField)
+    );
+    if (fingerprinted) return fingerprinted;
+    if (input.mode === "register") {
+      const created = passwordInputs.find((el) =>
+        autocompleteIs(el, "new-password")
+      );
+      if (created) return created;
+    }
+    return passwordInputs[0]!;
+  };
   let registrationFormSeen = false;
   for (const form of forms) {
     const passwordInputs = Array.from(
@@ -364,10 +379,7 @@ export function fillLoginPageFunction(input: {
       continue;
     }
     if (!usernameInput) continue;
-    const passwordInput =
-      passwordInputs.find((el) =>
-        matchByFingerprint(el, input.passwordField)
-      ) ?? passwordInputs[0]!;
+    const passwordInput = selectPasswordInput(passwordInputs);
     candidates.push({
       form,
       passwordInput,
@@ -465,6 +477,12 @@ export function fillLoginPageFunction(input: {
     }
     if (matchByFingerprint(c.passwordInput, input.passwordField)) score += 4;
     if (autocompleteIs(c.passwordInput, "current-password")) score += 1;
+    if (
+      input.mode === "register" &&
+      autocompleteIs(c.passwordInput, "new-password")
+    ) {
+      score += 8;
+    }
     return score;
   };
   if (candidates.length > 1) {
@@ -496,12 +514,45 @@ export function fillLoginPageFunction(input: {
   const clearField = (el: HTMLInputElement): void => {
     setNativeValue(el, "");
   };
+  // Register mode also fills confirm-password inputs in the same form.
+  const extraPasswordInputs: HTMLInputElement[] = [];
+  const passwordPlacementFailure = (): string | null => {
+    if (input.mode === "register") {
+      const others = Array.from(
+        chosen.form.querySelectorAll<HTMLInputElement>('input[type="password"]')
+      ).filter(
+        (el) =>
+          el !== pw &&
+          isVisible(el) &&
+          !el.disabled &&
+          !el.readOnly &&
+          el.form === chosen.form
+      );
+      for (const extra of others) {
+        if (!passwordSafe(extra)) return "password_field_unsafe";
+        if (!setValueWithFallback(extra, input.password)) {
+          extraPasswordInputs.push(extra);
+          return "fill_readback_mismatch";
+        }
+        extraPasswordInputs.push(extra);
+        stamps.push(stampOf(extra));
+        if (extra.type !== "password") return "password_field_visible";
+      }
+    }
+    if (pw.value.length !== input.password.length) {
+      return "fill_readback_mismatch";
+    }
+    return null;
+  };
   const clearTouched = (): void => {
     if (chosen.usernameInput) {
       clearField(chosen.usernameInput);
     }
     clearField(pw);
-  }
+    for (const extra of extraPasswordInputs) {
+      clearField(extra);
+    }
+  };
 
   // --- Username (skipped on a two-step password-only page) -------------------
   if (!chosen.passwordOnly) {
@@ -577,11 +628,10 @@ export function fillLoginPageFunction(input: {
     setNativeValue(pw, "");
     return { ok: false, reasonCode: "password_field_visible", stamps };
   }
-
-  // --- Layer B: per-field readback + independent tamper detection ------------
-  if (pw.value.length !== input.password.length) {
+  const placementFailure = passwordPlacementFailure();
+  if (placementFailure !== null) {
     clearTouched();
-    return { ok: false, reasonCode: "fill_readback_mismatch", stamps };
+    return { ok: false, reasonCode: placementFailure, stamps };
   }
   // F09: recipient-set equality — an input REMOVED while the credential
   // was being placed means the page mutated the form; submission must
@@ -604,7 +654,7 @@ export function fillLoginPageFunction(input: {
     }
     if (el.value.length === before) continue;
     const isChosenUsername = el === chosen.usernameInput;
-    const isChosenPassword = el === pw;
+    const isChosenPassword = el === pw || extraPasswordInputs.includes(el);
     if (isChosenUsername || isChosenPassword) continue;
     if (isHtmlInputOfOwnRealm(el)) {
       tampered.push(el);
@@ -617,7 +667,7 @@ export function fillLoginPageFunction(input: {
   for (const el of docs.flatMap((doc) =>
     Array.from(doc.querySelectorAll("input, textarea"))
   )) {
-    if (el === pw) continue;
+    if (el === pw || extraPasswordInputs.some((extra) => extra === el)) continue;
     if (el === chosen.usernameInput && input.password === input.username) {
       continue;
     }
@@ -643,6 +693,9 @@ export function fillLoginPageFunction(input: {
     chosen.usernameInput.setAttribute("data-mb-cred", "1");
   }
   pw.setAttribute("data-mb-cred", "1");
+  for (const extra of extraPasswordInputs) {
+    extra.setAttribute("data-mb-cred", "1");
+  }
 
   // --- Submit through the password field's own form (A-FR-18) ----------------
   // B08: focus checks consult the element's OWN document (frame fields),

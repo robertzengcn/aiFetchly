@@ -93,7 +93,7 @@ function buildBrowserCapabilityRows(
     return "";
   }
   const rows: string[] = [
-    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, then hand off sign-in/CAPTCHAs to the user. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
+    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for CAPTCHA or 2FA. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
     "| Single inspection or one-off action | existing `browser_observe`/`browser_run_actions` (unchanged) | `observe click single action` |",
   ];
   if (browser.runner) {
@@ -106,7 +106,7 @@ function buildBrowserCapabilityRows(
   }
   if (browser.signIn) {
     rows.push(
-      "| A login wall on the current site and the user likely has a saved account | `browser_sign_in` (the app fills credentials itself; you never see the password) — NOT `browser_request_handoff` | `login wall sign in saved account` |"
+      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`). The app shows a chat card for email and password, then fills the form. You never type, invent, or see the password, and you never use browser_run_actions or browser_evaluate_script on password fields | `login wall create account register signup` |"
     );
   }
   if (browser.proxy) {

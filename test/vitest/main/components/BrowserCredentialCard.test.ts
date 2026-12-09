@@ -27,6 +27,9 @@ const i18n = createI18n({
         saveForFuture: "Save for future use",
         submit: "Sign in",
         createAccount: "Create account",
+        createAccountTitle: "Create an account",
+        email: "Email",
+        missingFieldsRegister: "Enter an email and password.",
         signMyself: "I'll sign in myself",
         missingFields: "Enter a username and password.",
         expired: "This sign-in request expired. Try again.",
@@ -55,8 +58,8 @@ function mountCard(props: Partial<Record<string, unknown>> = {}) {
         VCardActions: { template: "<div><slot /></div>" },
         VTextField: {
           template:
-            "<input :value=\"modelValue\" @input=\"$emit('update:modelValue', $event.target.value)\" />",
-          props: ["modelValue"],
+            "<label>{{ label }}</label><input :value=\"modelValue\" :disabled=\"disabled\" :data-testid=\"$attrs['data-testid']\" @input=\"$emit('update:modelValue', $event.target.value)\" />",
+          props: ["modelValue", "label", "disabled"],
           emits: ["update:modelValue"],
         },
         VCheckbox: true,
@@ -82,6 +85,8 @@ describe("BrowserCredentialCard (A-FR-05)", () => {
 
   it("uses 'Create account' wording in register mode (A-FR-12)", () => {
     const wrapper = mountCard({ mode: "register" });
+    expect(wrapper.text()).toContain("Create an account");
+    expect(wrapper.text()).toContain("Email");
     expect(wrapper.html()).toContain("Create account");
   });
 
