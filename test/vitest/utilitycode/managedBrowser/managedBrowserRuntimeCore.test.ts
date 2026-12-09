@@ -669,9 +669,9 @@ describe("N07 trusted-secret containment coverage", () => {
       role: `link ${secret}`,
       name: "harmless name",
       hrefFull: `https://page.test/?echo=${encodeURIComponent(secret)}`,
-    } as never) as unknown as { role: string; hrefFull: string };
+    } as never) as unknown as { role: string; href_full: string };
     expect(shaped.role).not.toContain(secret);
-    expect(shaped.hrefFull).not.toContain(secret);
+    expect(shaped.href_full).not.toContain(secret);
     clearTrustedSecretsForTest();
   });
 });

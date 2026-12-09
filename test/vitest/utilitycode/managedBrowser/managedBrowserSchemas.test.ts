@@ -422,6 +422,41 @@ describe("AI tool schemas", () => {
     ).toBe(false);
   });
 
+  it("FOCUS_WINDOW replies match the outbound schema", () => {
+    const focused = managedBrowserOutboundSchema().safeParse({
+      ...base,
+      type: "SESSION_STATE_CHANGED",
+      state: "ready",
+      reasonCode: "window_focused",
+    });
+    expect(focused.success).toBe(true);
+    const hidden = managedBrowserOutboundSchema().safeParse({
+      ...base,
+      sequence: 1,
+      type: "WORKER_ERROR",
+      code: "action_not_allowed",
+      message: "window not focusable (headless or closed)",
+    });
+    expect(hidden.success).toBe(true);
+    // The previous replies omitted reasonCode and used errorCode, so the
+    // parent dropped them and "Open browser" never completed.
+    expect(
+      managedBrowserOutboundSchema().safeParse({
+        ...base,
+        type: "SESSION_STATE_CHANGED",
+        state: "ready",
+      }).success
+    ).toBe(false);
+    expect(
+      managedBrowserOutboundSchema().safeParse({
+        ...base,
+        type: "WORKER_ERROR",
+        errorCode: "focus_unavailable",
+        message: "window not focusable (headless or closed)",
+      }).success
+    ).toBe(false);
+  });
+
   it("run actions requires the producing page revision", () => {
     const result = browserRunActionsToolSchema().safeParse({
       session_id: "mb_7f2abc123def",

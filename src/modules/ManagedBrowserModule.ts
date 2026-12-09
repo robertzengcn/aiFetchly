@@ -6,9 +6,7 @@ import { log } from "@/modules/Logger";
 import { Token } from "@/modules/token";
 import {
   MANAGED_BROWSER_SESSION_FREE_MEMORY_MIN_BYTES,
-  MANAGED_BROWSER_MAX_SESSIONS_PER_SITE_DEFAULT,
   MANAGED_BROWSER_ACTION_LIMITS,
-  MANAGED_BROWSER_PILOT_PLATFORM_IDS,
   MANAGED_BROWSER_SESSION_ID_PREFIX,
   MANAGED_BROWSER_TIMEOUTS,
 } from "@/config/managedBrowser";
@@ -37,7 +35,6 @@ import {
   getDefaultManagedBrowserLeaseService,
   accountLeaseKey,
   publicSessionLeaseKey,
-  type AcquireLeaseResult,
 } from "@/service/ManagedBrowserLeaseService";
 import {
   ManagedBrowserSupervisor,
@@ -293,6 +290,35 @@ const START_SESSION_TIMEOUT_MS =
   MANAGED_BROWSER_TIMEOUTS.cookieApplyMs +
   MANAGED_BROWSER_TIMEOUTS.initialVerificationMs;
 
+/** States where a visible browser is already the user's to drive. */
+export function isUserControlledBrowserState(
+  state: string | undefined
+): boolean {
+  return (
+    state === "handoff" ||
+    state === "user_login_in_progress" ||
+    state === "login_required" ||
+    state === "challenge_detected"
+  );
+}
+
+/**
+ * A start-url navigation that times out after the session is already in
+ * the user's hands must leave the browser open. The timeout is reported
+ * as internal_error because worker_request_timeout is not a wire code.
+ */
+export function shouldKeepLiveBrowserAfterStartError(
+  state: string | undefined,
+  error: unknown
+): boolean {
+  return (
+    isUserControlledBrowserState(state) &&
+    error instanceof ManagedBrowserError &&
+    error.code === "internal_error" &&
+    error.message === "worker_request_timeout"
+  );
+}
+
 export class ManagedBrowserModule {
   private readonly settings: ManagedBrowserSettingsModule;
   private readonly leaseService: ManagedBrowserLeaseService;
@@ -420,7 +446,9 @@ export class ManagedBrowserModule {
     this.executableResolver =
       deps.executableResolver ?? new BrowserExecutableResolver();
     this.isAiEnabled = deps.isAiEnabled ?? defaultIsAiEnabled;
-    this.mkdtemp = deps.mkdtemp ?? ((prefix) => fs.promises.mkdtemp(prefix));
+    this.mkdtemp =
+      deps.mkdtemp ??
+      ((prefix: string): Promise<string> => fs.promises.mkdtemp(prefix));
     this.freemem = deps.freemem ?? (() => os.freemem());
     this.cacheModule =
       deps.cacheModule ?? getDefaultManagedBrowserCacheModule();
@@ -995,7 +1023,10 @@ export class ManagedBrowserModule {
           // R05/M-FR-13: concurrent headed windows tile/offset (this
           // session's index among the LIVE sessions drives the offset)
           // and the OS window title names the AI controller.
-          windowLayout: (() => {
+          windowLayout: ((): {
+            position: { x: number; y: number };
+            aiWindowTitle: boolean;
+          } => {
             // C04/M-FR-13: a MONOTONIC window index — sessions.size reuses
             // an occupied grid offset after one of several windows closes
             // (size drops, the new session takes the LAST slot again).
@@ -1057,6 +1088,15 @@ export class ManagedBrowserModule {
       }
       return this.toSafeStatus(record);
     } catch (error) {
+      // A start-navigation timeout must not close a browser the user
+      // already has to drive. The handoff dialog is opened from an
+      // unsolicited HANDOFF_REQUIRED while the navigation reply is still
+      // outstanding; tearing the session down here is the "browser
+      // session ended unexpectedly" with no window left to use.
+      const live = this.sessions.get(sessionId);
+      if (live && shouldKeepLiveBrowserAfterStartError(live.state, error)) {
+        return this.toSafeStatus(live);
+      }
       // Any failure after lease acquisition enters the same cleanup path.
       const cause =
         error instanceof ManagedBrowserError ? error.code : "start_failed";

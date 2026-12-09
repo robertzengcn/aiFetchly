@@ -403,8 +403,11 @@ export interface BrowserElementSummary {
   readonly checked?: boolean;
   readonly selected?: boolean;
   readonly hrefOrigin?: string;
-  /** B04: the full normalized link URL — NAVIGATE provenance per URL. */
-  readonly hrefFull?: string;
+  /** B04: the full normalized link URL — NAVIGATE provenance per URL.
+   * Wire name matches the worker outbound schema (`href_full`). The
+   * in-page collector still uses `hrefFull`; it is renamed at the
+   * observation boundary so a link cannot fail strict parsing. */
+  readonly href_full?: string;
   /** D-FR-13: focused/dialog control — the shortlist orders by it. */
   readonly priority?: boolean;
   /** F14: observed SELECT options (positional o_N ids + labels/values). */

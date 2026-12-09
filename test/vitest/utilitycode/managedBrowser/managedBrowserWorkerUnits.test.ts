@@ -24,6 +24,7 @@ import {
   sanitizeWorkerText,
 } from "@/childprocess/managed-browser/ResultSanitizer";
 import { windowTitleMarkerScript } from "@/childprocess/managed-browser/WindowTitleMarker";
+import { managedBrowserOutboundSchema } from "@/schemas/worker/managedBrowser";
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -302,6 +303,7 @@ describe("buildObservation", () => {
         role: "link",
         name: "Channel",
         hrefOrigin: "https://www.youtube.com",
+        hrefFull: "https://www.youtube.com/channel/abc",
       }),
       visibleRecord({ role: "button", name: "Hidden one", visible: false }),
     ];
@@ -323,6 +325,32 @@ describe("buildObservation", () => {
     expect(search.name).toBe("Search");
     expect(passwordBox.valueSummary).toBe("[password-like]");
     expect(link.hrefOrigin).toBe("https://www.youtube.com");
+    expect(link.href_full).toBe("https://www.youtube.com/channel/abc");
+    // A link used to be sent as hrefFull. The outbound schema is strict
+    // and only accepts href_full, so the whole action result was dropped
+    // and the parent killed the browser after the navigation timeout.
+    const wire = managedBrowserOutboundSchema().safeParse({
+      protocolVersion: 2,
+      type: "ACTION_RESULT",
+      sessionId: "mb_observe001",
+      requestId: "req-observe",
+      sequence: 2,
+      effect: "known",
+      pageRevision: observation.pageRevision,
+      results: [
+        {
+          actionIndex: 0,
+          type: "navigate",
+          success: true,
+          errorCode: null,
+          elementFound: null,
+          urlAfter: observation.url,
+        },
+      ],
+      stopCode: "completed",
+      observation,
+    });
+    expect(wire.success).toBe(true);
     for (const el of observation.elements) {
       expect(el.ref).toMatch(/^e_[a-z0-9]{6}$/);
     }

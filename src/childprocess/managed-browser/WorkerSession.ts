@@ -64,6 +64,7 @@ import {
   truncateText,
 } from "@/childprocess/managed-browser/ResultSanitizer";
 import { windowTitleMarkerScript } from "@/childprocess/managed-browser/WindowTitleMarker";
+import { revealManagedBrowserWindow } from "@/childprocess/managed-browser/BrowserWindowReveal";
 
 /**
  * Managed-browser worker session (technical design §4 worker column).
@@ -128,6 +129,11 @@ export interface PuppeteerPageLike
   }): Promise<void>;
   close(): Promise<void>;
   bringToFront(): Promise<void>;
+  /** Present on real Puppeteer pages; fakes may omit it. */
+  createCDPSession?: () => Promise<{
+    send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+    detach(): Promise<void>;
+  }>;
 }
 
 export interface PuppeteerContextLike {
@@ -303,6 +309,10 @@ export class WorkerSession {
       const pages = await browser.pages();
       this.page = pages[0] ?? (await browser.newPage());
       this.watchPageNavigations(this.page);
+      // Headed Chrome can come up with no visible window (Windows
+      // SW_HIDE from the launcher). Show it without stealing focus;
+      // the user raises it with "Open browser".
+      await revealManagedBrowserWindow(this.page, { focus: false });
       // R05/M-FR-13: the OS window title names the AI controller. The
       // marker re-applies on every document load (the page's own scripts
       // can overwrite it afterwards — a best-effort label, not a
@@ -548,7 +558,7 @@ export class WorkerSession {
         // E13/D-FR-16: the worker-side gate authorizes a goto only against
         // observed link URLs and the current page.
         observedUrlKeys: this.observedUrlKeys,
-        currentPageKey: (() => {
+        currentPageKey: ((): string | null => {
           try {
             const u = new URL(page.url());
             return `${u.origin}${u.pathname}${u.search}${u.hash}`;
@@ -586,7 +596,7 @@ export class WorkerSession {
           this.observedUrlKeys.clear();
         }
         for (const el of observation.elements) {
-          const href = (el as { href_full?: string | null }).href_full;
+          const href = el.href_full;
           if (href) {
             try {
               const u = new URL(href);
@@ -1022,12 +1032,7 @@ export class WorkerSession {
     if (!this.page) {
       return false;
     }
-    try {
-      await this.page.bringToFront();
-      return true;
-    } catch {
-      return false;
-    }
+    return revealManagedBrowserWindow(this.page, { focus: true });
   }
 
   /**
