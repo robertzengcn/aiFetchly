@@ -201,7 +201,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
         await session.captureScreenshot(message.requestId);
         return;
       case "BEGIN_HANDOFF":
-        session.beginHandoff(message.requestId, message.reason);
+        await session.beginHandoff(message.requestId, message.reason);
         return;
       case "RESUME_HANDOFF":
         await session.resumeFromHandoff(message.requestId);

@@ -1234,12 +1234,12 @@
       "maxTotalComplexity": 54,
       "functions": [
         {
-          "line": 244,
+          "line": 248,
           "column": 16,
           "maxComplexity": 25
         },
         {
-          "line": 512,
+          "line": 516,
           "column": 16,
           "maxComplexity": 29
         }

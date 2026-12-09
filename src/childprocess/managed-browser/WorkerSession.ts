@@ -64,7 +64,11 @@ import {
   truncateText,
 } from "@/childprocess/managed-browser/ResultSanitizer";
 import { windowTitleMarkerScript } from "@/childprocess/managed-browser/WindowTitleMarker";
-import { revealManagedBrowserWindow } from "@/childprocess/managed-browser/BrowserWindowReveal";
+import {
+  revealManagedBrowserWindow,
+  revealWindowsProcessWindow,
+  type RevealWindowOptions,
+} from "@/childprocess/managed-browser/BrowserWindowReveal";
 
 /**
  * Managed-browser worker session (technical design §4 worker column).
@@ -311,8 +315,8 @@ export class WorkerSession {
       this.watchPageNavigations(this.page);
       // Headed Chrome can come up with no visible window (Windows
       // SW_HIDE from the launcher). Show it without stealing focus;
-      // the user raises it with "Open browser".
-      await revealManagedBrowserWindow(this.page, { focus: false });
+      // handoff and "Open browser" raise it.
+      await this.revealBrowserWindow(this.page, false);
       // R05/M-FR-13: the OS window title names the AI controller. The
       // marker re-applies on every document load (the page's own scripts
       // can overwrite it afterwards — a best-effort label, not a
@@ -761,10 +765,16 @@ export class WorkerSession {
     }
   }
 
-  public beginHandoff(requestId: string, reason: string): void {
+  public async beginHandoff(requestId: string, reason: string): Promise<void> {
     if (!this.runtime.transition("handoff", reason)) {
       this.emitError(requestId, "action_not_allowed", "cannot begin handoff");
       return;
+    }
+    // The dialog tells the user they control the window. Raise it now —
+    // launch leaves the window unfocused, and a SW_HIDE Chrome has no
+    // taskbar button until something shows it.
+    if (this.page) {
+      await this.revealBrowserWindow(this.page, true);
     }
     this.send({
       ...this.base(requestId),
@@ -1032,7 +1042,30 @@ export class WorkerSession {
     if (!this.page) {
       return false;
     }
-    return revealManagedBrowserWindow(this.page, { focus: true });
+    return this.revealBrowserWindow(this.page, true);
+  }
+
+  /**
+   * Show the headed window. Injected launchers (tests) skip the OS
+   * ShowWindow call so a fake pid is never touched.
+   */
+  private revealBrowserWindow(
+    page: PuppeteerPageLike,
+    focus: boolean
+  ): Promise<boolean> {
+    return revealManagedBrowserWindow(page, this.revealOptions(focus));
+  }
+
+  private revealOptions(focus: boolean): RevealWindowOptions {
+    const pid = this.browser?.process()?.pid;
+    if (this.launch || typeof pid !== "number" || pid <= 0) {
+      return { focus };
+    }
+    return {
+      focus,
+      browserPid: pid,
+      osReveal: revealWindowsProcessWindow,
+    };
   }
 
   /**
