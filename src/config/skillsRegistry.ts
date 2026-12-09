@@ -5855,7 +5855,9 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
         "browser_evaluate_script. If no saved account exists, or intent is register, the " +
-        "app shows a chat card for email and password and fills the form itself. If the " +
+        "app shows a chat card for email and password and fills the form itself. A " +
+        "visible password field is not a captcha: if the session was handed off for " +
+        "captcha_sensitive_flow on a login or signup page, call this tool anyway. If the " +
         "site is not registered, call browser_site_upsert with the homepage URL first, " +
         "then call this again. Do not refuse account creation: the card is the confirmation.",
       parameters: {

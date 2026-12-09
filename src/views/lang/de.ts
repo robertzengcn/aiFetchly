@@ -4418,7 +4418,7 @@ export default {
     },
     notices: {
       login_required: "Anmeldung erforderlich — das Browserfenster wartet auf Sie. Die App kann gespeicherte Zugangsdaten selbst über browser_sign_in eintragen; Passwörter erreichen die Assistenz niemals.",
-      sensitive_field_visible: "Auf dieser Seite ist ein Passwortfeld sichtbar. Die Assistenz verwendet browser_sign_in (gespeicherte Zugangsdaten) und tippt niemals Passwörter.",
+      sensitive_field_visible: "Ein Passwortfeld ist sichtbar. Eine Chat-Karte fragt nach E-Mail und Passwort, damit die App sich anmelden oder das Konto erstellen kann. Die Assistenz tippt das Passwort nie.",
       login_verifying: "Ihre Anmeldung wird geprüft…",
       login_verified: "Anmeldung geprüft — Sitzung gespeichert",
       login_verification_failed: "Anmeldung konnte noch nicht geprüft werden",

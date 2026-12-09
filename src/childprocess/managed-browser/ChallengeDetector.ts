@@ -89,9 +89,9 @@ export function detectChallengeFromSignals(
   ) {
     return { kind: "passkey", evidenceCodes: ["passkey_signal"] };
   }
-  if (inputs.includes("password")) {
-    return { kind: "password", evidenceCodes: ["password_input_present"] };
-  }
+  // A password field is a login or signup form. browser_sign_in shows the
+  // chat card and fills it. Treating it as a captcha handoff blocks that
+  // card (the session goes to user control before the card is posted).
   if (/(recovery code|account recovery|reset your password)/i.test(combined)) {
     return { kind: "recovery", evidenceCodes: ["recovery_text_present"] };
   }

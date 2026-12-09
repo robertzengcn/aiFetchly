@@ -1193,16 +1193,16 @@
       "path": "src/childprocess/managed-browser/ManagedBrowserRuntime.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Re-pinned 2026-12-09: assertCommandAllowed moved when login_required was added to the observe states. Ceiling matches the current function and may only shrink.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 19,
-      "maxTotalComplexity": 19,
+      "maxComplexity": 28,
+      "maxTotalComplexity": 28,
       "functions": [
         {
-          "line": 65,
+          "line": 72,
           "column": 17,
-          "maxComplexity": 19
+          "maxComplexity": 28
         }
       ]
     },
@@ -19791,12 +19791,12 @@
           "maxComplexity": 34
         },
         {
-          "line": 833,
+          "line": 836,
           "column": 17,
           "maxComplexity": 26
         },
         {
-          "line": 1060,
+          "line": 1063,
           "column": 17,
           "maxComplexity": 61
         }

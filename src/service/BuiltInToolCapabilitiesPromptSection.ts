@@ -106,7 +106,7 @@ function buildBrowserCapabilityRows(
   }
   if (browser.signIn) {
     rows.push(
-      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`). The app shows a chat card for email and password, then fills the form. You never type, invent, or see the password, and you never use browser_run_actions or browser_evaluate_script on password fields | `login wall create account register signup` |"
+      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`), even if the page only shows a password field or was handed off. The app shows a chat card for email and password, then fills the form. You never type, invent, or see the password, and you never use browser_run_actions or browser_evaluate_script on password fields | `login wall create account register signup` |"
     );
   }
   if (browser.proxy) {

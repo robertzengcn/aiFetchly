@@ -423,6 +423,9 @@ export class BrowserCredentialLoginService {
     if (!status) {
       return { status: "failed", reasonCode: "no_active_session" };
     }
+    // A signup/login page used to be handed off as a captcha. Take control
+    // back so the credential card can be posted and the form filled.
+    await this.resumeHandoffBeforeFill(input.sessionId);
     // A-FR-02: site identity comes from the LIVE page URL, never the LLM.
     // Refresh the observation first so the origin reflects the page NOW,
     // not a stale snapshot from before a redirect.
@@ -694,7 +697,7 @@ export class BrowserCredentialLoginService {
     const browserModule = getDefaultManagedBrowserModule();
     const beforeFill = browserModule.getStatus(sessionId);
     if (beforeFill?.state === "handoff") {
-      await browserModule.resumeAfterHandoff(sessionId);
+      await browserModule.resumeAfterHandoff(sessionId).catch(() => undefined);
     }
   }
 

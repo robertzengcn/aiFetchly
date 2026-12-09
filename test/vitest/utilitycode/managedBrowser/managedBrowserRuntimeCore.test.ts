@@ -257,19 +257,19 @@ describe("ManagedBrowserRuntime state guards", () => {
     );
   });
 
-  it("allows observe in ready/running/awaiting_approval/handoff only", () => {
+  it("allows observe in ready/running/awaiting_approval/handoff/login_required", () => {
     const observeStates = [
       "ready",
       "running",
       "awaiting_approval",
       "handoff",
+      "login_required",
     ] as const;
     for (const state of observeStates) {
       expect(assertCommandAllowed(state, "OBSERVE").ok).toBe(true);
     }
     const deniedStates = [
       "starting",
-      "login_required",
       "stopped",
       "failed",
     ] as const;
@@ -477,13 +477,20 @@ describe("ChallengeDetector", () => {
     expect(result?.kind).toBe("captcha_image");
   });
 
-  it("classifies OTP / password / passkey prompts", () => {
+  it("classifies OTP and passkey prompts, not a signup password field", () => {
     expect(
       detectChallengeFromSignals(signals({ inputTypes: ["otp"] }))?.kind
     ).toBe("otp");
     expect(
-      detectChallengeFromSignals(signals({ inputTypes: ["password"] }))?.kind
-    ).toBe("password");
+      detectChallengeFromSignals(
+        signals({
+          url: "https://dev.to/enter?signup_subforem=1&state=new-user",
+          title: "Create account",
+          visibleTextSample: "Create account",
+          inputTypes: ["email", "password"],
+        })
+      )
+    ).toBeNull();
     expect(
       detectChallengeFromSignals(
         signals({ visibleTextSample: "Use your passkey to continue" })
