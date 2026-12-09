@@ -3,6 +3,8 @@ import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
 import { useSelectedConversationStore } from "@/views/store/selectedConversation";
 import { useChatModelsStore } from "@/views/store/chatModels";
 import { createWorkspaceConversationId } from "@/views/api/aiChatWorkspace";
+import { createDefaultChatWorkspace } from "@/views/api/workspace";
+import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 
 /**
  * Conversation-selection contract between the persistent authenticated
@@ -27,7 +29,7 @@ export function useChatWorkspaceSelection(): ChatWorkspaceSelectionApi | null {
 }
 
 /**
- * Create a local conversation row, register it in the sidebar projection,
+ * Create a conversation with an approved workspace, register it in the sidebar,
  * and run the selection handshake. Shared by the layout coordinator and the
  * surface fallback so behavior can never drift.
  */
@@ -37,10 +39,18 @@ export async function createAndSelectWorkspaceChat(): Promise<string> {
   // Refresh the model list so newly-added server-side models appear in the
   // selector when starting a new conversation (AiChatV2 parity).
   useChatModelsStore().requestRefresh();
-  const id = createWorkspaceConversationId();
+  // A later click or selection owns the view while workspace creation is pending.
+  const generation = workspaceStore.nextGeneration();
+  let workspace: WorkspaceRecord | null = null;
+  try {
+    workspace = await createDefaultChatWorkspace();
+  } catch {
+    // Let the chat open with the existing picker if the default folder is unavailable.
+  }
+  const id = workspace?.conversationId ?? createWorkspaceConversationId();
   workspaceStore.upsertLocalConversation({
     conversationId: id,
-    workspaceKey: null,
+    workspaceKey: workspace?.workspaceKey ?? null,
     title: "",
     preview: "",
     lastActivityAt: new Date().toISOString(),
@@ -49,6 +59,8 @@ export async function createAndSelectWorkspaceChat(): Promise<string> {
     runtimeStatus: "idle",
     activeRunId: null,
   });
-  await selectedStore.loadSelection(id);
+  if (generation === workspaceStore.selectionGeneration) {
+    await selectedStore.loadSelection(id);
+  }
   return id;
 }

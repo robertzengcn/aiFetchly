@@ -2507,8 +2507,8 @@ async function performOrdinarySend(
   // with no feedback. After the over-limit guard so a rejected send never
   // mints an empty chat; refs were captured above under the pending key.
   if (!conversationId.value) {
-    await onNewChat();
-    if (!conversationId.value) return false;
+    const newConversationId = await onNewChat();
+    if (conversationId.value !== newConversationId) return false;
   }
   // T7/D3 (audit): the conversation this send belongs to is fixed BEFORE
   // any await below (file encoding can take seconds). A selection change
@@ -2698,8 +2698,8 @@ const commandRouter = useChatCommandRouting({
   isBusy: () => selectedStore.isBusy,
   ensureConversationId: async () => {
     if (conversationId.value) return conversationId.value;
-    await onNewChat();
-    return conversationId.value ?? null;
+    const newConversationId = await onNewChat();
+    return conversationId.value === newConversationId ? newConversationId : null;
   },
   activeGoal: () => {
     const goal = selectedStore.goal;
@@ -2716,8 +2716,10 @@ const commandRouter = useChatCommandRouting({
     // Codex P2: on the empty state the store drops local exchanges
     // silently — create the chat first so command receipts always render.
     if (!conversationId.value) {
-      void onNewChat().then(() => {
-        selectedStore.appendLocalCommandExchange(userText, assistantText);
+      void onNewChat().then((newConversationId) => {
+        if (conversationId.value === newConversationId) {
+          selectedStore.appendLocalCommandExchange(userText, assistantText);
+        }
       });
       return;
     }

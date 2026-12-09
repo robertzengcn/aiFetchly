@@ -998,6 +998,8 @@ test.describe("Generated-image batch — live (Electron integration)", () => {
       testRoot,
       `e2e-batch-save-${Date.now()}`
     );
+    await aiApp.mainWindow.getByTestId("workspace-badge-remove").click();
+    await expect(aiApp.mainWindow.getByTestId("workspace-badge-unset")).toBeVisible();
 
     await fakeAi.setToolCallQueue(
       batchQueue([

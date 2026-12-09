@@ -207,6 +207,7 @@ test.describe("keyboard-only critical path (FR-QUAL-005 / AC 42)", () => {
     // --- Workspace chooser via keyboard (FR-QUAL-005) ----------------------
     // The unset badge's explicit Choose action is focusable + operable by
     // keyboard; opening the picker card is observable without choosing.
+    await page.getByTestId("workspace-badge-remove").click();
     const choose = page.getByTestId("workspace-badge-choose");
     await expect(choose).toBeVisible({ timeout: 10_000 });
     await textarea.focus();

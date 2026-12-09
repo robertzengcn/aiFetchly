@@ -55,7 +55,7 @@ async function pickFolderFromCard(
 }
 
 test.describe("workspace lifecycle through the default surface", () => {
-  test("choose, change, and remove a workspace updates the badge through each canonical flow (FR-WSP-002)", async ({}, testInfo) => {
+  test("new chats have separate approved workspaces that users can replace or remove (FR-WSP-002)", async ({}, testInfo) => {
     test.setTimeout(210_000);
     const fakeAi = await startFakeOpenAiServer();
     await fakeAi.setScenario("stream-text");
@@ -88,12 +88,24 @@ test.describe("workspace lifecycle through the default surface", () => {
         await page.getByTestId("workspace-new-chat").click();
         await expect(composerTextarea(page)).toBeVisible({ timeout: 10_000 });
 
-        // CHOOSE leg (pick #1): unset badge → card → approved with root A.
-        await expect(page.getByTestId("workspace-badge-choose")).toBeVisible();
+        const badge = page.getByTestId("workspace-badge");
+        await expect(badge.locator(".workspace-badge__status")).toHaveText(/approved/i);
+        const firstDefaultPath = await badge.getAttribute("title");
+        expect(path.dirname(firstDefaultPath!)).toBe(
+          path.join(fs.realpathSync(root.userDataPath), "chat-workspaces")
+        );
+        expect(fs.statSync(firstDefaultPath!).isDirectory()).toBe(true);
+
+        await page.getByTestId("workspace-new-chat").click();
+        await expect(badge).not.toHaveAttribute("title", firstDefaultPath!);
+        await expect(badge.locator(".workspace-badge__status")).toHaveText(/approved/i);
+        const secondDefaultPath = await badge.getAttribute("title");
+        expect(path.dirname(secondDefaultPath!)).toBe(path.dirname(firstDefaultPath!));
+
+        // Removing the default still leaves the manual Choose flow available.
+        await page.getByTestId("workspace-badge-remove").click();
         await page.getByTestId("workspace-badge-choose").click();
         await pickFolderFromCard(page);
-        const badge = page.getByTestId("workspace-badge");
-        await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toHaveAttribute("title", /projects-alpha/, {
           timeout: 15_000,
         });
@@ -180,7 +192,7 @@ test.describe("workspace lifecycle through the default surface", () => {
           { timeout: 30_000 }
         );
 
-        await page.getByTestId("workspace-badge-choose").click();
+        await page.getByTestId("workspace-badge-path").click();
         await pickFolderFromCard(page);
         const badge = page.getByTestId("workspace-badge");
         await expect(badge).toBeVisible({ timeout: 15_000 });
@@ -334,7 +346,7 @@ test.describe("workspace lifecycle through the default surface", () => {
 
         // Approve the workspace. Approval is the only trust gate — commands
         // register through the D-TrustUX single gate (no AGENTS.md here).
-        await page.getByTestId("workspace-badge-choose").click();
+        await page.getByTestId("workspace-badge-path").click();
         await pickFolderFromCard(page);
         const badge = page.getByTestId("workspace-badge");
         await expect(badge).toBeVisible({ timeout: 15_000 });
@@ -424,7 +436,7 @@ test.describe("workspace lifecycle through the default surface", () => {
 
         // Approve — approval spawns the watch (acquire is chat-open; the
         // references land once the renderer binds the conversation).
-        await page.getByTestId("workspace-badge-choose").click();
+        await page.getByTestId("workspace-badge-path").click();
         await pickFolderFromCard(page);
         const badge = page.getByTestId("workspace-badge");
         await expect(badge).toBeVisible({ timeout: 15_000 });

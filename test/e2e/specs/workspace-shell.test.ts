@@ -96,14 +96,14 @@ test.describe("composer placement (design §10, FR-COMP-002/005/006)", () => {
       .locator("textarea.v-field__input:not(.v-textarea__sizer)");
     await expect(textarea).toBeVisible({ timeout: 10_000 });
     expect(await textarea.getAttribute("rows")).toBe("2");
-    const chooseWorkspace = panel.getByTestId("workspace-badge-choose");
+    const chooseWorkspace = panel.getByTestId("workspace-badge-path");
     await expect(chooseWorkspace).toBeVisible();
     await expect(panel.getByTestId("chat-model-selector")).toBeVisible();
     await expect(panel.getByTestId("chat-permission-selector")).toBeVisible();
     await expect(panel.locator(".v2-mode-selector")).toHaveCount(0);
     // The folder chooser precedes the input. Model and permissions follow it.
     const order = await page.evaluate(() => {
-      const chooser = document.querySelector('[data-testid="workspace-badge-choose"]');
+      const chooser = document.querySelector('[data-testid="workspace-badge-path"]');
       const input =
         document
           .querySelector('[data-testid="ai-chat-composer"]')

@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { BaseModule } from "@/modules/baseModule";
 import { WorkspaceModel } from "@/model/Workspace.model";
 import { WorkspaceKeyService } from "@/service/WorkspaceKeyService";
@@ -18,12 +21,34 @@ export class WorkspaceModule extends BaseModule {
   }
 
   async setWorkspace(input: SetWorkspaceInput): Promise<WorkspaceRecord> {
-    await this.ensureConnection();
-    const model = this.model();
+    return this.bindWorkspace(input, "pending");
+  }
 
-    // Check for existing non-revoked workspace for this conversation
-    const existing = await model.findByConversation(input.conversationId);
-    void existing;
+  async createDefaultChatWorkspace(userDataPath: string): Promise<WorkspaceRecord> {
+    const parent = path.join(await fs.realpath(userDataPath), "chat-workspaces");
+    await fs.mkdir(parent, { recursive: true });
+    if (!(await fs.lstat(parent)).isDirectory()) {
+      throw new Error("The default chat workspace location must be a directory.");
+    }
+
+    // Only a freshly created app-owned directory can be approved automatically.
+    const rootPath = await fs.mkdtemp(path.join(parent, "chat-"));
+    try {
+      return await this.bindWorkspace(
+        { conversationId: `v2-${randomUUID()}`, rootPath },
+        "approved"
+      );
+    } catch (error: unknown) {
+      await fs.rmdir(rootPath).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async bindWorkspace(
+    input: SetWorkspaceInput,
+    approvalState: "pending" | "approved"
+  ): Promise<WorkspaceRecord> {
+    await this.ensureConnection();
 
     // Resolve the stable grouping key at BIND time (bugfix 2026-11-02):
     // the workspace-key backfill only runs once per process at the first
@@ -45,13 +70,11 @@ export class WorkspaceModule extends BaseModule {
       );
     }
 
-    // Always call upsert to create a new row (model does not support update-in-place)
-    // The model returns the newest workspace by createdAt DESC in findByConversation
-    return model.upsert({
+    return this.model().upsert({
       conversationId: input.conversationId,
       rootPath: input.rootPath,
       label: input.label ?? null,
-      approvalState: "pending",
+      approvalState,
       workspaceKey,
       canonicalRootPath,
     });
