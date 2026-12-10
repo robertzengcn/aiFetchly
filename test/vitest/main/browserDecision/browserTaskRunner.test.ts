@@ -3772,3 +3772,15 @@ describe("TaskPhaseTimings instrumentation (E02/§21)", () => {
     expect(result.timings?.decideMs).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe("signInIntentForGoal", () => {
+  it("uses register only when the goal is to create an account", async () => {
+    const { signInIntentForGoal } = await import(
+      "@/service/browserDecision/BrowserTaskRunner"
+    );
+    expect(signInIntentForGoal("please create account auto")).toBe("register");
+    expect(signInIntentForGoal("sign up on dev.to")).toBe("register");
+    expect(signInIntentForGoal("log in and publish the draft")).toBe("login");
+    expect(signInIntentForGoal("create a post")).toBe("login");
+  });
+});

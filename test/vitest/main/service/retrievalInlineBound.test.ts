@@ -18,10 +18,10 @@ beforeEach(() => {
 describe("retrieval inline bound", () => {
   it("shrinks a dense search page and resumes at the first omitted hit", () => {
     const outputId = `out_${"ab".repeat(16)}`;
-    const matches = Array.from({ length: 30 }, (_, index) => ({
+    const matches = Array.from({ length: 60 }, (_, index) => ({
       start_byte: index * 30,
       end_byte: index * 30 + 3,
-      excerpt: `name-${index}-` + "x".repeat(180),
+      excerpt: `name-${index}-` + "x".repeat(220),
       read_cursor: encodeToolResultCursor({
         outputId,
         revision: 1,

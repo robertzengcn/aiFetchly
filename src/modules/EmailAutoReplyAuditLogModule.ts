@@ -3,6 +3,7 @@ import { log } from "@/modules/Logger";
 import {
   EmailAutoReplyAuditLogModel,
   AutoReplyAuditListInput,
+  type HydratedAutoReplyAuditLog,
 } from "@/model/EmailAutoReplyAuditLog.model";
 import { EmailAutoReplyAuditLogEntity } from "@/entity/EmailAutoReplyAuditLog.entity";
 
@@ -27,7 +28,7 @@ export class EmailAutoReplyAuditLogModule extends BaseModule {
 
   async list(
     input: AutoReplyAuditListInput
-  ): Promise<{ records: EmailAutoReplyAuditLogEntity[]; total: number }> {
+  ): Promise<{ records: HydratedAutoReplyAuditLog[]; total: number }> {
     try {
       await this.ensureConnection();
       const records = await this.auditModel.list(input);
@@ -41,7 +42,7 @@ export class EmailAutoReplyAuditLogModule extends BaseModule {
 
   async readWithRelations(
     id: number
-  ): Promise<EmailAutoReplyAuditLogEntity | null> {
+  ): Promise<HydratedAutoReplyAuditLog | null> {
     try {
       await this.ensureConnection();
       return await this.auditModel.readWithRelations(id);

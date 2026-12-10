@@ -115,6 +115,16 @@ describe("AiChatV2Composer layout (chat-first shell design §10)", () => {
     expect(textarea.attributes("data-max-rows")).toBe("6");
   });
 
+  it("gives workspace drafts up to twelve visible rows", () => {
+    const wrapper = mountComposer({}, { isStreaming: false, workspaceLayout: true });
+    const textarea = wrapper
+      .get('[data-testid="chat-composer-panel"]')
+      .get("textarea");
+    expect(textarea.attributes("rows")).toBe("2");
+    expect(textarea.attributes("data-auto-grow")).toBeDefined();
+    expect(textarea.attributes("data-max-rows")).toBe("12");
+  });
+
   it("places the lower-toolbar controls after the textarea in DOM order", () => {
     const wrapper = mountComposer({
       controls: '<div data-testid="slot-controls">mode model approval</div>',

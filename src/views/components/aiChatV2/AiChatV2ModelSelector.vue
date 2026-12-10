@@ -7,6 +7,7 @@
   >
     <v-select
       :model-value="displayModelValue"
+      v-model:menu="menuOpen"
       :items="selectItems"
       item-value="value"
       item-title="title"
@@ -20,7 +21,7 @@
       :flat="compact"
       :prepend-inner-icon="compact ? 'mdi-chip' : undefined"
       :menu-icon="compact ? 'mdi-chevron-down' : undefined"
-      :menu-props="compact ? { location: 'top start', minWidth: 240 } : undefined"
+      :menu-props="menuProps"
       hide-details
       :disabled="disabled || (compact && (noModels || loading))"
       :loading="loading"
@@ -37,9 +38,35 @@
       <template v-if="compact" #selection="{ item }">
         <span class="chat-composer-select__label" :title="item.title">{{ item.title }}</span>
       </template>
+      <template v-if="showEffortPanel" #prepend-item>
+        <div
+          ref="effortGroup"
+          class="v2-model-selector__effort"
+          role="group"
+          :aria-label="effortLabel"
+          data-testid="chat-reasoning-effort"
+          @keydown.tab.stop
+        >
+          <div class="v2-model-selector__effort-label">{{ effortLabel }}</div>
+          <div class="v2-model-selector__effort-options">
+            <v-btn
+              v-for="option in effortOptions"
+              :key="option.value"
+              size="small"
+              :aria-pressed="reasoningEffort === option.value"
+              :variant="reasoningEffort === option.value ? 'tonal' : 'text'"
+              @click.stop="onEffortChange(option.value)"
+            >
+              {{ option.title }}
+            </v-btn>
+          </div>
+        </div>
+      </template>
       <template #item="{ item, props: itemProps }">
         <v-list-item
-          v-bind="itemProps"
+          v-bind="reasoningEffort !== undefined
+            ? { ...itemProps, onClick: () => onModelSelected(item.value) }
+            : itemProps"
           role="option"
           :aria-selected="item.value === displayModelValue"
         >
@@ -91,9 +118,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { OpenAIModel } from "@/api/aiChatApi";
+import {
+  useReasoningEffortItems,
+  type ReasoningEffortSelection,
+} from "@/views/utils/aiChatReasoningPreference";
 
 const props = defineProps<{
   modelValue: string | undefined;
@@ -101,6 +132,11 @@ const props = defineProps<{
   compact?: boolean;
   /** Server-reported default model id; shown as the resolved target of "Auto". */
   defaultModel?: string;
+  /**
+   * Provide the value to show thinking levels in a column on the right
+   * of the model menu. The column appears only for a model that supports it.
+   */
+  reasoningEffort?: ReasoningEffortSelection;
   disabled?: boolean;
   loading?: boolean;
   /** Loading has COMPLETED with no usable model (PRD §13.4 action state). */
@@ -108,9 +144,16 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
+  (e: "update:reasoningEffort", value: ReasoningEffortSelection): void;
   (e: "open-settings"): void;
 }>();
 const { t } = useI18n();
+const menuOpen = ref(false);
+const effortGroup = ref<HTMLElement | null>(null);
+const effortLabel = computed(() =>
+  t("aiChatV2.reasoning_effort.label") || "Thinking intensity"
+);
+const effortOptions = useReasoningEffortItems();
 
 const noModelsHint = computed(
   () =>
@@ -124,6 +167,7 @@ interface ModelSelectItem {
   contextSize?: number;
   subtitle?: string;
   isFree?: boolean;
+  supportsReasoningEffort?: boolean;
 }
 
 /** Sentinel matching the parent's AUTO_MODEL_VALUE. */
@@ -149,6 +193,7 @@ const selectItems = computed<ModelSelectItem[]>(() => {
       title: getDisplayModelName(m.id),
       contextSize: m.context_size,
       isFree: m.is_free === true,
+      supportsReasoningEffort: m.supports_reasoning_effort === true,
     }));
   // Resolve the context size for "Auto" from the default model's entry so
   // the dropdown shows the same context info as the concrete model.
@@ -164,6 +209,7 @@ const selectItems = computed<ModelSelectItem[]>(() => {
       title: t("aiChatV2.model_auto") || "Auto",
       subtitle: autoSubtitle,
       contextSize: defaultEntry?.context_size,
+      supportsReasoningEffort: defaultEntry?.supports_reasoning_effort === true,
     },
     ...modelItems,
   ];
@@ -174,6 +220,52 @@ const onChange = (value: unknown): void => {
     emit("update:modelValue", value);
   }
 };
+
+const selectedSupportsEffort = computed(() =>
+  selectItems.value.some(
+    (item) => item.value === displayModelValue.value && item.supportsReasoningEffort
+  )
+);
+
+const showEffortPanel = computed(
+  () => props.reasoningEffort !== undefined && selectedSupportsEffort.value
+);
+
+const menuProps = computed(() => {
+  if (!props.compact) return undefined;
+  const withEffort = showEffortPanel.value;
+  return {
+    location: "top start" as const,
+    minWidth: withEffort ? 440 : 240,
+    maxHeight: withEffort ? 360 : undefined,
+    contentClass: withEffort
+      ? "v2-model-selector-menu v2-model-selector-menu--effort"
+      : undefined,
+  };
+});
+
+function modelSupportsEffort(value: string): boolean {
+  return selectItems.value.some(
+    (item) => item.value === value && item.supportsReasoningEffort
+  );
+}
+
+function onModelSelected(value: string): void {
+  onChange(value);
+  // Keep the menu open so the right-hand intensity column can update.
+  menuOpen.value = true;
+  void nextTick(() => {
+    if (!modelSupportsEffort(value)) return;
+    effortGroup.value
+      ?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+      ?.focus();
+  });
+}
+
+function onEffortChange(value: ReasoningEffortSelection): void {
+  emit("update:reasoningEffort", value);
+  menuOpen.value = false;
+}
 
 const formatContextSize = (tokens: number): string => {
   if (tokens >= 1000) {
@@ -188,6 +280,27 @@ const formatContextSize = (tokens: number): string => {
 .v2-model-selector {
   display: flex;
   align-items: center;
+}
+.v2-model-selector__effort {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: rgb(var(--v-theme-surface));
+}
+.v2-model-selector__effort-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.v2-model-selector__effort-options {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.v2-model-selector__effort-options :deep(.v-btn) {
+  justify-content: flex-start;
+  width: 100%;
 }
 .v2-model-selector__select {
   min-width: 130px;
@@ -217,3 +330,21 @@ const formatContextSize = (tokens: number): string => {
 </style>
 
 <style scoped src="./composerSelect.css"></style>
+
+<style>
+/* The menu is teleported, so this layout cannot live in scoped CSS. */
+.v2-model-selector-menu--effort .v-list {
+  position: relative;
+  min-block-size: 13rem;
+  padding-inline-end: 11.75rem;
+}
+.v2-model-selector-menu--effort .v-list > .v2-model-selector__effort {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 11.5rem;
+  overflow: auto;
+  border-inline-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+</style>

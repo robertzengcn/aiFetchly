@@ -134,7 +134,8 @@ export type EmailOrganizationErrorCode =
   | "OPERATION_NOT_FOUND"
   | "OPERATION_NOT_CANCELLABLE"
   | "DESTINATION_INVALID"
-  | "ALREADY_IN_TRASH";
+  | "ALREADY_IN_TRASH"
+  | "ALREADY_FORWARDED";
 
 /** Tool-contract action status (design §7 example result contract). */
 export type EmailActionStatus =

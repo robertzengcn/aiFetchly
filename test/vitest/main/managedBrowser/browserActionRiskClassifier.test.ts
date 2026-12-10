@@ -54,6 +54,27 @@ describe("BrowserActionRiskClassifier matrix", () => {
       classify({ actionType: "navigate", url: "https://x.com/settings/password" })
         .routing
     ).toBe("handoff");
+    expect(
+      classify({ actionType: "navigate", url: "https://dev.to/signup" }).routing
+    ).toBe("auto");
+    expect(
+      classify({
+        actionType: "navigate",
+        url: "https://accounts.google.com/signup",
+      }).routing
+    ).toBe("auto");
+    expect(
+      classify({
+        actionType: "navigate",
+        url: "https://example.com/users/sign-up",
+      }).routing
+    ).toBe("auto");
+    expect(
+      classify({
+        actionType: "navigate",
+        url: "https://example.com/signup/reset-password",
+      }).routing
+    ).toBe("handoff");
   });
 
   it("classifies ordinary form interactions as reversible writes (session-level)", () => {

@@ -1,6 +1,7 @@
 import { spawnSync } from "child_process";
 import { platform } from "os";
 import { readFileSync } from "fs";
+import { openMacFile } from "@/utils/macOpenWith";
 import {
   launchDetachedProcess,
   openWindowsFile,
@@ -58,11 +59,12 @@ function wslPathToWindows(linuxPath: string): string | null {
 //  - Windows/WSL: Electron `shell.openPath` (see `@/utils/windowsOpenWith`).
 //    Do NOT use rundll32 OpenAs_* or Start-Process -Verb OpenAs — those
 //    either fail or launch an app without handing off the file path.
-//  - macOS: AppleScript `choose application` then `open -a` so the user
-//    picks which app opens the file and the path is passed correctly.
+//  - macOS: Electron `shell.openPath` (see `@/utils/macOpenWith`).
+//    Do NOT use AppleScript `choose application` plus `as alias` — that
+//    coercion throws -1700 after the user picks an app, so nothing opens.
 //  - Linux: `xdg-open` via spawn (shell.openPath on Linux blocks the main
 //    process on system("xdg-open ...")).
-async function openFileWithChooser(filePath: string): Promise<void> {
+async function openFileInDefaultApp(filePath: string): Promise<void> {
   if (platform() === "win32") {
     const errorMessage = await openWindowsFile(filePath);
     if (errorMessage) {
@@ -72,23 +74,10 @@ async function openFileWithChooser(filePath: string): Promise<void> {
   }
 
   if (platform() === "darwin") {
-    // AppleScript picks the app, then `open -a` launches the file with it.
-    // The file path is passed as argv[1] (not interpolated) so quotes or
-    // backslashes in the path cannot break out of the AppleScript string.
-    // Error number -128 is the user-cancelled case; we silently return.
-    const script = [
-      "on run argv",
-      "  set thePath to item 1 of argv",
-      "  try",
-      '    set chosenApp to choose application with prompt "Choose application to open with"',
-      "  on error number -128",
-      "    return",
-      "  end try",
-      "  set appPath to POSIX path of (chosenApp as alias)",
-      '  do shell script "open -a " & quoted form of appPath & " " & quoted form of thePath',
-      "end run",
-    ].join("\n");
-    await launchDetachedProcess("osascript", ["-e", script, filePath]);
+    const errorMessage = await openMacFile(filePath);
+    if (errorMessage) {
+      throw new Error(errorMessage);
+    }
     return;
   }
 
@@ -128,7 +117,7 @@ export function registerAiFileOpenIpcHandlers(): void {
       if (input.filePath.includes("..")) {
         throw new Error("Path traversal not allowed");
       }
-      await openFileWithChooser(input.filePath);
+      await openFileInDefaultApp(input.filePath);
       return null;
     }
   );

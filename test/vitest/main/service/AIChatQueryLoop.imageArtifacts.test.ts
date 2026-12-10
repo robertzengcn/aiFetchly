@@ -558,4 +558,135 @@ describe("AIChatQueryLoop async batch output-image harvest", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows slimmed workspace edits in the turn and does not export over the originals", async () => {
+    const protocolUrl =
+      "aifetchly-generated-image://local/joedoes%40test.com/agent-v2-b67b9050/agent-assistant-agt-1/image-1.jpg";
+    const fatImage = {
+      type: "image" as const,
+      delivery: "local_file",
+      url: protocolUrl,
+      local_path:
+        "/Users/me/Library/Application Support/aiFetchly/image-1.jpg",
+      original_url: `data:image/jpeg;base64,${"A".repeat(4000)}`,
+      file_name: "image-1.jpg",
+      mime_type: "image/jpeg",
+    };
+    const batchPayload = {
+      status: "completed",
+      processor: "image_edit",
+      requestedCount: 1,
+      completedCount: 1,
+      failedCount: 0,
+      cancelledCount: 0,
+      concurrency: 3,
+      items: [{ outputImages: [fatImage] }],
+      outputImages: [] as unknown[],
+    };
+    const toolExecutionResult: ToolExecutionResult = {
+      tool_call_id: "call-batch-fat",
+      tool_name: "process_artifact_batch",
+      success: true,
+      result: batchPayload,
+      execution_time_ms: 12,
+    };
+    const userMessage = "please update the image background color to white";
+    const batchCall = makeToolCallChunk(
+      "call-batch-fat",
+      "process_artifact_batch",
+      '{"files":["1.jpeg"],"instruction":"white background"}'
+    );
+    const exportCall = makeToolCallChunk(
+      "call-export-1",
+      "export_generated_artifacts",
+      JSON.stringify({
+        artifacts: [{ artifactUrl: protocolUrl, destination: "1.jpeg" }],
+        collisionPolicy: "overwrite",
+      })
+    );
+    const finalChunk = makeChunk("Done", "stop");
+    let callCount = 0;
+    const fakeStream = vi.fn(
+      async (
+        _request: OpenAIChatCompletionRequest,
+        onChunk: (chunk: OpenAIChatCompletionChunk) => void
+      ) => {
+        if (callCount === 0) {
+          callCount += 1;
+          onChunk(batchCall);
+          return;
+        }
+        if (callCount === 1) {
+          callCount += 1;
+          onChunk(exportCall);
+          return;
+        }
+        onChunk(finalChunk);
+      }
+    );
+    const executed: string[] = [];
+    const fakeExecute = vi.fn(async (name: string) => {
+      executed.push(name);
+      return toolExecutionResult;
+    });
+    const loop = new AIChatQueryLoop({
+      streamChatCompletion: fakeStream,
+      executeTool: fakeExecute,
+      getSkillDefinition: vi.fn().mockReturnValue({
+        timeoutClass: "async" as const,
+      }),
+    });
+    const abort = new AbortController();
+    vi.useFakeTimers();
+    try {
+      const pending = loop.run({
+        conversationId: "v2-conv-edit",
+        assistantMessageId: "assistant-edit",
+        messages: [
+          { role: "user", content: userMessage } as OpenAIChatMessage,
+        ],
+        request: {
+          message: userMessage,
+          conversationId: "v2-conv-edit",
+          model: "test-model",
+          mode: "chat" as const,
+        } as never,
+        openAITools: [],
+        abortController: abort,
+        eventSink: { emit: () => undefined },
+        startRound: 0,
+        isActiveTurn: () => true,
+        skillRegistry: {
+          getSkill: (name: string) =>
+            name === "process_artifact_batch"
+              ? ({ timeoutClass: "async" as const } as never)
+              : null,
+        },
+      });
+      const result = await Promise.race([
+        pending,
+        vi
+          .advanceTimersByTimeAsync(30_000)
+          .then(() => pending as Promise<never>),
+      ]);
+
+      expect(result.type).toBe("completed");
+      if (result.type !== "completed") return;
+      expect(executed).toEqual(["process_artifact_batch"]);
+      expect(result.images).toEqual([
+        {
+          type: "image",
+          delivery: "local_file",
+          url: protocolUrl,
+          local_path:
+            "/Users/me/Library/Application Support/aiFetchly/image-1.jpg",
+          file_name: "image-1.jpg",
+          mime_type: "image/jpeg",
+        },
+      ]);
+      expect(JSON.stringify(result.images)).not.toContain("data:image/");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

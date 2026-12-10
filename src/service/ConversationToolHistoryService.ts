@@ -108,7 +108,16 @@ function compactArgs(
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
     if (isSecretKey(key)) continue;
-    if (typeof value === "string" && value.length > 200) {
+    // Never splice opaque retrieval tokens/ids into `...[truncated N chars]`:
+    // replaying a half-truncated cursor poisons the next turn into passing
+    // that broken marker back to `tool_result_read`/`tool_result_search`.
+    if (
+      (key === "cursor" || key === "output_id") &&
+      typeof value === "string" &&
+      value.length <= 512
+    ) {
+      out[key] = value;
+    } else if (typeof value === "string" && value.length > 200) {
       out[key] = `${value.slice(0, 80)}…[truncated ${value.length} chars]`;
     } else {
       out[key] = value;
@@ -158,6 +167,33 @@ function resultStatus(
   return "success";
 }
 
+function buildConversationToolPair(
+  toolCallId: string,
+  callRow: AIChatMessageEntity | undefined,
+  resultRow: AIChatMessageEntity | undefined
+): ConversationToolPair | null {
+  const anchor = callRow ?? resultRow;
+  if (!anchor) return null;
+  const callMeta = parseToolRowMetadata(callRow?.metadata);
+  const resultMeta = parseToolRowMetadata(resultRow?.metadata);
+  const toolName = callMeta?.toolName ?? resultMeta?.toolName ?? "unknown_tool";
+  const args = asRecord(callMeta?.toolArguments);
+  const resultObj = resultMeta ? asRecord(resultMeta.toolResult) : null;
+  const status: ConversationToolPairStatus = resultRow
+    ? resultStatus(resultMeta)
+    : "pending";
+  return {
+    toolCallId,
+    toolName,
+    arguments: args,
+    status,
+    summary: buildSummary(toolName, status, args, resultObj),
+    resultContent: resultRow?.content ?? "",
+    callId: anchor.id,
+    callTimestampMs: anchor.timestamp.getTime(),
+  };
+}
+
 /**
  * Pair tool_call rows with matching tool_result rows, in chronological order.
  * Orphan results (no call row) and pending calls (no result) are kept.
@@ -175,53 +211,30 @@ export function collectConversationToolPairs(
   const order: string[] = [];
   const seen = new Set<string>();
 
-  const remember = (id: string): void => {
-    if (seen.has(id)) return;
-    seen.add(id);
-    order.push(id);
-  };
-
   for (const row of sorted) {
+    const isCall = row.messageType === MessageType.TOOL_CALL;
+    const isResult = row.messageType === MessageType.TOOL_RESULT;
+    if (!isCall && !isResult) continue;
     const meta = parseToolRowMetadata(row.metadata);
     const toolCallId = meta?.toolCallId;
-    if (!toolCallId) continue;
-    if (row.messageType === MessageType.TOOL_CALL) {
-      if (meta?.toolName === CONVERSATION_TOOL_HISTORY_TOOL_NAME) continue;
-      calls.set(toolCallId, row);
-      remember(toolCallId);
-    } else if (row.messageType === MessageType.TOOL_RESULT) {
-      if (meta?.toolName === CONVERSATION_TOOL_HISTORY_TOOL_NAME) continue;
-      results.set(toolCallId, row);
-      remember(toolCallId);
+    if (!toolCallId || meta?.toolName === CONVERSATION_TOOL_HISTORY_TOOL_NAME) {
+      continue;
+    }
+    (isCall ? calls : results).set(toolCallId, row);
+    if (!seen.has(toolCallId)) {
+      seen.add(toolCallId);
+      order.push(toolCallId);
     }
   }
 
   const pairs: ConversationToolPair[] = [];
   for (const toolCallId of order) {
-    const callRow = calls.get(toolCallId);
-    const resultRow = results.get(toolCallId);
-    const callMeta = parseToolRowMetadata(callRow?.metadata);
-    const resultMeta = parseToolRowMetadata(resultRow?.metadata);
-    const toolName =
-      callMeta?.toolName ?? resultMeta?.toolName ?? "unknown_tool";
-    const args = asRecord(callMeta?.toolArguments);
-    const resultObj = resultMeta ? asRecord(resultMeta.toolResult) : null;
-    const status: ConversationToolPairStatus = resultRow
-      ? resultStatus(resultMeta)
-      : "pending";
-    const resultContent = resultRow?.content ?? "";
-    const anchor = callRow ?? resultRow;
-    if (!anchor) continue;
-    pairs.push({
+    const pair = buildConversationToolPair(
       toolCallId,
-      toolName,
-      arguments: args,
-      status,
-      summary: buildSummary(toolName, status, args, resultObj),
-      resultContent,
-      callId: anchor.id,
-      callTimestampMs: anchor.timestamp.getTime(),
-    });
+      calls.get(toolCallId),
+      results.get(toolCallId)
+    );
+    if (pair) pairs.push(pair);
   }
   return pairs;
 }
@@ -354,6 +367,67 @@ export function lookupConversationToolHistory(
   };
 }
 
+function parseSavedReceiptObject(
+  content: string
+): Record<string, unknown> | null {
+  if (!content.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    return obj.schemaVersion === 1 && Array.isArray(obj.outputs) ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+function copyReceiptHeaderFields(
+  obj: Record<string, unknown>
+): Record<string, unknown> {
+  const base: Record<string, unknown> = { schemaVersion: 1 };
+  if (typeof obj.toolName === "string") base.toolName = obj.toolName;
+  if (typeof obj.operationStatus === "string") {
+    base.operationStatus = obj.operationStatus;
+  }
+  if (typeof obj.success === "boolean") base.success = obj.success;
+  if (obj.control && typeof obj.control === "object") base.control = obj.control;
+  base.outputs = obj.outputs;
+  if (typeof obj.summary === "string") {
+    base.summary =
+      obj.summary.length > 160 ? `${obj.summary.slice(0, 159)}…` : obj.summary;
+  }
+  return base;
+}
+
+function truncateReplayReceiptContent(
+  content: string,
+  maxChars: number
+): string | null {
+  const obj = parseSavedReceiptObject(content);
+  if (!obj) return null;
+  // Preserve output descriptors and `control.next_cursor` intact by trimming
+  // `summary` / `preview` first instead of slicing raw JSON mid-cursor.
+  const base = copyReceiptHeaderFields(obj);
+  const baseEncoded = JSON.stringify(base);
+  if (baseEncoded.length >= maxChars) {
+    delete base.summary;
+    const withoutSummary = JSON.stringify(base);
+    return withoutSummary.length <= maxChars ? withoutSummary : null;
+  }
+  const preview = typeof obj.preview === "string" ? obj.preview : "";
+  const remaining = maxChars - baseEncoded.length - 16;
+  if (preview.length > 0 && remaining > 24) {
+    base.preview =
+      preview.length > remaining
+        ? `${preview.slice(0, remaining - 1)}…`
+        : preview;
+  }
+  const finalEncoded = JSON.stringify(base);
+  return finalEncoded.length <= maxChars ? finalEncoded : baseEncoded;
+}
+
 export function pairToOpenAIMessages(
   pair: ConversationToolPair,
   resultCharLimit: number = TOOL_HISTORY_REPLAY_RESULT_CHARS
@@ -375,11 +449,16 @@ export function pairToOpenAIMessages(
     },
   ];
   if (pair.status !== "pending") {
-    const clipped = truncateContent(pair.resultContent, resultCharLimit);
+    const receiptCompact =
+      pair.resultContent.length > resultCharLimit
+        ? truncateReplayReceiptContent(pair.resultContent, resultCharLimit)
+        : null;
+    const replayContent =
+      receiptCompact ?? truncateContent(pair.resultContent, resultCharLimit).content;
     messages.push({
       role: "tool",
       tool_call_id: pair.toolCallId,
-      content: clipped.content,
+      content: replayContent,
     });
   }
   return messages;

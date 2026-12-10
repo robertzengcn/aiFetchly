@@ -181,6 +181,25 @@ describe("ToolResultRetrievalService — bounded read", () => {
     expect(pages).toBeGreaterThan(1);
   });
 
+  it("treats a whitespace-only cursor as omitted instead of INVALID_OUTPUT_CURSOR", async () => {
+    const target = await storeText("hello world");
+    const outcome = await service.read({ target, cursor: "   " });
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) {
+      expect(outcome.page.startByte).toBe(0);
+      expect(outcome.page.text).toBe("hello world");
+    }
+    const searchOutcome = await service.search({
+      target,
+      query: "world",
+      cursor: "  \n ",
+    });
+    expect(searchOutcome.ok).toBe(true);
+    if (searchOutcome.ok) {
+      expect(searchOutcome.page.matches).toHaveLength(1);
+    }
+  });
+
   it("pages a single-line minified JSON document without a line-based dead end (AC-05)", async () => {
     // One enormous line: a line-oriented reader would stall here forever.
     const value = { rows: Array.from({ length: 1200 }, (_, i) => ({ i, v: "x".repeat(40) })) };
@@ -449,24 +468,16 @@ describe("ToolResultCursorCodec — integrity", () => {
       mode: "read",
       position: 4096,
     });
-    const [body, signature] = encoded.split(".");
-    const forged = Buffer.from(
-      JSON.stringify({
-        v: 1,
-        outputId: "out_abc",
-        revision: 1,
-        mode: "read",
-        position: 999_999_999,
-        policyVersion: "tool-result-policy-v1",
-      })
-    ).toString("base64url");
-    const decoded = decodeToolResultCursor(`${forged}.${signature}`, {
+    const parts = encoded.split(".");
+    expect(parts).toHaveLength(4);
+    const forged = `${parts[0]}.${parts[1]}.999999999.${parts[3]}`;
+    const decoded = decodeToolResultCursor(forged, {
       outputId: "out_abc",
       mode: "read",
       revision: 1,
     });
     expect(decoded.ok).toBe(false);
-    expect(body).not.toBe(forged);
+    expect(encoded).not.toBe(forged);
   });
 
   it("rejects a cursor whose signature was stripped", () => {
@@ -589,35 +600,113 @@ describe("ToolResultCursorCodec — integrity", () => {
   });
 
   it("rejects a cursor minted under a different policy version (version comparison)", () => {
-    // The payload schema requires policyVersion to be present, but decode
-    // never COMPARED it to the current TOOL_RESULT_POLICY_VERSION — rotation
-    // of the policy was a silent no-op. An old-policy cursor must be refused
-    // even when correctly signed under the current key.
-    const encoded = encodeToolResultCursor({
-      outputId: "out_abc",
-      revision: 1,
-      mode: "read",
-      position: 10,
-    });
-    const [body] = encoded.split(".");
-    const parsed = JSON.parse(
-      Buffer.from(body, "base64url").toString("utf8")
-    ) as Record<string, unknown>;
-    const stale = Buffer.from(
-      JSON.stringify({ ...parsed, policyVersion: "tool-result-policy-v0" })
-    ).toString("base64url");
-    // Sign with the same algorithm and key the codec itself uses.
     const key = deriveToolResultCursorKey("test-key-for-retrieval");
-    const signature = crypto
+
+    // 1. Legacy v1 cursor with stale policyVersion must be rejected even when signed.
+    const staleV1 = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        outputId: "out_abc",
+        revision: 1,
+        mode: "read",
+        position: 10,
+        policyVersion: "tool-result-policy-v0",
+      })
+    ).toString("base64url");
+    const v1Signature = crypto
       .createHmac("sha256", key)
-      .update(stale)
+      .update(staleV1)
       .digest("base64url");
-    const decoded = decodeToolResultCursor(`${stale}.${signature}`, {
+    expect(
+      decodeToolResultCursor(`${staleV1}.${v1Signature}`, {
+        outputId: "out_abc",
+        mode: "read",
+        revision: 1,
+      }).ok
+    ).toBe(false);
+
+    // 2. Compact v2 cursor signed with an older policyVersion in its canonical MAC input.
+    const staleV2Canonical = [
+      "c2",
+      "tool-result-policy-v0",
+      "out_abc",
+      "read",
+      "1",
+      "10",
+      "",
+      "",
+    ].join("\n");
+    const v2Mac = crypto
+      .createHmac("sha256", key)
+      .update(staleV2Canonical, "utf8")
+      .digest()
+      .subarray(0, 16)
+      .toString("base64url");
+    expect(
+      decodeToolResultCursor(`c2r.1.10.${v2Mac}`, {
+        outputId: "out_abc",
+        mode: "read",
+        revision: 1,
+      }).ok
+    ).toBe(false);
+  });
+
+  it("mints compact non-JSON v2 cursors and stays backward-compatible with v1 cursors", () => {
+    const readCursor = encodeToolResultCursor({
+      outputId: "out_1f28d037efaf37e2433ca65bf8d95a9a",
+      revision: 1,
+      mode: "read",
+      position: 4915,
+    });
+    expect(readCursor.startsWith("c2r.1.4915.")).toBe(true);
+    expect(readCursor.length).toBeLessThanOrEqual(40);
+
+    const searchCursor = encodeToolResultCursor({
+      outputId: "out_1f28d037efaf37e2433ca65bf8d95a9a",
+      revision: 1,
+      mode: "search",
+      position: 8349,
+      lastMatchEnd: 8349,
+      queryDigest: digestSearchQuery("Sent to"),
+    });
+    expect(searchCursor.startsWith("c2s.1.8349.8349.")).toBe(true);
+    expect(searchCursor.length).toBeLessThanOrEqual(72);
+
+    const decodedSearch = decodeToolResultCursor(searchCursor, {
+      outputId: "out_1f28d037efaf37e2433ca65bf8d95a9a",
+      mode: "search",
+      revision: 1,
+      queryDigest: digestSearchQuery("Sent to"),
+    });
+    expect(decodedSearch.ok).toBe(true);
+    if (decodedSearch.ok) {
+      expect(decodedSearch.payload.position).toBe(8349);
+      expect(decodedSearch.payload.lastMatchEnd).toBe(8349);
+      expect(decodedSearch.payload.queryDigest).toBe(digestSearchQuery("Sent to"));
+    }
+
+    // Legacy v1 cursor minted before upgrade still decodes under the same key.
+    const key = deriveToolResultCursorKey("test-key-for-retrieval");
+    const v1Body = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        outputId: "out_abc",
+        revision: 1,
+        mode: "read",
+        position: 512,
+        policyVersion: "tool-result-policy-v1",
+      })
+    ).toString("base64url");
+    const v1Sig = crypto.createHmac("sha256", key).update(v1Body).digest("base64url");
+    const decodedLegacy = decodeToolResultCursor(`${v1Body}.${v1Sig}`, {
       outputId: "out_abc",
       mode: "read",
       revision: 1,
     });
-    expect(decoded.ok).toBe(false);
+    expect(decodedLegacy.ok).toBe(true);
+    if (decodedLegacy.ok) {
+      expect(decodedLegacy.payload.position).toBe(512);
+    }
   });
 
   it("invalidates cursors when the key rotates, while output ids stay usable", () => {

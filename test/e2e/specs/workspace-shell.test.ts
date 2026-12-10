@@ -138,6 +138,48 @@ test.describe("composer placement (design §10, FR-COMP-002/005/006)", () => {
     }
   });
 
+  test("grows the draft and keeps the transcript visible in a shorter window", async ({
+    shellApp: app,
+  }) => {
+    const page = app.mainWindow;
+    await openWorkspace(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByTestId("workspace-new-chat").click();
+
+    const panel = page.getByTestId("chat-composer-panel");
+    const input = panel.locator('textarea:not([aria-hidden="true"])');
+    const transcript = page.getByTestId("workspace-transcript");
+    await expect(transcript).toBeVisible();
+    await expect(input).toBeVisible();
+    const inputHeight = (): Promise<number> => input.evaluate((el) => el.clientHeight);
+    const draft = (lines: number): string => Array(lines).fill("Draft a campaign brief.").join("\n");
+    const emptyHeight = await inputHeight();
+
+    await input.fill(draft(6));
+    await expect.poll(inputHeight).toBeGreaterThan(emptyHeight);
+    const sixLineHeight = await inputHeight();
+    await input.fill(draft(8));
+    await expect.poll(inputHeight).toBeGreaterThan(sixLineHeight);
+
+    const longDraft = draft(40);
+    await input.fill(longDraft);
+    await expect.poll(() =>
+      input.evaluate((el) => el.scrollHeight > el.clientHeight)
+    ).toBe(true);
+    const tallWindowHeight = await inputHeight();
+
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await expect.poll(inputHeight).toBeLessThan(tallWindowHeight);
+    await expect.poll(inputHeight).toBeLessThanOrEqual(168);
+    await expect(input).toHaveValue(longDraft);
+    await expect.poll(() => transcript.evaluate((el) => el.clientHeight))
+      .toBeGreaterThan(180);
+    await expect(panel.getByTestId("ai-chat-send")).toBeInViewport();
+
+    await input.fill("");
+    await expect.poll(inputHeight).toBe(emptyHeight);
+  });
+
   test("uses dark theme colors and shows the entire Full Access description", async ({
     shellApp: app,
   }) => {

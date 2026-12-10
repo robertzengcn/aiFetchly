@@ -125,10 +125,9 @@ describe("AiChatV2Message generated image actions", () => {
     const rows = wrapper.findAll(".v2-message__image-actions");
     expect(rows.length).toBe(2);
     const useButtons = wrapper.findAll(".v2-message__use-reference-btn");
-    const editButtons = wrapper.findAll(".v2-message__edit-image-btn");
     const saveButtons = wrapper.findAll(".v2-message__save-image-btn");
     expect(useButtons).toHaveLength(2);
-    expect(editButtons).toHaveLength(2);
+    expect(wrapper.findAll(".v2-message__edit-image-btn")).toHaveLength(0);
     expect(saveButtons).toHaveLength(2);
 
     expect(useButtons[0].attributes("aria-label")).toBe("Use as reference");
@@ -139,13 +138,6 @@ describe("AiChatV2Message generated image actions", () => {
     expect(visibleLabel(useButtons[0])).toBe("");
     expect(useButtons[0].find("v-icon-stub").attributes("icon")).toBe(
       "mdi-image-plus-outline"
-    );
-
-    expect(editButtons[0].attributes("aria-label")).toBe("Edit");
-    expect(editButtons[0].find(".v-tooltip-stub").text()).toBe("Edit");
-    expect(visibleLabel(editButtons[0])).toBe("");
-    expect(editButtons[0].find("v-icon-stub").attributes("icon")).toBe(
-      "mdi-image-edit-outline"
     );
 
     expect(saveButtons[0].attributes("aria-label")).toBe("Save to workspace");
@@ -188,25 +180,21 @@ describe("AiChatV2Message generated image actions", () => {
     }
   });
 
-  it("emits edit-generated-image with exact opaque references", async () => {
+  it("does not offer an edit action beside use-as-reference", async () => {
     const wrapper = mountWith(makeTwoImageMessage());
     await flushPromises();
 
-    const editButtons = wrapper.findAll(".v2-message__edit-image-btn");
-    await editButtons[0].trigger("click");
-    await editButtons[1].trigger("click");
+    expect(wrapper.find(".v2-message__edit-image-btn").exists()).toBe(false);
+    const useButtons = wrapper.findAll(".v2-message__use-reference-btn");
+    await useButtons[0].trigger("click");
 
-    const refs = emittedRefs(wrapper, "edit-generated-image");
-    expect(refs).toEqual([
+    expect(emittedRefs(wrapper, "use-generated-image")).toEqual([
       { messageId: "msg-gen-1", imageIndex: 0 },
-      { messageId: "msg-gen-1", imageIndex: 1 },
     ]);
-    for (const ref of refs) {
-      expect(Object.keys(ref).sort()).toEqual(["imageIndex", "messageId"]);
-    }
+    expect(wrapper.emitted("edit-generated-image")).toBeUndefined();
   });
 
-  it("renders a save-to-workspace button with an accessible label after Edit", async () => {
+  it("renders a save-to-workspace button with an accessible label after reference", async () => {
     const wrapper = mountWith(makeTwoImageMessage());
     await flushPromises();
 
@@ -218,17 +206,22 @@ describe("AiChatV2Message generated image actions", () => {
       expect(visibleLabel(btn)).toBe("");
     }
 
-    // Ordering: Save comes after Edit within each action row.
+    // Ordering: Save comes after Use as reference. Edit is not a second control.
     const rows = wrapper.findAll(".v2-message__image-actions");
     for (const row of rows) {
       const classLists = row.findAll("button").map((b) => b.classes());
+      expect(
+        classLists.some((classes) =>
+          classes.includes("v2-message__edit-image-btn")
+        )
+      ).toBe(false);
       expect(
         classLists.findIndex((classes) =>
           classes.includes("v2-message__save-image-btn")
         )
       ).toBeGreaterThan(
         classLists.findIndex((classes) =>
-          classes.includes("v2-message__edit-image-btn")
+          classes.includes("v2-message__use-reference-btn")
         )
       );
     }
@@ -321,16 +314,17 @@ describe("AiChatV2Message generated image actions", () => {
     expect(wrapper.findAll(".v2-message__save-image-btn")).toHaveLength(1);
   });
 
-  it("exposes translated accessible names on both action buttons", async () => {
+  it("exposes translated accessible names on reference and save", async () => {
     const wrapper = mountWith(makeTwoImageMessage());
     await flushPromises();
 
     for (const btn of wrapper.findAll(".v2-message__use-reference-btn")) {
       expect(btn.attributes("aria-label")).toBe("Use as reference");
     }
-    for (const btn of wrapper.findAll(".v2-message__edit-image-btn")) {
-      expect(btn.attributes("aria-label")).toBe("Edit");
+    for (const btn of wrapper.findAll(".v2-message__save-image-btn")) {
+      expect(btn.attributes("aria-label")).toBe("Save to workspace");
     }
+    expect(wrapper.find(".v2-message__edit-image-btn").exists()).toBe(false);
   });
 });
 

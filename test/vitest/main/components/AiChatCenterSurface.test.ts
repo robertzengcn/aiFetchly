@@ -133,6 +133,12 @@ vi.mock("@/views/api/managedBrowser", () => ({
   onManagedBrowserChatNotice: vi.fn(() => () => undefined),
   onManagedBrowserProgress: vi.fn(() => () => undefined),
   onManagedBrowserApprovalRequired: vi.fn(() => () => undefined),
+  onManagedBrowserBatchEvent: vi.fn(() => () => undefined),
+  onManagedBrowserCredentialRequest: vi.fn(() => () => undefined),
+  onManagedBrowserAccountPickerRequest: vi.fn(() => () => undefined),
+  onManagedBrowserSiteConfirmRequest: vi.fn(() => () => undefined),
+  onManagedBrowserBatchConfirmRequest: vi.fn(() => () => undefined),
+  onManagedBrowserBatchConfirmCancelled: vi.fn(() => () => undefined),
 }));
 
 vi.mock("@/views/api/aiChatWorkspace", () => ({
@@ -440,11 +446,13 @@ function mountSurface(
             modelValue: null,
             items: null,
             defaultModel: null,
+            reasoningEffort: null,
             disabled: null,
             loading: null,
             noModels: null,
             compact: Boolean,
           },
+          emits: ["update:modelValue", "update:reasoningEffort"],
           template: '<div data-testid="model-selector-stub" />',
         }),
         AiChatV2ToolApprovalModeSelector: defineComponent({
@@ -521,6 +529,7 @@ function mountSurface(
         "v-card-text": { template: "<div><slot /></div>" },
         "v-card-actions": { template: "<div><slot /></div>" },
         "v-text-field": true,
+        "v-select": true,
         "v-divider": true,
         "v-spacer": true,
       },
@@ -704,6 +713,56 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       conversationId: "fresh-chat",
       message: "hello from empty state",
     });
+  });
+
+  it("sends the selected thinking intensity for Auto's resolved model", async () => {
+    localStorage.setItem("ai-chat-v2-last-model", "auto");
+    localStorage.setItem("aiChatV2.showReasoning", "false");
+    getOpenAIChatModelsMock.mockResolvedValue({
+      data: [{ id: "gpt-5", supports_reasoning_effort: true }],
+      default_model: "gpt-5",
+    });
+    startChatRunMock.mockResolvedValue({
+      conversationId: "fresh-chat",
+      runId: "run-1",
+      status: "running",
+      acceptedAt: "",
+    });
+
+    const wrapper = mountSurface();
+    await flushPromises();
+    const picker = wrapper.getComponent({ name: "AiChatV2ModelSelector" });
+    expect(picker.props("reasoningEffort")).toBe("default");
+    picker.vm.$emit("update:reasoningEffort", "high");
+    await flushPromises();
+    wrapper.findComponent({ name: "AiChatV2Composer" }).vm.$emit("send", "think carefully", []);
+    await flushPromises();
+
+    expect(startChatRunMock).toHaveBeenCalledWith(expect.objectContaining({
+      model: "gpt-5",
+      reasoning: { enabled: true, effort: "high" },
+    }));
+    expect(localStorage.getItem("aiChatV2.reasoningEffort")).toBe("high");
+  });
+
+  it("omits the saved effort from requests for unsupported models", async () => {
+    localStorage.setItem("aiChatV2.reasoningEffort", "high");
+    startChatRunMock.mockResolvedValue({
+      conversationId: "fresh-chat",
+      runId: "run-1",
+      status: "running",
+      acceptedAt: "",
+    });
+    const wrapper = mountSurface();
+    await flushPromises();
+
+
+    wrapper.findComponent({ name: "AiChatV2Composer" }).vm.$emit("send", "hello", []);
+    await flushPromises();
+    expect(startChatRunMock).toHaveBeenCalledWith(expect.objectContaining({
+      model: "m1",
+      reasoning: undefined,
+    }));
   });
 
   /**
@@ -1885,6 +1944,10 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       });
       const notice = wrapper.get('[data-testid="workspace-genimg-notice"]');
       expect(notice.text()).toContain("image-1.png");
+      const toast = wrapper.get('[data-testid="workspace-genimg-toast"]');
+      expect(toast.text()).toContain("image-1.png");
+      expect(toast.attributes("data-tone")).toBe("success");
+      expect(toast.attributes("data-timeout")).toBe("2800");
     });
 
     it("saves every generated image from one save-all action", async () => {
@@ -1913,6 +1976,10 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
       });
       const notice = wrapper.get('[data-testid="workspace-genimg-notice"]');
       expect(notice.text()).toContain("Saved 2 images to your workspace.");
+      const toast = wrapper.get('[data-testid="workspace-genimg-toast"]');
+      expect(toast.text()).toContain("Saved 2 images to your workspace.");
+      expect(toast.attributes("data-tone")).toBe("success");
+      expect(toast.attributes("data-timeout")).toBe("2800");
     });
 
     it("opens workspace setup for an export without changing the active control (FR-INT-002)", async () => {
@@ -3902,6 +3969,11 @@ describe("AiChatCenterSurface generated-image reference drafts (legacy parity)",
     expect(
       wrapper.findComponent({ name: "ManagedBrowserSessionCard" }).exists()
     ).toBe(true);
+    const credentialCards = wrapper.findComponent({
+      name: "BrowserControlCards",
+    });
+    expect(credentialCards.exists()).toBe(true);
+    expect(credentialCards.props("conversationId")).toBe("conv-1");
     // The region sits in the center column — reachable while the inspector
     // is closed (the store defaults to closed).
     const inspector = useAppInspectorStore();
@@ -4240,7 +4312,10 @@ describe("AiChatCenterSurface generated-image reference drafts (legacy parity)",
 
 describe("AiChatCenterSurface workspace chooser states (FR-WS-002/007)", () => {
   /** Untyped stub accessor: the stub's props/emits are asserted dynamically. */
-  function badgeStub(wrapper: ReturnType<typeof mountSurface>) {
+  function badgeStub(wrapper: ReturnType<typeof mountSurface>): {
+    props: (name: string) => unknown;
+    vm: { $emit: (event: string, ...args: unknown[]) => void };
+  } {
     return wrapper.findComponent({ name: "WorkspaceBadge" }) as unknown as {
       props: (name: string) => unknown;
       vm: { $emit: (event: string, ...args: unknown[]) => void };
@@ -4726,7 +4801,9 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     return pending;
   }
 
-  function approvalSelector(wrapper: ReturnType<typeof mountSurface>) {
+  function approvalSelector(
+    wrapper: ReturnType<typeof mountSurface>
+  ): ReturnType<ReturnType<typeof mountSurface>["findComponent"]> {
     return wrapper.findComponent({
       name: "AiChatV2ToolApprovalModeSelector",
     });
@@ -5495,7 +5572,7 @@ describe("AiChatCenterSurface image-reference identity resolution (audit R2 N04)
   function summaryCaptureMock(): void {
     vi.mocked(subscribeSummaryEvents).mockImplementation((callback) => {
       summaryHandler = callback;
-      return () => {
+      return (): void => {
         summaryHandler = null;
       };
     });
@@ -5806,13 +5883,13 @@ describe("AiChatCenterSurface queued image sends survive steer and cancel (audit
     vi.mocked(subscribeChatV2PendingEvents).mockImplementation((callback) => {
       const handler = callback as unknown as (event: unknown) => void;
       pendingHandlers = [...pendingHandlers, handler];
-      return () => {
+      return (): void => {
         pendingHandlers = pendingHandlers.filter((h) => h !== handler);
       };
     });
     vi.mocked(subscribeSummaryEvents).mockImplementation((callback) => {
       summaryHandler = callback;
-      return () => {
+      return (): void => {
         summaryHandler = null;
       };
     });
@@ -6779,7 +6856,7 @@ describe("AiChatCenterSurface clear refused while parked (P1-1)", () => {
     // jsdom's confirm may be undefined (custom element env) — force "OK" so
     // the ONLY thing standing between the click and the IPC is the parked
     // guard. Restored in afterEach (jsdom does not define confirm here).
-    window.confirm = () => true;
+    window.confirm = (): boolean => true;
     vi.mocked(clearChatV2Conversation).mockReset();
     vi.mocked(clearChatV2Conversation).mockResolvedValue({ deleted: 4 });
   });

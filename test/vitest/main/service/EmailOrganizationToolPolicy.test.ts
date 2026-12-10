@@ -5,6 +5,11 @@ import {
   canAutoApproveScheduledTool,
 } from "@/service/ScheduledAiToolPolicy";
 import { SkillRegistry } from "@/config/skillsRegistry";
+import {
+  canHonorForwardSkipReview,
+  resolveEmailOrganizationIntent,
+} from "@/service/emailOrganization/EmailOrganizationIntentResolver";
+import { evaluateOrganizationMutationGate } from "@/service/emailOrganization/EmailOrganizationSendGate";
 import type { SkillDefinition } from "@/entityTypes/skillTypes";
 
 /**
@@ -56,16 +61,85 @@ describe("email organization tool registration (FR-01)", () => {
     }
   });
 
-  it("documents that tool arguments never carry authorization", () => {
+  it("documents that tool arguments never carry authorization, while send_email_forward supports optional skip_review", () => {
     for (const name of MUTATING_TOOLS) {
       const skill = SkillRegistry.getSkill(name) as SkillDefinition;
       const parameterNames = Object.keys(
         (skill.parameters as { properties?: Record<string, unknown> }).properties ?? {}
       );
-      for (const forbidden of ["approved", "skip_review", "force", "token", "authorization"]) {
+      for (const forbidden of ["approved", "force", "token", "authorization"]) {
         expect(parameterNames, `${name} argument ${forbidden}`).not.toContain(forbidden);
       }
+      if (name === "send_email_forward") {
+        expect(parameterNames).toContain("skip_review");
+      } else {
+        expect(parameterNames, `${name} argument skip_review`).not.toContain("skip_review");
+      }
     }
+  });
+
+  it("honors forward skip_review for confirmations and auto-forward, but blocks negation and review-first requests", () => {
+    expect(canHonorForwardSkipReview(resolveEmailOrganizationIntent("yes"))).toBe(true);
+    expect(
+      canHonorForwardSkipReview(
+        resolveEmailOrganizationIntent("auto forward without review to a@b.com")
+      )
+    ).toBe(true);
+    expect(
+      resolveEmailOrganizationIntent("auto forward without review to a@b.com").mode
+    ).toBe("send_now");
+    expect(
+      canHonorForwardSkipReview(resolveEmailOrganizationIntent("don't forward this email"))
+    ).toBe(false);
+    expect(
+      canHonorForwardSkipReview(
+        resolveEmailOrganizationIntent("show me first before forwarding")
+      )
+    ).toBe(false);
+    expect(
+      canHonorForwardSkipReview(resolveEmailOrganizationIntent("draft a forward only"))
+    ).toBe(false);
+    expect(
+      canHonorForwardSkipReview(resolveEmailOrganizationIntent("how to forward an email?"))
+    ).toBe(false);
+  });
+
+  it("evaluateOrganizationMutationGate honors skip_review=true and attaches draftId/revisionId when blocked", async () => {
+    const allowed = await evaluateOrganizationMutationGate({
+      toolName: "send_email_forward",
+      rawArguments: { draft_id: 1, revision_id: 2, skip_review: true },
+      rawUserText: "yes",
+      conversationId: "v2-conv-1",
+      resolvePayloadBinding: async () => false,
+    });
+    expect(allowed.allowed).toBe(true);
+
+    const blocked = await evaluateOrganizationMutationGate({
+      toolName: "send_email_forward",
+      rawArguments: { draft_id: 1, revision_id: 2 },
+      rawUserText: "please forward the email",
+      conversationId: "v2-conv-1",
+      resolvePayloadBinding: async () => false,
+    });
+    expect(blocked.allowed).toBe(false);
+    if (!blocked.allowed) {
+      expect(blocked.payload).toMatchObject({
+        success: false,
+        organizationGateBlocked: true,
+        code: "review_required",
+        draftId: 1,
+        revisionId: 2,
+      });
+    }
+
+    const negated = await evaluateOrganizationMutationGate({
+      toolName: "send_email_forward",
+      rawArguments: { draft_id: 1, revision_id: 2, skip_review: true },
+      rawUserText: "don't forward this email yet",
+      conversationId: "v2-conv-1",
+      resolvePayloadBinding: async () => false,
+    });
+    expect(negated.allowed).toBe(false);
   });
 });
 

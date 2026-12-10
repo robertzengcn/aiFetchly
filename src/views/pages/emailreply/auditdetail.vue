@@ -18,7 +18,11 @@
       <v-row>
         <v-col cols="12" md="6">
           <v-card variant="tonal" class="pa-3">
-            <div class="text-subtitle-2">{{ t("emailAutoReplyAudit.decision_status") }}</div>
+            <div class="text-subtitle-2">{{ t("emailAutoReplyAudit.subject") }}</div>
+            <div data-testid="audit-detail-subject">
+              {{ audit.sentSubject || audit.generatedSubject || audit.messageSubject || "(no subject)" }}
+            </div>
+            <div class="mt-2 text-subtitle-2">{{ t("emailAutoReplyAudit.decision_status") }}</div>
             <v-chip :color="statusColor" size="small">
               {{ t("emailAutoReplyAudit.status." + audit.decisionStatus) || audit.decisionStatus }}
             </v-chip>

@@ -310,4 +310,51 @@ describe("ConversationToolHistoryService", () => {
       html.length
     );
   });
+
+  it("preserves cursor arguments and receipt next_cursor on replay without mid-token truncation", () => {
+    const longCursor = "eyJ2IjoxLCJvdXRwdXRJZCI6Im91dF8xZjI4ZDAzN2VmYWYzN2UyNDMzY2E2NWJmOGQ5NWE5YSJ9." + "a".repeat(160);
+    const nextCursor = "c2r.1.0.AbCdEfGhIjKlMnOpQrStUv";
+    const receipt = JSON.stringify({
+      schemaVersion: 1,
+      toolCallId: "c1",
+      toolName: "fetch_unread_emails",
+      operationStatus: "success",
+      success: true,
+      executionTimeMs: 50,
+      summary: "S".repeat(450),
+      control: { next_cursor: nextCursor },
+      outputs: [
+        {
+          outputId: "out_1f28d037efaf37e2433ca65bf8d95a9a",
+          revision: 1,
+          storageBackend: "file",
+          format: "json",
+          mediaType: "application/json",
+          capturedBytes: 13400,
+          preservation: "complete",
+          sourceCompleteness: "complete",
+        },
+      ],
+      preview: "P".repeat(900),
+      previewComplete: false,
+    });
+    const pairs = collectConversationToolPairs([
+      toolCallRow(1, "c1", "tool_result_read", {
+        output_id: "out_1f28d037efaf37e2433ca65bf8d95a9a",
+        cursor: longCursor,
+      }),
+      toolResultRow(2, "c1", "tool_result_read", { success: true }, receipt),
+    ]);
+    const pair = pairs[0];
+    if (!pair) {
+      throw new Error("expected paired tool history");
+    }
+    const msgs = pairToOpenAIMessages(pair);
+    const assistant = msgs[0];
+    const tool = msgs[1];
+    expect(assistant?.tool_calls?.[0]?.function.arguments).toContain(longCursor);
+    expect(assistant?.tool_calls?.[0]?.function.arguments).not.toContain("[truncated");
+    expect(tool?.content).toContain(nextCursor);
+    expect(tool?.content).toContain("out_1f28d037efaf37e2433ca65bf8d95a9a");
+  });
 });

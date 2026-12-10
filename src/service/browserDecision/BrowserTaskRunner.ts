@@ -152,6 +152,8 @@ export interface RunnerDeps {
     readonly sessionId: string;
     readonly conversationId: string;
     readonly signal: AbortSignal;
+    /** login fills a saved session; register shows the create-account card. */
+    readonly intent: "login" | "register";
     /**
      * B02/D-FR-10a: the runner's control id — the credential wait begins
      * an intervention on it so the lane's active clock freezes and the
@@ -335,6 +337,18 @@ export interface RunnerExecutionResult {
 }
 
 
+
+/** Goal text that means "create an account", not "sign in to an existing one". */
+export function signInIntentForGoal(goal: string): "login" | "register" {
+  if (
+    /\b(sign[\s-]*up|signup|register|create\s+(?:an?\s+)?accounts?|new\s+accounts?)\b/i.test(
+      goal
+    )
+  ) {
+    return "register";
+  }
+  return "login";
+}
 
 export class BrowserTaskRunner {
   private readonly deps: RunnerDeps;
@@ -1186,6 +1200,7 @@ export class BrowserTaskRunner {
             conversationId:
               this.input.rootConversationId ?? this.input.conversationId,
             signal,
+            intent: signInIntentForGoal(this.input.goal),
             // B02/D-FR-10a: the credential wait freezes THIS lane's clock.
             controlTaskId: this.taskId,
           });

@@ -197,5 +197,5 @@ it("opens any website before asking the user to sign in, regardless of saved acc
   });
   expect(section).toContain("ANY website, including social networks and login-required sites");
   expect(section).toContain("Never refuse browser use because no saved account exists");
-  expect(section).toContain("Open the site first, then hand off sign-in");
+  expect(section).toContain("Call browser_sign_in to sign in or create an account");
 });

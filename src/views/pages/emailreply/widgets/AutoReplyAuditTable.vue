@@ -187,9 +187,14 @@ function formatDate(iso: string): string {
   }
 }
 
-/** Sent rows carry the sent subject; draft rows carry the generated subject. */
+/** Prefer sent subject, then generated draft subject, then original inbound email subject. */
 function displaySubject(item: AutoReplyAuditDto): string {
-  return item.sentSubject || item.generatedSubject || "(no subject)";
+  return (
+    item.sentSubject ||
+    item.generatedSubject ||
+    item.messageSubject ||
+    "(no subject)"
+  );
 }
 
 function statusColor(status: string): string {

@@ -626,6 +626,9 @@ export interface OpenAIModel {
   object: string;
   created: number;
   owned_by: string;
+  supports_reasoning?: boolean | null;
+  /** Whether the hosted server accepts an effort setting for this model. */
+  supports_reasoning_effort?: boolean;
   /** Optional context window size in tokens (OpenAI-compatible servers). */
   context_window?: number;
   /** Alias some servers use for context_window. */
@@ -2293,7 +2296,20 @@ export class AiChatApi {
       const obj = response as { object?: unknown; data: unknown[] };
       const passthrough: OpenAIModelsResponse = {
         object: typeof obj.object === "string" ? obj.object : "list",
-        data: obj.data as OpenAIModel[],
+        data: (obj.data as OpenAIModel[]).map((model) => {
+          if (!model || typeof model.id !== "string") return model;
+          if (typeof model.supports_reasoning_effort === "boolean") return model;
+          const id = model.id.toLowerCase();
+          return {
+            ...model,
+            // Infer capability only for older servers that omit the field.
+            supports_reasoning_effort:
+              model.supports_reasoning !== false &&
+              ["openai", "modelscope", "bailian", "custom"].includes(model.owned_by) &&
+              /(?:^|\/)(?:gpt-5|o[1-4])(?:[.-]|$)/.test(id) &&
+              !/deepseek|reasoner/.test(id),
+          };
+        }),
       };
       const defaultModel = this.getStringField(response, "default_model");
       if (defaultModel) {
@@ -2442,8 +2458,12 @@ export class AiChatApi {
     }
     data.reasoning = {
       enabled: true,
-      effort: request.reasoning.effort,
-      summary: request.reasoning.summary ?? "auto",
+      ...(request.reasoning.effort
+        ? { effort: request.reasoning.effort }
+        : {}),
+      ...(request.reasoning.summary || !request.reasoning.effort
+        ? { summary: request.reasoning.summary ?? "auto" }
+        : {}),
     };
   }
 
@@ -3313,9 +3333,8 @@ export class AiChatApi {
             return { index, delta: {}, finish_reason: null };
           }
           const choiceIndex = this.getNumberField(choice, "index") ?? index;
-          const finishReason =
-            this.getStringField(choice, "finish_reason") ?? null;
           const delta = choice.delta;
+          const finishReason = this.resolveStreamChoiceFinishReason(choice, delta);
           if (this.isRecord(delta)) {
             return {
               index: choiceIndex,
@@ -3373,7 +3392,7 @@ export class AiChatApi {
       if (usage) {
         chunk.usage = usage;
       }
-      return chunk;
+      return this.attachStreamChunkError(chunk, payload);
     }
 
     // When stream_options.include_usage is true, the server emits a final
@@ -3874,5 +3893,42 @@ export class AiChatApi {
     }
     this._debugLogRequest("/api/ai/v1/rerank", data);
     return this._httpClient.postJson("/api/ai/v1/rerank", data);
+  }
+
+  /** Extract finish_reason from choice or nested delta for providers like Bifrost. */
+  private resolveStreamChoiceFinishReason(
+    choice: Record<string, unknown>,
+    delta: unknown
+  ): string | null {
+    return (
+      this.getStringField(choice, "finish_reason") ??
+      (this.isRecord(delta)
+        ? this.getStringField(delta, "finish_reason")
+        : undefined) ??
+      null
+    );
+  }
+
+  /** Attach top-level stream error payload to normalized chunk when present. */
+  private attachStreamChunkError(
+    chunk: OpenAIChatCompletionChunk,
+    payload: Record<string, unknown>
+  ): OpenAIChatCompletionChunk {
+    const raw = payload.error;
+    if (!this.isRecord(raw)) {
+      return chunk;
+    }
+    const message = this.getStringField(raw, "message");
+    const type = this.getStringField(raw, "type");
+    const code = this.getStringField(raw, "code");
+    if (!message && !type && !code) {
+      return chunk;
+    }
+    chunk.error = {
+      message: message ?? "AI server error",
+      ...(type ? { type } : {}),
+      ...(code ? { code } : {}),
+    };
+    return chunk;
   }
 }

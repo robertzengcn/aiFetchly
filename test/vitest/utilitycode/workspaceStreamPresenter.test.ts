@@ -372,6 +372,7 @@ describe("workspaceStreamPresenter", () => {
     );
     expect(presenter.getState().streamStatus).toBe("error");
     expect(presenter.getState().errorMessage).toBe("provider failed");
+    expect(presenter.getState().activeAssistantMessageId).toBeNull();
 
     // A fresh run that is cancelled.
     presenter.applyEvent(

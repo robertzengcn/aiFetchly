@@ -321,8 +321,11 @@ export class ManagedBrowserWorkerClient {
     const validated = managedBrowserOutboundSchema().safeParse(parsed);
     if (!validated.success) {
       this.malformedCount++;
-      log.warn(
-        `[ManagedBrowserWorkerClient:${this.sessionId}] dropped malformed outbound message (${this.malformedCount})`
+      logDroppedOutbound(
+        this.sessionId,
+        this.malformedCount,
+        parsed,
+        validated.error.issues
       );
       if (
         this.malformedCount >=
@@ -391,6 +394,34 @@ export class ManagedBrowserWorkerClient {
     }
     (this.deps.onEvent as (m: ManagedBrowserOutboundMessage) => void)(message);
   }
+}
+
+function logDroppedOutbound(
+  sessionId: string,
+  count: number,
+  parsed: unknown,
+  issues: ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey> }>
+): void {
+  const messageType = readOutboundType(parsed);
+  const paths = issues
+    .slice(0, 4)
+    .map((issue) => issue.path.map((part) => String(part)).join("."))
+    .join(",");
+  log.warn(
+    `[ManagedBrowserWorkerClient:${sessionId}] dropped malformed outbound message (${count}) type=${messageType} paths=${
+      paths.length > 0 ? paths : "none"
+    }`
+  );
+}
+
+function readOutboundType(parsed: unknown): string {
+  if (!parsed || typeof parsed !== "object" || !("type" in parsed)) {
+    return "unknown";
+  }
+  const type = (parsed as { type?: unknown }).type;
+  return typeof type === "string" && type.length > 0 && type.length <= 64
+    ? type
+    : "unknown";
 }
 
 function safeJsonParse(input: string): unknown {

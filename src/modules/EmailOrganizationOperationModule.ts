@@ -109,6 +109,18 @@ export class EmailOrganizationOperationModule extends BaseModule {
     }
   }
 
+  async findForwardedRecipientsByMessageIds(
+    messageIds: readonly number[]
+  ): Promise<Record<number, string[]>> {
+    try {
+      await this.ensureConnection();
+      return await this.operationModel.findForwardedRecipientsByMessageIds(messageIds);
+    } catch (error) {
+      log.error("Error finding forwarded recipients by message ids:", error);
+      throw error;
+    }
+  }
+
   async findSucceededTrashDestinations(
     messageIds: readonly number[]
   ): Promise<

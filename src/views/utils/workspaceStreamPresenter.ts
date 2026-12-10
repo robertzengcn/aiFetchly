@@ -877,6 +877,7 @@ export function createWorkspaceStreamPresenter(
         activeTurnAccumulator.clear();
         streamStatus = "error";
         runtimeStatus = "idle";
+        activeAssistantMessageId = null;
         errorMessage = str(chunk.errorMessage) ?? "Unknown error";
         // Stage A §3.3 (FR-006): a required-persistence failure names the
         // affected tool call — mark its card failed ("not run" / "result

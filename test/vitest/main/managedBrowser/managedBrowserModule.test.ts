@@ -15,7 +15,9 @@ import { browserStartSessionToolSchema } from "@/schemas/aiTools/managedBrowser"
 import { managedBrowserStartInputSchema } from "@/schemas/ipc/managedBrowser";
 
 import {
+  ManagedBrowserError,
   ManagedBrowserModule,
+  shouldKeepLiveBrowserAfterStartError,
   publicObservationOf,
   type ManagedBrowserModuleDeps,
 } from "@/modules/ManagedBrowserModule";
@@ -1249,7 +1251,7 @@ describe("ManagedBrowserModule renderer sinks", () => {
   });
 
   it("releases THE PINNED observation on approval resolution, not the latest (R13/D-FR-15a)", async () => {
-    let sessionId = "";
+    const sessionId = "";
     const h = makeHarness({
       startScript: {
         OBSERVE: () =>
@@ -1732,21 +1734,29 @@ describe("review fixes (2026-09-08)", () => {
       sessionService: {
         getDecryptedSnapshot: async () => ({ cookies: [], status: "valid" }),
         getOrCreatePartition: async () => "/p",
-        persistSnapshot: async () => undefined,
+        persistSnapshot: async (): Promise<void> => undefined,
       },
-      workerClientFactory: (deps) => {
+      workerClientFactory: (deps): ManagedBrowserWorkerClient => {
         const client = new FakeWorkerClient(deps);
         client.failStart = true;
         clients2.push(client);
         return client as unknown as ManagedBrowserWorkerClient;
       },
       executableResolver: {
-        resolve: () => ({ descriptor: DESCRIPTOR }),
+        resolve: (): { descriptor: typeof DESCRIPTOR } => ({
+          descriptor: DESCRIPTOR,
+        }),
       },
-      isAiEnabled: () => true,
-      mkdtemp: async () => "/tmp/mb-x",
+      isAiEnabled: (): boolean => true,
+      mkdtemp: async (): Promise<string> => "/tmp/mb-x",
       cacheModule: h.cache,
-      resolveCachePolicy: () => ({ enabled: false, reasonCode: "t" }),
+      resolveCachePolicy: (): {
+        readonly enabled: false;
+        readonly reasonCode: string;
+      } => ({
+        enabled: false,
+        reasonCode: "t",
+      }),
     });
     h.lease.next = { status: "granted", leaseToken: "lease-9" };
     await expect(
@@ -2305,7 +2315,7 @@ describe("window layout index is monotonic (C04/M-FR-13)", () => {
       { accountId: ACCOUNT_ID, purpose: "a" },
       { aiEntryPoint: true }
     );
-    const b = await m.start(
+    await m.start(
       { accountId: ACCOUNT_ID, purpose: "b" },
       { aiEntryPoint: true }
     );
@@ -2315,7 +2325,7 @@ describe("window layout index is monotonic (C04/M-FR-13)", () => {
     // Stop A, start C: the counter never rewinds — C cannot land on A's
     // or B's occupied offset.
     await m.stop(a.sessionId, "user_stop");
-    const c = await m.start(
+    await m.start(
       { accountId: ACCOUNT_ID, purpose: "c" },
       { aiEntryPoint: true }
     );
@@ -2348,5 +2358,30 @@ describe("proxy country locale/timezone chain (E03/P-FR-06)", () => {
     // policy carries NO overrides (native values preferred; overrides
     // only when a proxy country exists).
     expect(startMessage.launchPolicy).toBeDefined();
+  });
+});
+
+describe("start navigation timeout while the user has the browser", () => {
+  it("keeps a handoff session when the start navigation times out", () => {
+    const timeout = new ManagedBrowserError(
+      "internal_error",
+      null,
+      "worker_request_timeout"
+    );
+    expect(shouldKeepLiveBrowserAfterStartError("handoff", timeout)).toBe(
+      true
+    );
+    expect(
+      shouldKeepLiveBrowserAfterStartError("login_required", timeout)
+    ).toBe(true);
+    expect(shouldKeepLiveBrowserAfterStartError("ready", timeout)).toBe(
+      false
+    );
+    expect(
+      shouldKeepLiveBrowserAfterStartError(
+        "handoff",
+        new ManagedBrowserError("navigation_blocked")
+      )
+    ).toBe(false);
   });
 });

@@ -6308,4 +6308,86 @@ describe("R10 bounded post-commit auto audit", () => {
     expect(drafts).toHaveLength(1);
     expect(drafts[0]?.id).toBe(result.draftId);
   });
+
+  it("propagates caller AbortSignal during classification, releases reservation, and avoids persisting needs_human_review", async () => {
+    const messageModule = new EmailReceivedMessageModule();
+    const msg = new EmailReceivedMessageEntity();
+    msg.emailServiceId = 4244;
+    msg.providerUid = `p-abort-${Math.random()}`;
+    msg.messageId = `<m-abort-${Math.random()}@x>`;
+    msg.threadKey = msg.messageId;
+    msg.fromAddress = "prospect@example.com";
+    msg.fromName = "Prospect";
+    msg.replyToAddress = null;
+    msg.toAddressesJson = "[]";
+    msg.ccAddressesJson = null;
+    msg.subject = "What is the price of AiFetchly?";
+    msg.bodyText = "Could you share your pricing plans?";
+    msg.bodyHtmlSanitized = null;
+    msg.snippet = null;
+    msg.receivedAt = new Date();
+    msg.isUnread = 1;
+    msg.classification = "unknown";
+    msg.classificationConfidence = 0;
+    msg.replyStatus = "not_started";
+    msg.processedAt = null;
+    const saved = await messageModule.upsertByProviderUid(msg);
+
+    const controller = new AbortController();
+    let observedSignal: AbortSignal | undefined;
+    const abortAwareFactory: AiChatApiFactory = () => ({
+      openAIChatCompletion: async (
+        _req,
+        options
+      ): Promise<OpenAIChatCompletionResponse> => {
+        observedSignal = options?.signal;
+        return await new Promise<OpenAIChatCompletionResponse>(
+          (_resolve, reject) => {
+            const onAbort = (): void => {
+              reject(new Error("The operation was aborted"));
+            };
+            if (options?.signal?.aborted) {
+              onAbort();
+              return;
+            }
+            options?.signal?.addEventListener("abort", onAbort, { once: true });
+          }
+        );
+      },
+    });
+
+    const svc = buildService({ apiFactory: abortAwareFactory });
+    const draftPromise = svc.createDraft({
+      messageId: saved.id,
+      useKnowledgeLibrary: false,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 40);
+
+    const result = await draftPromise;
+    expect(observedSignal).toBe(controller.signal);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.next_action).toBe("discard_and_retry");
+    }
+
+    // Aborted classification must not overwrite the stored message as needs_human_review.
+    const reloaded = await messageModule.read(saved.id);
+    expect(reloaded?.classification).toBe("unknown");
+
+    // Reservation lock must be released so an immediate retry is not blocked by generation_in_progress.
+    const { factory: retryFactory } = fakeApiFactory([
+      completionResponse(
+        JSON.stringify({ classification: "interested", confidence: 0.92 }),
+        "stop"
+      ),
+      completionResponse(validReplyJson, "stop"),
+    ]);
+    const retrySvc = buildService({ apiFactory: retryFactory });
+    const retryResult = await retrySvc.createDraft({
+      messageId: saved.id,
+      useKnowledgeLibrary: false,
+    });
+    expect(retryResult).toMatchObject({ success: true });
+  });
 });

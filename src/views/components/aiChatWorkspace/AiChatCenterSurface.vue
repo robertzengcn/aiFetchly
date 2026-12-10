@@ -61,6 +61,10 @@
       data-testid="workspace-browser-region"
     >
       <ManagedBrowserSessionCard />
+      <!-- Password / account cards for browser_sign_in. The session card
+           only shows the "a chat card will ask" notice; the card itself
+           is rendered here so the workspace chat can collect it. -->
+      <BrowserControlCards :conversation-id="conversationId" />
     </div>
 
     <div class="chat-center__messages">
@@ -91,7 +95,7 @@
         :messages="[...selectedStore.messages]"
         :active-assistant-message-id="selectedStore.activeAssistantMessageId"
         :stream-status="streamStatusForMessages"
-        :is-remote-working="selectedStore.runtimeStatus === 'running' || selectedStore.streamStatus === 'streaming'"
+        :is-remote-working="selectedStore.runtimeStatus === 'running' || selectedStore.runtimeStatus === 'queued' || selectedStore.streamStatus === 'streaming'"
         :error-message="localizedBannerError ?? undefined"
         :show-reasoning="showReasoning"
         :plan-submit-error="planSubmitError"
@@ -269,6 +273,7 @@
       <template #controls>
         <AiChatV2ModelSelector
           v-model="selectedModel"
+          v-model:reasoning-effort="reasoningEffort"
           compact
           :items="availableModels"
           :default-model="defaultModelId"
@@ -384,16 +389,25 @@
       </v-btn>
     </div>
 
-    <!-- Generated-image reference notice (over-limit preflight abort). -->
+    <!-- Generated-image notice. The inline line stays for preflight errors;
+         save outcomes also raise the brief toast below, because this line
+         sits under the composer and the shell clips overflow. -->
     <div
       v-if="shownImageNotice !== null"
       class="chat-center__genimg-notice"
       role="alert"
       data-testid="workspace-genimg-notice"
     >
-      <v-icon size="x-small" color="warning" class="mr-1">
-        mdi-image-off-outline
-      </v-icon>
+      <v-icon
+        size="x-small"
+        class="mr-1"
+        :color="shownImageNoticeTone === 'success' ? 'success' : 'warning'"
+        :icon="
+          shownImageNoticeTone === 'success'
+            ? 'mdi-check-circle-outline'
+            : 'mdi-image-off-outline'
+        "
+      />
       <span class="chat-center__genimg-notice-text">
         {{ shownImageNotice }}
       </span>
@@ -408,6 +422,18 @@
         {{ t("common.close") || "Close" }}
       </v-btn>
     </div>
+
+    <v-snackbar
+      v-model="imageSaveToastOpen"
+      :timeout="IMAGE_SAVE_TOAST_MS"
+      location="bottom"
+      :color="imageSaveToastTone"
+      data-testid="workspace-genimg-toast"
+      :data-timeout="IMAGE_SAVE_TOAST_MS"
+      :data-tone="imageSaveToastTone"
+    >
+      {{ imageSaveToastText }}
+    </v-snackbar>
 
     <!-- Spoken-response preference save failure (FR-VOICE-004): recoverable,
          localized, with a retry — the raw IPC error never renders. -->
@@ -668,6 +694,7 @@ import { invokePromptSkill } from "@/views/api/skillInstallation";
 import { dispatchSlashCommand } from "@/views/api/slashCommands";
 import ScheduledLoopToolApprovalDialog from "@/views/components/aiChatV2/ScheduledLoopToolApprovalDialog.vue";
 import ManagedBrowserSessionCard from "@/views/components/aiChatV2/ManagedBrowserSessionCard.vue";
+import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
 import AiChatHistoryDrawer from "@/views/components/aiChatV2/AiChatHistoryDrawer.vue";
 import AiChatSelectedContext from "@/views/components/aiChatV2/AiChatSelectedContext.vue";
 import AiChatCompactionStatus from "@/views/components/aiChatV2/AiChatCompactionStatus.vue";
@@ -702,6 +729,7 @@ import {
 import type { AIChatPlanContinuationRecoveryView } from "@/entityTypes/aiChatPlanTypes";
 import {
   readAiChatReasoningVisible,
+  useChatReasoningEffort,
   AI_CHAT_REASONING_VISIBILITY_CHANGED_EVENT,
   type AiChatReasoningVisibilityChangedDetail,
 } from "@/views/utils/aiChatReasoningPreference";
@@ -922,7 +950,12 @@ const streamStatusForMessages = computed<
   if (selectedStore.streamStatus === "streaming") return "streaming";
   if (selectedStore.streamStatus === "error") return "error";
   if (selectedStore.streamStatus === "cancelled") return "cancelled";
-  if (selectedStore.runtimeStatus === "running") return "streaming";
+  if (
+    selectedStore.runtimeStatus === "running" ||
+    selectedStore.runtimeStatus === "queued"
+  ) {
+    return "streaming";
+  }
   return "idle";
 });
 
@@ -1696,16 +1729,51 @@ function enqueuePendingImageExport(
  * to A surfaces the queued outcome exactly where it was earned
  * (FR-IMG-013/015, FR-SUB-007, FR-LIF-002).
  */
-const deferredImageNotices = ref<Map<string, string>>(new Map());
+type GeneratedImageNoticeTone = "success" | "warning";
+
+interface DeferredGeneratedImageNotice {
+  message: string;
+  tone: GeneratedImageNoticeTone;
+}
+
+const deferredImageNotices = ref<Map<string, DeferredGeneratedImageNotice>>(
+  new Map()
+);
+
+/** Brief overlay so a save result is visible even when the inline line is clipped. */
+const IMAGE_SAVE_TOAST_MS = 2800;
+const imageSaveToastOpen = ref(false);
+const imageSaveToastText = ref("");
+const imageSaveToastTone = ref<GeneratedImageNoticeTone>("success");
+let imageSaveToastAlive = true;
+
+function presentImageSaveToast(
+  message: string,
+  tone: GeneratedImageNoticeTone,
+  conversation: string
+): void {
+  imageSaveToastText.value = message;
+  imageSaveToastTone.value = tone;
+  imageSaveToastOpen.value = false;
+  void nextTick(() => {
+    if (!imageSaveToastAlive) return;
+    if (conversationId.value !== conversation) return;
+    imageSaveToastOpen.value = true;
+  });
+}
 
 function queueDeferredImageNotice(
   conversation: string,
-  message: string
+  message: string,
+  tone: GeneratedImageNoticeTone = "warning"
 ): void {
   deferredImageNotices.value = new Map(deferredImageNotices.value).set(
     conversation,
-    message
+    { message, tone }
   );
+  if (conversationId.value === conversation) {
+    presentImageSaveToast(message, tone, conversation);
+  }
 }
 
 /**
@@ -1716,11 +1784,20 @@ function queueDeferredImageNotice(
 const shownImageNotice = computed<string | null>(() => {
   const id = conversationId.value;
   if (!id) return generatedImageNotice.value;
-  return deferredImageNotices.value.get(id) ?? generatedImageNotice.value;
+  return (
+    deferredImageNotices.value.get(id)?.message ?? generatedImageNotice.value
+  );
+});
+
+const shownImageNoticeTone = computed<GeneratedImageNoticeTone>(() => {
+  const id = conversationId.value;
+  if (!id) return "warning";
+  return deferredImageNotices.value.get(id)?.tone ?? "warning";
 });
 
 /** Clear what the current conversation displays (tray action or dismiss). */
 function clearImageNotice(): void {
+  imageSaveToastOpen.value = false;
   generatedImageNotice.value = null;
   const id = conversationId.value;
   if (!id) return;
@@ -1728,6 +1805,19 @@ function clearImageNotice(): void {
   next.delete(id);
   deferredImageNotices.value = next;
 }
+
+watch(conversationId, (id) => {
+  if (!id) {
+    imageSaveToastOpen.value = false;
+    return;
+  }
+  const notice = deferredImageNotices.value.get(id);
+  if (!notice) {
+    imageSaveToastOpen.value = false;
+    return;
+  }
+  presentImageSaveToast(notice.message, notice.tone, id);
+});
 
 /**
  * R08: conversations with a pending export setup while another chat is
@@ -1807,7 +1897,8 @@ async function attemptGeneratedImageExport(
       conversation,
       t("aiChatV2.artifactExport.savedToWorkspace", {
         fileName: result.fileName ?? "",
-      }) || `Saved ${result.fileName ?? ""} to your workspace.`
+      }) || `Saved ${result.fileName ?? ""} to your workspace.`,
+      "success"
     );
   } catch (err) {
     queueDeferredImageNotice(
@@ -1909,7 +2000,8 @@ async function onSaveAllGeneratedImages(
       queueDeferredImageNotice(
         conversation,
         t("aiChatV2.artifactExport.savedAllToWorkspace", { count: saved }) ||
-          `Saved ${saved} images to your workspace.`
+          `Saved ${saved} images to your workspace.`,
+        "success"
       );
       return;
     }
@@ -1966,6 +2058,15 @@ const LAST_MODEL_STORAGE_KEY = "ai-chat-v2-last-model";
 const selectedModel = ref<string | undefined>(undefined);
 const availableModels = ref<OpenAIModel[]>([]);
 const defaultModelId = ref<string | undefined>(undefined);
+const requestModel = computed((): string | undefined =>
+  selectedModel.value && selectedModel.value !== "auto"
+    ? selectedModel.value
+    : defaultModelId.value
+);
+const {
+  effort: reasoningEffort,
+  reasoning: requestReasoning,
+} = useChatReasoningEffort(availableModels, () => requestModel.value);
 const modelContextWindows = ref<Map<string, number>>(new Map());
 const toolApprovalMode = ref<ChatToolApprovalMode>("ask_for_approval");
 /**
@@ -2042,18 +2143,19 @@ async function loadModels(): Promise<void> {
       const saved = localStorage.getItem(LAST_MODEL_STORAGE_KEY) ?? undefined;
       // Preserve the user's chosen model if still present in the refreshed catalog.
       const currentValid =
-        selectedModel.value && validModels.some((m) => m.id === selectedModel.value);
+        selectedModel.value === "auto" ||
+        validModels.some((m) => m.id === selectedModel.value);
       const usable =
         currentValid
           ? selectedModel.value
-          : saved && validModels.some((m) => m.id === saved)
+          : saved === "auto" || validModels.some((m) => m.id === saved)
             ? saved
             : defaultModelId.value ?? validModels[0]?.id;
       selectedModel.value = usable;
       // R8 P2-11 (FR-REC-005): publish to the shared store so the Context
       // inspector (app-shell mount, no surface props) resolves the SAME
       // denominator as this badge.
-      chatModelsStore.publishModelCatalog(map, usable, resp?.default_model);
+      chatModelsStore.publishModelCatalog(map, requestModel.value, resp?.default_model);
     } catch {
       // Model list unavailable — "Auto" fallback; sending still works.
     } finally {
@@ -2077,7 +2179,7 @@ const contextPercent = computed(() =>
     modelContextWindows: modelContextWindows.value,
     lastTotalTokens: contextUsedTokens.value,
     streamingEstimatedTokens: 0,
-    model: selectedModel.value ?? defaultModelId.value,
+    model: requestModel.value,
   })
 );
 
@@ -2087,7 +2189,7 @@ const contextPercent = computed(() =>
 watch(
   () => selectedModel.value,
   (next) => {
-    chatModelsStore.setSelectedModelId(next);
+    chatModelsStore.setSelectedModelId(requestModel.value);
     if (typeof next === "string" && next.length > 0) {
       try {
         localStorage.setItem(LAST_MODEL_STORAGE_KEY, next);
@@ -2490,7 +2592,8 @@ async function performOrdinarySend(
     // B15: typed queue denials (e.g. full queue) surface localized
     // actionable copy; the draft stays for retry either way.
     localizeError: (raw) => localizeWorkspaceError(raw, (key) => t(key)).text,
-    model: selectedModel.value,
+    model: requestModel.value,
+    reasoning: requestReasoning.value,
     // A command-derived turn (goal plan prompt) overrides the surface mode.
     mode: options?.modeOverride ?? "chat",
     toolApprovalMode: toolApprovalMode.value,
@@ -3829,6 +3932,7 @@ onMounted(async () => {
  * surface itself (the composable's onScopeDispose handles it).
  */
 onUnmounted(() => {
+  imageSaveToastAlive = false;
   deliveredRowsUnsubscribe?.();
   deliveredRowsUnsubscribe = null;
   window.removeEventListener(
@@ -4014,6 +4118,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 4px 12px 8px;
   font-size: 12px;
   color: rgba(var(--v-theme-on-surface), 0.8);

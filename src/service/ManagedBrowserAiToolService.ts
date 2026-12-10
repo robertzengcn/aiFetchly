@@ -2093,7 +2093,7 @@ export class ManagedBrowserAiToolService {
             sessionId: signInInput.sessionId,
             conversationId: signInInput.conversationId,
             signal: signInInput.signal,
-            intent: "login",
+            intent: signInInput.intent,
             // B02/D-FR-10a: the credential wait freezes the lane's clock
             // (control intervention) and the parent poll (job user-wait).
             ...(signInInput.controlTaskId

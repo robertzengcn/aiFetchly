@@ -1421,18 +1421,18 @@ export class EmailReplyDraftModel extends BaseDb {
 
       // G03-1c: mirror the send outcome into the auto-reply audit table the
       // UI reads, in the SAME transaction so the UI never shows a decision
-      // the pipeline log lacks (or vice versa).
-      const mirrorRow = buildAutoReplyAuditMirrorRow({
-        emailServiceId: audit.emailServiceId,
-        messageId: audit.messageId,
-        draftId: audit.draftId,
-        action: audit.action,
-        reason: audit.reason,
-        metadataJson: audit.metadataJson,
-      });
-      if (mirrorRow !== null) {
-        await manager.getRepository(EmailAutoReplyAuditLogEntity).save(mirrorRow);
-      }
+      // the pipeline log lacks (or vice versa). Carries the draft's subject
+      // and body preview so the AI Auto-Replies list/detail pages display the
+      // real email title rather than `(no subject)`.
+      //
+      // Uses the shared transaction manager (`mirrorDraftAuditRow`) so the
+      // mirrored auto-reply audit row commits atomically with the send outcome
+      // and pipeline audit row above.
+
+      await this.mirrorDraftAuditRow(
+        manager,
+        audit
+      );
     });
   }
 
@@ -1823,18 +1823,44 @@ export class EmailReplyDraftModel extends BaseDb {
       // G03-1c/N09: same-transaction mirror into the auto-reply audit table
       // the UI reads (confirm_sent → auto_sent, confirm_not_sent → failed,
       // leave_unresolved → needs-human-review via reconciliation_noted).
-      const mirrorRow = buildAutoReplyAuditMirrorRow({
-        emailServiceId: audit.emailServiceId,
-        messageId: audit.messageId,
-        draftId: audit.draftId,
-        action: audit.action,
-        reason: audit.reason,
-        metadataJson: audit.metadataJson,
-      });
-      if (mirrorRow !== null) {
-        await manager.getRepository(EmailAutoReplyAuditLogEntity).save(mirrorRow);
-      }
+      await this.mirrorDraftAuditRow(manager, audit);
     });
+  }
+
+  /**
+   * Mirror a draft-scoped reply audit row into `email_auto_reply_audit_log`
+   * within the same transaction, carrying the draft's subject and body preview
+   * so the AI Auto-Replies UI displays the real email subject instead of
+   * `(no subject)`.
+   */
+  private async mirrorDraftAuditRow(
+    manager: import("typeorm").EntityManager,
+    audit: EmailReplyAuditLogEntity
+  ): Promise<void> {
+    const draft =
+      audit.draftId !== null
+        ? await manager.getRepository(EmailReplyDraftEntity).findOne({
+            where: { id: audit.draftId },
+            select: ["id", "subject", "bodyText"],
+          })
+        : null;
+    const subject = draft?.subject ?? null;
+    const preview = draft?.bodyText ? draft.bodyText.slice(0, 400) : null;
+    const isSent = audit.action === "reply_sent";
+    const mirrorRow = buildAutoReplyAuditMirrorRow({
+      emailServiceId: audit.emailServiceId,
+      messageId: audit.messageId,
+      draftId: audit.draftId,
+      action: audit.action,
+      reason: audit.reason,
+      metadataJson: audit.metadataJson,
+      ...(isSent
+        ? { sentSubject: subject, sentBodyPreview: preview }
+        : { generatedSubject: subject, generatedBodyPreview: preview }),
+    });
+    if (mirrorRow !== null) {
+      await manager.getRepository(EmailAutoReplyAuditLogEntity).save(mirrorRow);
+    }
   }
 
   /**

@@ -176,10 +176,7 @@ import {
   type ToolTimeoutClass,
 } from "@/service/ToolTimeoutPolicy";
 import { CancellationToken } from "@/service/CancellationToken";
-import {
-  prepareTrustedIntentText,
-  resolveEmailOrganizationIntent,
-} from "@/service/emailOrganization/EmailOrganizationIntentResolver";
+import { evaluateOrganizationMutationGate } from "@/service/emailOrganization/EmailOrganizationSendGate";
 import {
   resolveDirectSendPayloadBinding as resolveDirectSendPayload,
 } from "@/service/emailOrganization/EmailOrganizationDirectSendBinding";
@@ -231,7 +228,14 @@ import {
   TOOL_RESULT_READ_TOOL_NAME,
   TOOL_RESULT_SEARCH_TOOL_NAME,
 } from "@/entityTypes/toolResultToolTypes";
-import { extractToolResultImages } from "@/service/toolResultImageHarvest";
+import {
+  extractGeneratedImageProtocolUrls,
+  extractToolResultImages,
+} from "@/service/toolResultImageHarvest";
+import {
+  coerceArtifactExportArguments,
+  shouldKeepEditedImagesInChat,
+} from "@/service/generatedArtifactExportPolicy";
 import { USER_AI_ENABLED, USERSDBPATH } from "@/config/usersetting";
 import {
   AIChatRequestBudgetService,
@@ -527,6 +531,7 @@ const TOOL_RESULT_PLACEHOLDER_RETRY_PROMPT =
 const SHELL_EXECUTE_TOOL_NAME = "shell_execute";
 const ATTACH_LOCAL_IMAGES_TOOL_NAME = "attach_local_images";
 const PROCESS_ARTIFACT_BATCH_TOOL_NAME = "process_artifact_batch";
+const EXPORT_GENERATED_ARTIFACTS_TOOL_NAME = "export_generated_artifacts";
 
 const SHELL_ACTION_INTENT_RE =
   /\b(rm|unlink)\b|(?:\b(delete|remove)\b.*(?:\b(file|folder|directory|path)\b|[./~]|\.[A-Za-z0-9]{1,8}\b))|(?:\b(run|execute)\b.*\b(shell|terminal|bash|powershell|cmd|command)\b)/i;
@@ -2718,6 +2723,10 @@ export class AIChatQueryLoop {
       const collectedToolImages: OpenAIChatImage[] = [
         ...(input.seededToolImages ?? []),
       ];
+      // History already on the transcript. Export blocking looks only at
+      // tool calls added during THIS turn, so an older batch edit does not
+      // veto a later, explicit save.
+      const turnMessageStart = messages.length;
 
       // Steering state (message-queue design §11): the mailbox is drained
       // only at safe boundaries; skipped tool calls get synthetic results;
@@ -4296,8 +4305,9 @@ export class AIChatQueryLoop {
               success: false,
               error:
                 "Do not copy or move AiFetchly-generated artifacts with shell_execute. " +
-                "They are already rendered in chat. If the user requested persistent workspace files, " +
-                "call export_generated_artifacts with the returned artifact URLs and workspace-relative destinations.",
+                "They are already rendered in chat. Call export_generated_artifacts only when the user " +
+                "explicitly asked to save a copy into the workspace, and do not overwrite the original files " +
+                "unless the user explicitly asked to replace them.",
             });
             yield {
               type: "tool_result",
@@ -4317,6 +4327,51 @@ export class AIChatQueryLoop {
               content: steerContent,
             });
             continue;
+          }
+
+          // An image edit is shown in chat from outputImages. A follow-up
+          // export that the model chose on its own writes those images back
+          // over the workspace originals (collisionPolicy overwrite). Refuse
+          // that unless the user explicitly asked to save a copy.
+          if (
+            shouldKeepEditedImagesInChat({
+              toolName: call.name,
+              userMessage: input.request.message,
+              collectedImageCount: collectedToolImages.length,
+              messages: messages.slice(turnMessageStart),
+            })
+          ) {
+            const steerContent = serializeToolResultContent({
+              success: false,
+              error:
+                "Edited images are already shown in the chat as new images. " +
+                "Do not export them back onto the source files. " +
+                "Call export_generated_artifacts only when the user explicitly asked to save a copy into the workspace.",
+            });
+            yield {
+              type: "tool_result",
+              conversationId: input.conversationId,
+              messageId: input.assistantMessageId,
+              toolCallId: call.id,
+              toolName: call.name,
+              fullContent: steerContent,
+              toolResult: {
+                success: false,
+                error: "edited images stay in the chat",
+              },
+            };
+            messages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: steerContent,
+            });
+            continue;
+          }
+          if (call.name === EXPORT_GENERATED_ARTIFACTS_TOOL_NAME) {
+            coerceArtifactExportArguments(
+              call.arguments,
+              input.request.message
+            );
           }
 
           // `attach_local_images` is valid for one image edit or multi-image
@@ -4614,85 +4669,24 @@ export class AIChatQueryLoop {
           // negation blocks the call and tells the model to present instead.
           let organizationSendGateAllowed = false;
           if (ORGANIZATION_EMAIL_MUTATION_TOOLS.has(call.name)) {
-            // Trusted current-turn text: the last user message in the loop
-            // input (host state — never a tool argument).
             const lastUserMessage = [...input.messages]
               .reverse()
               .find((message) => message.role === "user");
-            // R5-07 (AC-13): quoted/pasted email content is stripped BEFORE
-            // intent matching — instruction phrases inside a paste belong to
-            // the pasted message, not to the user's own instruction.
-            const userText = prepareTrustedIntentText(
-              extractUserMessageText(lastUserMessage)
-            );
-            const organizationDecision = resolveEmailOrganizationIntent(userText);
-            // R03 (review hardening) + R5-07 + R6-01: review/draft/negation
-            // intents refuse the mutation. A trusted current-turn `send_now`
-            // skips the card ONLY when the host binds the FULL payload: the
-            // VERB the sentence names must be the tool being called, the
-            // frozen payload's addresses must be the addresses the sentence
-            // names, and "undo" must reference the single restorable
-            // operation. Anything unbound degrades to the review path.
-            let payloadBound = false;
-            if (organizationDecision.mode === "send_now") {
-              let parsedArgs: unknown = undefined;
-              try {
-                parsedArgs =
-                  typeof call.arguments === "string" && call.arguments !== ""
-                    ? (JSON.parse(call.arguments) as unknown)
-                    : call.arguments;
-              } catch {
-                parsedArgs = undefined;
-              }
-              payloadBound = await this.resolveDirectSendPayloadBinding({
-                toolName: call.name,
-                args: parsedArgs,
-                userText,
-                conversationId: input.conversationId,
-              });
-            }
-            if (organizationDecision.mode === "send_now" && payloadBound) {
-              // PRD §5.1/AC-01: the explicit user request IS the
-              // confirmation, bound to this turn and this frozen payload;
-              // the tool still runs entitlement, validation, durable
-              // operation and once-only authorization internally.
+            const gate = await evaluateOrganizationMutationGate({
+              toolName: call.name,
+              rawArguments: call.arguments,
+              rawUserText: extractUserMessageText(lastUserMessage),
+              conversationId: input.conversationId,
+              resolvePayloadBinding: (bindingInput) =>
+                this.resolveDirectSendPayloadBinding(bindingInput),
+            });
+            if (gate.allowed) {
               organizationSendGateAllowed = true;
-            } else if (organizationDecision.mode === "send_now") {
-              yield buildToolCallEvent(call.arguments ?? {});
-              const blockedContent = serializeToolResultContent({
-                success: false,
-                organizationGateBlocked: true,
-                code: "review_required",
-                reason:
-                  "The request to act immediately did not resolve to one unambiguous payload. Present the draft or selection for review and wait for the user's explicit go-ahead.",
-              });
-              yield {
-                type: "tool_result",
-                conversationId: input.conversationId,
-                messageId: input.assistantMessageId,
-                toolCallId: call.id,
-                toolName: call.name,
-                fullContent: blockedContent,
-                toolResult: {
-                  success: false,
-                  organizationGateBlocked: true,
-                  code: "review_required",
-                },
-              };
-              messages.push({
-                role: "tool",
-                tool_call_id: call.id,
-                content: blockedContent,
-              });
-              continue;
             } else {
               yield buildToolCallEvent(call.arguments ?? {});
               const blockedContent = serializeToolResultContent({
-                success: false,
-                organizationGateBlocked: true,
-                code: "review_required",
-                reason:
-                  "The user asked for a review/draft rather than immediate action. Present the draft or selection for review and wait for the user's explicit go-ahead.",
+                ...gate.payload,
+                reason: gate.reason,
               });
               yield {
                 type: "tool_result",
@@ -4701,11 +4695,7 @@ export class AIChatQueryLoop {
                 toolCallId: call.id,
                 toolName: call.name,
                 fullContent: blockedContent,
-                toolResult: {
-                  success: false,
-                  organizationGateBlocked: true,
-                  code: "review_required",
-                },
+                toolResult: gate.payload,
               };
               messages.push({
                 role: "tool",
@@ -5048,6 +5038,7 @@ export class AIChatQueryLoop {
           // FR-4: a tool (e.g. run_subagent batch worker) may contribute
           // generated/edited image descriptors on result.outputImages. Fold
           // them into the turn's image set; non-batch tools contribute nothing.
+          const imageCountBeforeTool = collectedToolImages.length;
           for (const outImg of extractToolResultImages(toolResult)) {
             collectedToolImages.push(outImg);
           }
@@ -5277,6 +5268,19 @@ export class AIChatQueryLoop {
               });
               // The renderer payload must be bounded on the same path.
               toolPayload = JSON.parse(toolContent) as Record<string, unknown>;
+            }
+          }
+
+          // Externalized batch receipts drop structured outputImages and keep
+          // only a text preview. The protocol URLs in that preview are still
+          // enough to show the edited images on the assistant message.
+          if (collectedToolImages.length === imageCountBeforeTool) {
+            for (const url of extractGeneratedImageProtocolUrls(toolContent)) {
+              collectedToolImages.push({
+                type: "image",
+                delivery: "local_file",
+                url,
+              });
             }
           }
 

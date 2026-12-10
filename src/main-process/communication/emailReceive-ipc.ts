@@ -792,6 +792,7 @@ export function toAutoReplyAuditDto(e: {
   generatedBodyPreview: string | null;
   sentSubject: string | null;
   sentBodyPreview: string | null;
+  messageSubject?: string | null;
   requiresUserApproval: number;
   approvedByUser: number;
   errorMessage: string | null;
@@ -864,6 +865,7 @@ export function toAutoReplyAuditDto(e: {
     generatedBodyPreview: e.generatedBodyPreview,
     sentSubject: e.sentSubject,
     sentBodyPreview: e.sentBodyPreview,
+    messageSubject: nullableString(e.messageSubject),
     requiresUserApproval: e.requiresUserApproval === 1,
     approvedByUser: e.approvedByUser === 1,
     errorMessage: e.errorMessage,
@@ -880,4 +882,8 @@ function iso(d: Date | null | undefined): string {
   } catch {
     return "";
   }
+}
+
+function nullableString(value: string | null | undefined): string | null {
+  return value ?? null;
 }

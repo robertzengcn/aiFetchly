@@ -64,6 +64,11 @@ import {
   truncateText,
 } from "@/childprocess/managed-browser/ResultSanitizer";
 import { windowTitleMarkerScript } from "@/childprocess/managed-browser/WindowTitleMarker";
+import {
+  revealManagedBrowserWindow,
+  revealWindowsProcessWindow,
+  type RevealWindowOptions,
+} from "@/childprocess/managed-browser/BrowserWindowReveal";
 
 /**
  * Managed-browser worker session (technical design §4 worker column).
@@ -128,6 +133,11 @@ export interface PuppeteerPageLike
   }): Promise<void>;
   close(): Promise<void>;
   bringToFront(): Promise<void>;
+  /** Present on real Puppeteer pages; fakes may omit it. */
+  createCDPSession?: () => Promise<{
+    send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+    detach(): Promise<void>;
+  }>;
 }
 
 export interface PuppeteerContextLike {
@@ -303,6 +313,10 @@ export class WorkerSession {
       const pages = await browser.pages();
       this.page = pages[0] ?? (await browser.newPage());
       this.watchPageNavigations(this.page);
+      // Headed Chrome can come up with no visible window (Windows
+      // SW_HIDE from the launcher). Show it without stealing focus;
+      // handoff and "Open browser" raise it.
+      await this.revealBrowserWindow(this.page, false);
       // R05/M-FR-13: the OS window title names the AI controller. The
       // marker re-applies on every document load (the page's own scripts
       // can overwrite it afterwards — a best-effort label, not a
@@ -548,7 +562,7 @@ export class WorkerSession {
         // E13/D-FR-16: the worker-side gate authorizes a goto only against
         // observed link URLs and the current page.
         observedUrlKeys: this.observedUrlKeys,
-        currentPageKey: (() => {
+        currentPageKey: ((): string | null => {
           try {
             const u = new URL(page.url());
             return `${u.origin}${u.pathname}${u.search}${u.hash}`;
@@ -586,7 +600,7 @@ export class WorkerSession {
           this.observedUrlKeys.clear();
         }
         for (const el of observation.elements) {
-          const href = (el as { href_full?: string | null }).href_full;
+          const href = el.href_full;
           if (href) {
             try {
               const u = new URL(href);
@@ -751,10 +765,16 @@ export class WorkerSession {
     }
   }
 
-  public beginHandoff(requestId: string, reason: string): void {
+  public async beginHandoff(requestId: string, reason: string): Promise<void> {
     if (!this.runtime.transition("handoff", reason)) {
       this.emitError(requestId, "action_not_allowed", "cannot begin handoff");
       return;
+    }
+    // The dialog tells the user they control the window. Raise it now —
+    // launch leaves the window unfocused, and a SW_HIDE Chrome has no
+    // taskbar button until something shows it.
+    if (this.page) {
+      await this.revealBrowserWindow(this.page, true);
     }
     this.send({
       ...this.base(requestId),
@@ -1022,12 +1042,30 @@ export class WorkerSession {
     if (!this.page) {
       return false;
     }
-    try {
-      await this.page.bringToFront();
-      return true;
-    } catch {
-      return false;
+    return this.revealBrowserWindow(this.page, true);
+  }
+
+  /**
+   * Show the headed window. Injected launchers (tests) skip the OS
+   * ShowWindow call so a fake pid is never touched.
+   */
+  private revealBrowserWindow(
+    page: PuppeteerPageLike,
+    focus: boolean
+  ): Promise<boolean> {
+    return revealManagedBrowserWindow(page, this.revealOptions(focus));
+  }
+
+  private revealOptions(focus: boolean): RevealWindowOptions {
+    const pid = this.browser?.process()?.pid;
+    if (this.launch || typeof pid !== "number" || pid <= 0) {
+      return { focus };
     }
+    return {
+      focus,
+      browserPid: pid,
+      osReveal: revealWindowsProcessWindow,
+    };
   }
 
   /**

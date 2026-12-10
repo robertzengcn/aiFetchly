@@ -82,6 +82,12 @@ describe("SkillRegistry", () => {
       expect(skill!.timeoutClass).toBe("fast");
     });
 
+    test("create_email_reply_draft declares browser timeoutClass for multi-LLM drafting", () => {
+      const skill = SkillRegistry.getSkill("create_email_reply_draft");
+      expect(skill).not.toBeNull();
+      expect(skill!.timeoutClass).toBe("browser");
+    });
+
     test("should return true for search_maps_businesses", () => {
       expect(SkillRegistry.isRegistered("search_maps_businesses")).toBe(true);
     });

@@ -320,7 +320,7 @@ export function shapeElementRecord(
   | "checked"
   | "selected"
   | "hrefOrigin"
-  | "hrefFull"
+  | "href_full"
   | "priority"
   | "option_ids"
   | "option_labels"
@@ -365,7 +365,7 @@ export function shapeElementRecord(
     // the trusted pass applies before the shape heuristics.
     ...(record.hrefFull
       ? {
-          hrefFull: redactSecretsInText(redactTrustedSecrets(record.hrefFull)).slice(
+          href_full: redactSecretsInText(redactTrustedSecrets(record.hrefFull)).slice(
             0,
             2048
           ),
@@ -392,7 +392,11 @@ export function shapeElementRecord(
           // The o_N id PRESERVES the original option index (the executor
           // maps it to el.options[N] on the LIVE element) — the two arrays
           // stay index-aligned over the KEPT options.
-          ...(() => {
+          ...((): {
+            option_ids: string[];
+            option_labels: string[];
+            option_values: string[];
+          } => {
             const kept = record.options
               .map((o, i) => ({ o, i }))
               .filter(
@@ -606,7 +610,7 @@ function toSummaryFields(
   if (shaped.checked != null) out.checked = shaped.checked;
   if (shaped.selected != null) out.selected = shaped.selected;
   if (shaped.hrefOrigin != null) out.hrefOrigin = shaped.hrefOrigin;
-  if (shaped.hrefFull != null) out.hrefFull = shaped.hrefFull;
+  if (shaped.href_full != null) out.href_full = shaped.href_full;
   if (shaped.priority != null) out.priority = shaped.priority;
   if (shaped.option_ids != null) out.option_ids = shaped.option_ids;
   if (shaped.option_labels != null) out.option_labels = shaped.option_labels;

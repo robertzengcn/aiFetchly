@@ -28,7 +28,7 @@ const SEND_PHRASES: PhraseSet = [
   "send it now",
   "send this now",
   "send it",
-  "send now",
+  "send now", "without review", "skip review", "no review", "auto forward", "auto-forward",
   "delete it",
   "delete this",
   "delete that",
@@ -55,7 +55,7 @@ const SEND_PHRASES: PhraseSet = [
   "转发一下",
   "现在发送",
   "立即发送",
-  "发送它",
+  "发送它", "无需审核", "不用审核", "自动转发",
   "删掉它",
   "删除这封",
   "删除它",
@@ -777,4 +777,22 @@ export function isDirectSendPayloadBound(input: {
     default:
       return false;
   }
+}
+
+/**
+ * Whether `skip_review: true` on `send_email_forward` may bypass the review
+ * card. Explicit negations, capability questions, review-first requests, and
+ * draft-only requests remain blocked; neutral confirmations (e.g. "yes") or
+ * direct/auto-forward requests may proceed.
+ */
+export function canHonorForwardSkipReview(
+  decision: EmailOrganizationIntentDecision
+): boolean {
+  if (decision.mode === "review_first") return false;
+  return (
+    decision.reasonCode !== "negated" &&
+    decision.reasonCode !== "capability_question" &&
+    decision.reasonCode !== "explicit_review_request" &&
+    decision.reasonCode !== "explicit_draft_request"
+  );
 }

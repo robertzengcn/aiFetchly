@@ -3,6 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import AiChatV2ModelSelector from "@/views/components/aiChatV2/AiChatV2ModelSelector.vue";
 import type { OpenAIModel } from "@/api/aiChatApi";
+import type { ReasoningEffortSelection } from "@/views/utils/aiChatReasoningPreference";
 
 /**
  * PRD §13.4/§18 (Definition of Done item 14): the model selector
@@ -24,6 +25,14 @@ const i18n = createI18n({
         model_none_hint: "No usable model is configured.",
         model_open_settings: "Open provider settings",
         model_auto: "Auto",
+        reasoning_effort: {
+          label: "Thinking intensity",
+          unavailable: "Choose a model that supports thinking intensity.",
+          default: "Model default",
+          low: "Low",
+          medium: "Medium",
+          high: "High",
+        },
       },
     },
   },
@@ -36,6 +45,7 @@ const models: OpenAIModel[] = [
 function mountSelector(props: {
   items: OpenAIModel[];
   modelValue?: string;
+  reasoningEffort?: ReasoningEffortSelection;
   compact?: boolean;
   loading?: boolean;
   noModels?: boolean;
@@ -49,25 +59,42 @@ function mountSelector(props: {
           name: "VSelect",
           props: [
             "modelValue",
+            "items",
+            "menu",
             "placeholder",
             "disabled",
             "loading",
             "ariaLabel",
             "variant",
             "prependInnerIcon",
+            "menuProps",
           ],
-          emits: ["update:modelValue"],
-          template:
-            '<div class="stub-select" :aria-label="ariaLabel" :data-variant="variant" :data-icon="prependInnerIcon" :data-disabled="disabled !== undefined && disabled !== false ? \'\' : undefined">{{ modelValue ?? placeholder }}</div>',
+          emits: ["update:modelValue", "update:menu"],
+          template: `
+            <div class="stub-select" :aria-label="ariaLabel" :data-variant="variant"
+              :data-icon="prependInnerIcon" :data-disabled="disabled ? '' : undefined">
+              {{ modelValue ?? placeholder }}
+              <template v-if="menu">
+                <slot name="prepend-item" />
+                <slot v-for="item in items" :key="item.value" name="item"
+                  :item="{ raw: item, value: item.value }"
+                  :props="{ title: item.title, onClick: () => $emit('update:menu', false) }"
+                />
+              </template>
+            </div>
+          `,
         },
         VBtn: {
           props: ["ariaLabel", "title"],
           emits: ["click"],
           template:
-            '<button class="stub-btn" :aria-label="ariaLabel" :title="title" @click="$emit(\'click\', $event)" />',
+            '<button class="stub-btn" :aria-label="ariaLabel" :title="title" @click="$emit(\'click\', $event)"><slot /></button>',
         },
         VIcon: true,
-        VListItem: true,
+        VListItem: {
+          props: ["title"],
+          template: '<button type="button">{{ title }}<slot name="append" /></button>',
+        },
         VListItemSubtitle: true,
         VChip: true,
       },
@@ -103,6 +130,77 @@ describe("AiChatV2ModelSelector no-model action state (PRD §13.4)", () => {
     expect(action.attributes("aria-label")).toBe("Open provider settings");
     await action.trigger("click");
     expect(wrapper.emitted("open-settings")).toHaveLength(1);
+  });
+
+  it("marks compatible models in the menu while leaving unresolved Auto unmarked", () => {
+    const wrapper = mountSelector({
+      items: [
+        { ...models[0], id: "gpt-5", supports_reasoning_effort: true },
+        models[0],
+      ],
+      compact: true,
+    });
+    expect(wrapper.getComponent({ name: "VSelect" }).props("items")).toEqual([
+      expect.objectContaining({ value: "auto", supportsReasoningEffort: false }),
+      expect.objectContaining({ value: "gpt-5", supportsReasoningEffort: true }),
+      expect.objectContaining({ value: "provider/gpt-x", supportsReasoningEffort: false }),
+    ]);
+  });
+
+  it("shows thinking intensity on the right and updates it with the selected model", async () => {
+    const wrapper = mountSelector({
+      items: [
+        { ...models[0], id: "gpt-5", supports_reasoning_effort: true },
+        models[0],
+      ],
+      modelValue: "auto",
+      compact: true,
+      reasoningEffort: "default",
+    });
+    const select = wrapper.getComponent({ name: "VSelect" });
+    expect(select.props("menuProps")).toMatchObject({ minWidth: 240 });
+    expect(select.props("menuProps").contentClass).toBeUndefined();
+    select.vm.$emit("update:menu", true);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="chat-reasoning-effort"]').exists()).toBe(
+      false
+    );
+
+    const compatible = wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text().includes("gpt-5"));
+    expect(compatible).toBeDefined();
+    await compatible?.trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toEqual([["gpt-5"]]);
+    expect(select.props("menu")).toBe(true);
+    await wrapper.setProps({ modelValue: "gpt-5" });
+    const group = wrapper.get('[data-testid="chat-reasoning-effort"]');
+    expect(group.text()).toContain("High");
+    expect(select.props("menuProps")).toMatchObject({
+      minWidth: 440,
+      contentClass: "v2-model-selector-menu v2-model-selector-menu--effort",
+    });
+
+    const plain = wrapper
+      .findAll('[role="option"]')
+      .find((option) => option.text().includes("gpt-x"));
+    await plain?.trigger("click");
+    expect(select.props("menu")).toBe(true);
+    await wrapper.setProps({ modelValue: "provider/gpt-x" });
+    expect(wrapper.find('[data-testid="chat-reasoning-effort"]').exists()).toBe(
+      false
+    );
+    expect(select.props("menuProps").contentClass).toBeUndefined();
+
+    await wrapper.setProps({ modelValue: "gpt-5" });
+    const restored = wrapper.get('[data-testid="chat-reasoning-effort"]');
+    const high = restored
+      .findAll("button")
+      .find((button) => button.text() === "High");
+    expect(high).toBeDefined();
+    await high?.trigger("click");
+    expect(wrapper.emitted("update:reasoningEffort")).toEqual([["high"]]);
+    expect(select.props("menu")).toBe(false);
   });
 
   it("hides the settings action when models exist", () => {

@@ -201,7 +201,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
         await session.captureScreenshot(message.requestId);
         return;
       case "BEGIN_HANDOFF":
-        session.beginHandoff(message.requestId, message.reason);
+        await session.beginHandoff(message.requestId, message.reason);
         return;
       case "RESUME_HANDOFF":
         await session.resumeFromHandoff(message.requestId);
@@ -242,7 +242,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
             JSON.stringify({
               ...baseMessage(message.requestId),
               type: "WORKER_ERROR",
-              errorCode: "focus_unavailable",
+              code: "action_not_allowed",
               message: "window not focusable (headless or closed)",
             })
           );
@@ -253,6 +253,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
             ...baseMessage(message.requestId),
             type: "SESSION_STATE_CHANGED",
             state: session.state,
+            reasonCode: "window_focused",
           })
         );
         return;

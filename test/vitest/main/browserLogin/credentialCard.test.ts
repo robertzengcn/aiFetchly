@@ -12,6 +12,12 @@ import { displayConversationOf } from "@/service/browserLogin/BrowserCredentialL
  * (A-AC-05: the submitted password reaches only encrypted storage).
  */
 
+const fillLoginFormMock = vi.fn().mockResolvedValue({
+  outcome: "success",
+  reasonCode: null,
+  filledFieldStamps: ["user", "pass"],
+});
+
 vi.mock("@/modules/ManagedBrowserModule", () => ({
   getDefaultManagedBrowserModule: () => ({
     observe: vi.fn().mockResolvedValue({
@@ -34,11 +40,9 @@ vi.mock("@/modules/ManagedBrowserModule", () => ({
       currentOrigin: "https://www.example.test/login",
       ownerConversationId: "conv-1",
     }),
-    fillLoginForm: vi.fn().mockResolvedValue({
-      outcome: "success",
-      reasonCode: null,
-      filledFieldStamps: ["user", "pass"],
-    }),
+    fillLoginForm: (
+      ...args: unknown[]
+    ): ReturnType<typeof fillLoginFormMock> => fillLoginFormMock(...args),
     requestHandoff: vi.fn().mockResolvedValue({}),
     bindAccountToSession: vi.fn().mockResolvedValue(undefined),
   }),
@@ -240,6 +244,78 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("user_cancelled");
     expect(failures).toHaveLength(0);
+  });
+});
+
+describe("account creation card", () => {
+  beforeEach(() => {
+    fakeAccounts.length = 0;
+  });
+
+  it("asks for email and password on a register card, then fills the signup form", async (): Promise<void> => {
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-register",
+      intent: "register",
+      usernameHint: "david@aiagentlnc.com",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-register");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.mode).toBe("register");
+    expect(pending[0]!.prefillUsername).toBe("david@aiagentlnc.com");
+    const consumed = reg.consume({
+      requestId: pending[0]!.requestId,
+      conversationId: "conv-register",
+    });
+    consumed!.resolve({
+      username: "david@aiagentlnc.com",
+      password: "sentinel-register-password",
+      save: true,
+      cancelled: false,
+    });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(result.reasonCode).toBe("account_created");
+    expect(result.username).toBe("david@aiagentlnc.com");
+    expect(JSON.stringify(result)).not.toContain("sentinel-register-password");
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      expect.objectContaining({
+        mode: "register",
+        username: "david@aiagentlnc.com",
+      })
+    );
+  });
+
+  it("shows the create-account card even when a saved login exists", async (): Promise<void> => {
+    fakeAccounts.push({ id: 101, user: "saved@example.test" });
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-register-saved",
+      intent: "register",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-register-saved");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.mode).toBe("register");
+    const consumed = reg.consume({
+      requestId: pending[0]!.requestId,
+      conversationId: "conv-register-saved",
+    });
+    consumed!.resolve({
+      username: "",
+      password: "",
+      save: false,
+      cancelled: true,
+    });
+    const result = await pendingPromise;
+    expect(result.status).toBe("handoff_required");
+    expect(result.reasonCode).toBe("user_cancelled");
   });
 });
 

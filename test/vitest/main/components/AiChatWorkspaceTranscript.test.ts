@@ -1075,6 +1075,53 @@ describe("AiChatWorkspaceTranscript (FR-042..050, FR-052, FR-062)", () => {
     expect(banner.text()).toContain("subscription");
   });
 
+  it("subscription denial notice appears once when the assistant bubble already carries it", async () => {
+    const subscriptionMessage =
+      "Hosted aiFetchly AI requires a subscription. Configure a local AI provider or upgrade your plan to use AI Chat.";
+    const wrapper = mount(AiChatWorkspaceTranscript, {
+      props: {
+        messages: [
+          msg(
+            MessageType.MESSAGE,
+            { error: subscriptionMessage },
+            "assistant",
+            subscriptionMessage
+          ),
+        ],
+        activeAssistantMessageId: null,
+        streamStatus: "error",
+        errorMessage: subscriptionMessage,
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+
+    const transcript = wrapper.get('[data-testid="workspace-transcript"]');
+    const occurrences =
+      transcript.text().split(subscriptionMessage).length - 1;
+    expect(occurrences).toBe(1);
+  });
+
+  it("a different stream error still appears once beside partial assistant text", async () => {
+    const errorText = "The AI service is busy. Please try again.";
+    const wrapper = mount(AiChatWorkspaceTranscript, {
+      props: {
+        messages: [
+          msg(MessageType.MESSAGE, { error: errorText }, "assistant", "Partial answer"),
+        ],
+        activeAssistantMessageId: null,
+        streamStatus: "error",
+        errorMessage: errorText,
+      },
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+
+    const transcript = wrapper.get('[data-testid="workspace-transcript"]');
+    expect(transcript.text()).toContain("Partial answer");
+    expect(transcript.text().split(errorText).length - 1).toBe(1);
+  });
+
   it("no error banner when idle without an error message", async () => {
     const wrapper = mount(AiChatWorkspaceTranscript, {
       props: {
@@ -1169,7 +1216,7 @@ describe("AiChatWorkspaceTranscript generated-image reference forwarding", () =>
     ]);
   });
 
-  it("forwards edit-generated-image from the tile button as an opaque reference", async () => {
+  it("keeps use-as-reference and does not render a separate edit button", async () => {
     const message = generatedImageMessage();
     const wrapper = mount(AiChatWorkspaceTranscript, {
       props: {
@@ -1181,12 +1228,11 @@ describe("AiChatWorkspaceTranscript generated-image reference forwarding", () =>
     });
     await flushPromises();
 
-    const editButton = wrapper.find(".v2-message__edit-image-btn");
-    expect(editButton.exists()).toBe(true);
-    await editButton.trigger("click");
+    expect(wrapper.find(".v2-message__edit-image-btn").exists()).toBe(false);
+    const useButton = wrapper.get(".v2-message__use-reference-btn");
+    await useButton.trigger("click");
 
-    const events = wrapper.emitted("edit-generated-image");
-    expect(events).toBeTruthy();
+    const events = wrapper.emitted("use-generated-image");
     expect(events?.[0]?.[0]).toEqual({
       messageId: message.id,
       imageIndex: 0,

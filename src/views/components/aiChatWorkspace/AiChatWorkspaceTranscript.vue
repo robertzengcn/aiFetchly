@@ -88,6 +88,12 @@
           :draft-id="item.draftId"
         />
 
+        <AiChatEmailForwardReviewCard
+          v-else-if="item.kind === 'email-forward'"
+          :draft-id="item.draftId"
+          :revision-id="item.revisionId"
+        />
+
         <!-- Outbound-email batch (§18): the review/approve/send card IS the
              authorization surface (AD-003) — interactive, never a collapsed
              execution receipt. -->
@@ -179,7 +185,7 @@
         </span>
       </div>
       <AiChatV2StreamStatus
-        v-if="streamStatus === 'error' && errorMessage"
+        v-if="showTranscriptError"
         status="error"
         :error-message="errorMessage"
         data-testid="workspace-transcript-error"
@@ -236,9 +242,12 @@ import type { AIChatPlanQuestionView } from "@/entityTypes/aiChatPlanTypes";
 import { MessageType } from "@/entityTypes/commonType";
 import AiChatEmailReplyReviewCard from "./AiChatEmailReplyReviewCard.vue";
 import { emailReplyDraftId } from "./emailReplyCardModel";
+import AiChatEmailForwardReviewCard from "./AiChatEmailForwardReviewCard.vue";
+import { emailForwardDraftRef } from "./emailForwardCardModel";
 import { isOutboundBatchResultMessage } from "@/views/components/outboundEmail/outboundBatchCardModel";
 import EmailOrganizationOperationCard from "@/views/components/emailOrganization/EmailOrganizationOperationCard.vue";
 import type { ReportableOutputDescriptor } from "@/views/components/aiContentReport/reportableOutput";
+import { localizeWorkspaceError } from "@/views/utils/workspaceErrorLocalization";
 
 /** R12: extracts an organization operation id from a tool-result message. */
 function organizationOperationIdFromMessage(message: ChatV2MessageView): string | null {
@@ -349,6 +358,7 @@ type ProjectedItem =
   | { kind: "plan-question"; key: string; question: AIChatPlanQuestionView }
   | { kind: "permission-prompt"; key: string; message: ChatV2MessageView }
   | { kind: "email-reply"; key: string; draftId: number }
+  | { kind: "email-forward"; key: string; draftId: number; revisionId?: number }
   | { kind: "outbound-batch"; key: string; message: ChatV2MessageView }
   | { kind: "email-organization"; key: string; operationId: string }
   | { kind: "skill-install"; key: string; message: ChatV2MessageView }
@@ -461,6 +471,15 @@ const projectedItems = computed<ProjectedItem[]>(() => {
         kind: "email-organization",
         key: `email-organization-${targetMsg.id}`,
         operationId: orgOperationId,
+      };
+    }
+    const forwardDraft = emailForwardDraftRef(targetMsg);
+    if (forwardDraft !== null) {
+      return {
+        kind: "email-forward",
+        key: `email-forward-${targetMsg.id}`,
+        draftId: forwardDraft.draftId,
+        revisionId: forwardDraft.revisionId,
       };
     }
     if (isOutboundBatchResultMessage(targetMsg)) {
@@ -718,6 +737,39 @@ function openActivity(): void {
 // from the bottom — either because the user scrolled up or because new
 // rows/streamed content grew the transcript below the viewport.
 const { t } = useI18n();
+
+/**
+ * The transcript banner repeats a notice the assistant bubble already shows:
+ * either as its text, or as the error line under a different reply. Keep the
+ * banner only when nothing in the reply already carries that sentence.
+ */
+const showTranscriptError = computed((): boolean => {
+  const notice = props.errorMessage?.trim() ?? "";
+  if (props.streamStatus !== "error" || notice.length === 0) return false;
+  return !props.messages.some((message) =>
+    assistantBubbleShowsNotice(message, notice)
+  );
+});
+
+function assistantBubbleShowsNotice(
+  message: ChatV2MessageView,
+  notice: string
+): boolean {
+  if (message.role !== "assistant") return false;
+  if (
+    message.messageType === "tool_call" ||
+    message.messageType === "tool_result" ||
+    message.metadata?.planEventType ||
+    message.metadata?.planStateView
+  ) {
+    return false;
+  }
+  if ((message.content ?? "").trim() === notice) return true;
+  const raw = message.metadata?.error;
+  if (typeof raw !== "string" || raw.trim().length === 0) return false;
+  if (raw.trim() === notice) return true;
+  return localizeWorkspaceError(raw, (key) => t(key)).text.trim() === notice;
+}
 
 const scroller = ref<HTMLDivElement | null>(null);
 const showScrollButton = ref(false);

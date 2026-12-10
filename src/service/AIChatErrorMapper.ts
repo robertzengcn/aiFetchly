@@ -156,7 +156,7 @@ const STREAM_CONTENT_TRANSIENT_PATTERN =
 export function isContentLevelTransientError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   if (err.name === "AbortError") return false;
-  return STREAM_CONTENT_TRANSIENT_PATTERN.test(err.message || "");
+  return isTransientStreamContentError(err);
 }
 
 /**
@@ -453,4 +453,20 @@ export function userSafeError(err: unknown): string {
     return AUTH_EXPIRED_SENTINEL;
   }
   return "Unknown error";
+}
+
+/** Excludes permanent quota, auth, context-length, payload, and model errors from stream retry. */
+function isTransientStreamContentError(err: Error): boolean {
+  if (isContextWindowExceededError(err) || isAuthExpiredError(err)) {
+    return false;
+  }
+  const msg = err.message || "";
+  if (
+    /402|Payment Required|insufficient_quota|quota_exceeded|insufficient balance|413|Request Entity Too Large|Payload Too Large|\b404\b|\b503\b/i.test(
+      msg
+    )
+  ) {
+    return false;
+  }
+  return STREAM_CONTENT_TRANSIENT_PATTERN.test(msg);
 }

@@ -92,6 +92,64 @@ test.describe("AI chat (Electron integration)", () => {
     ).toContainText(STREAM_TEXT_FINAL, { timeout: 30_000 });
   });
 
+  test("submits the chosen thinking intensity from the workspace composer", async ({
+    aiApp,
+  }) => {
+    await aiApp.electronApp.evaluate(({ ipcMain }) => {
+      const state = globalThis as typeof globalThis & { reasoningRequest?: unknown };
+      ipcMain.removeHandler("ai-chat-v2:models");
+      ipcMain.handle("ai-chat-v2:models", () => ({
+        status: true,
+        data: {
+          data: [
+            { id: "gpt-4o", supports_reasoning_effort: false },
+            { id: "gpt-5", supports_reasoning_effort: true },
+          ],
+        },
+      }));
+      ipcMain.removeHandler("ai-chat-workspace:start-run");
+      ipcMain.handle("ai-chat-workspace:start-run", (_event, raw: unknown) => {
+        const request = (typeof raw === "string" ? JSON.parse(raw) : raw) as {
+          conversationId: string;
+          model?: string;
+          reasoning?: unknown;
+        };
+        state.reasoningRequest = { model: request.model, reasoning: request.reasoning };
+        return {
+          status: true,
+          data: {
+            conversationId: request.conversationId,
+            runId: "thinking-intensity-run",
+            status: "running",
+            acceptedAt: new Date().toISOString(),
+          },
+        };
+      });
+    });
+
+    await openChat(aiApp);
+    const modelPicker = aiApp.mainWindow.getByTestId("chat-model-selector");
+    const thinkingLevels = aiApp.mainWindow.getByTestId("chat-reasoning-effort");
+    await expect(thinkingLevels).toHaveCount(0);
+    await modelPicker.getByRole("combobox").click();
+    await expect(thinkingLevels).toHaveCount(0);
+    const supportedModel = aiApp.mainWindow.getByRole("option", { name: /gpt-5/ });
+    await supportedModel.click();
+    await expect(thinkingLevels.getByRole("button", { name: "Model default" })).toHaveAttribute("aria-pressed", "true");
+    await thinkingLevels.getByRole("button", { name: "High", exact: true }).click();
+    await expect(thinkingLevels).toBeHidden();
+    await composeUniqueMessage(aiApp, "e2e-reasoning-effort");
+    await aiApp.mainWindow.getByTestId("ai-chat-send").click();
+
+    await expect.poll(() => aiApp.electronApp.evaluate(() => {
+      const state = globalThis as typeof globalThis & { reasoningRequest?: unknown };
+      return state.reasoningRequest;
+    })).toEqual({
+      model: "gpt-5",
+      reasoning: { enabled: true, effort: "high" },
+    });
+  });
+
   test("AI-disabled gate rejects before any transport call (T-04)", async ({
     disabledApp,
     fakeAi,

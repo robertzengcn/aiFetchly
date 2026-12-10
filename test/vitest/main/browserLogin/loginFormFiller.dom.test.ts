@@ -593,6 +593,66 @@ describe("A-FR-19/A-FR-20 keystroke fallback and registration gate", () => {
     expect(pw.value).toBe("");
   });
 
+  it("register mode fills email, password, and confirm-password", (): void => {
+    const page = buildPage({
+      inputs: [
+        { type: "email", name: "email" },
+        { type: "password", name: "password" },
+        { type: "password", name: "password_confirmation" },
+      ],
+    });
+    const email = document.querySelector<HTMLInputElement>("input[name='email']")!;
+    const pw = document.querySelector<HTMLInputElement>("input[name='password']")!;
+    const confirm = document.querySelector<HTMLInputElement>(
+      "input[name='password_confirmation']"
+    )!;
+    pw.setAttribute("autocomplete", "new-password");
+    confirm.setAttribute("autocomplete", "new-password");
+    const place = (el: HTMLElement, top: number): void => {
+      el.getBoundingClientRect = (): DOMRect =>
+        ({
+          left: 0,
+          top,
+          right: 100,
+          bottom: top + 20,
+          width: 100,
+          height: 20,
+          x: 0,
+          y: top,
+          toJSON: (): Record<string, never> => ({}),
+        }) as DOMRect;
+    };
+    place(email, 0);
+    place(pw, 40);
+    place(confirm, 80);
+    document.elementFromPoint = (x: number, y: number): Element | null => {
+      const inputs = Array.from(document.querySelectorAll("input"));
+      for (const el of inputs) {
+        const rect = el.getBoundingClientRect();
+        if (
+          x >= rect.left &&
+          x <= rect.right &&
+          y >= rect.top &&
+          y <= rect.bottom
+        ) {
+          return el;
+        }
+      }
+      return null;
+    };
+    const result = page.run(
+      baseTarget({
+        mode: "register",
+        username: "user@example.test",
+        password: "secret-password",
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(email.value).toBe("user@example.test");
+    expect(pw.value).toBe("secret-password");
+    expect(confirm.value).toBe("secret-password");
+  });
+
   it("a registration form alongside a login form still fills the login form", () => {
     document.body.innerHTML = "";
     // A registration form FIRST (new-password) ...

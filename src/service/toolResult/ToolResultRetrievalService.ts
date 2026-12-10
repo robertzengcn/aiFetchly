@@ -284,8 +284,10 @@ export class ToolResultRetrievalService {
 
     let startByte = 0;
     let revision = input.target.revision;
-    if (input.cursor) {
-      const decoded = decodeToolResultCursor(input.cursor, {
+    const cursor =
+      typeof input.cursor === "string" ? input.cursor.trim() : input.cursor;
+    if (cursor) {
+      const decoded = decodeToolResultCursor(cursor, {
         outputId: input.target.outputId,
         mode: "read",
         revision: input.target.revision,
@@ -424,8 +426,10 @@ export class ToolResultRetrievalService {
     // be used to rewind, or a document larger than the scan ceiling whose first
     // window contains no match would resume at byte 0 forever.
     let committedAnyMatch = false;
-    if (input.cursor) {
-      const decoded = decodeToolResultCursor(input.cursor, {
+    const cursor =
+      typeof input.cursor === "string" ? input.cursor.trim() : input.cursor;
+    if (cursor) {
+      const decoded = decodeToolResultCursor(cursor, {
         outputId: input.target.outputId,
         mode: "search",
         revision: input.target.revision,
@@ -442,157 +446,42 @@ export class ToolResultRetrievalService {
       input.maxMatches ?? config.searchDefaultMaxMatches,
       config.searchMaxMatches
     );
-    const scanCeiling = config.searchMaxScanBytes;
-    const deadline = Date.now() + config.searchMaxMs;
+    const scanResult = await this.executeSearchScan({
+      target: input.target,
+      queryBytes,
+      overlap,
+      position,
+      lastMatchEnd,
+      committedAnyMatch,
+      maxMatches,
+      scanCeiling: config.searchMaxScanBytes,
+      deadline: Date.now() + config.searchMaxMs,
+    });
+    if (!scanResult.ok) return scanResult;
 
-    const matches: FoldedSearchMatch[] = [];
-    // Set when the next hit would open a window past `maxMatches`. The
-    // continuation cursor starts AT that hit so the next page shows new text.
-    let resumePosition: number | null = null;
-    let scanned = 0;
-    let scanComplete = false;
-    // Explicitly typed: `combined.subarray()` widens to Buffer<ArrayBufferLike>,
-    // which is not assignable to the default Buffer<ArrayBuffer>.
-    let carry: Buffer = Buffer.alloc(0);
-    // Absolute offset of carry[0].
-    let carryStart = position;
-    let cursorPosition = position;
-
-    scan: while (scanned < scanCeiling) {
-      if (Date.now() >= deadline) break;
-      const budget = Math.min(64 * 1024, scanCeiling - scanned);
-      let window: { buffer: Buffer; totalBytes: number };
-      try {
-        window = await this.readSource.read({
-          target: input.target,
-          startByte: cursorPosition,
-          maxBytes: budget,
-        });
-      } catch {
-        return { ok: false, code: "OUTPUT_NOT_AVAILABLE" };
-      }
-      if (this.identityMismatch(input.target, window.totalBytes)) {
-        // Same gate as `read`: a payload that no longer matches its manifest is
-        // not evidence, and scanning it would report matches against bytes the
-        // registry never wrote.
-        return { ok: false, code: "OUTPUT_INTEGRITY_FAILED" };
-      }
-      if (window.buffer.byteLength === 0) {
-        scanComplete = true;
-        break;
-      }
-
-      const combined =
-        carry.byteLength > 0
-          ? Buffer.concat([carry, window.buffer])
-          : window.buffer;
-      const searchFrom = 0;
-      let offset = combined.indexOf(queryBytes, searchFrom);
-      while (offset >= 0) {
-        const absolute = carryStart + offset;
-        // Suppress a match that a previous call already committed, which is
-        // what a query spanning a buffer boundary would otherwise duplicate.
-        if (absolute >= lastMatchEnd) {
-          const previous = matches[matches.length - 1];
-          if (previous && absolute < previous.excerptEndByte) {
-            // Same window of text. Counting the hit is enough; another
-            // excerpt would repeat the prefix the model already has.
-            previous.matchCountInWindow += 1;
-            lastMatchEnd = absolute + queryBytes.byteLength;
-          } else if (matches.length >= maxMatches) {
-            resumePosition = absolute;
-            break scan;
-          } else {
-            const folded = buildMatch({
-              outputId: input.target.outputId,
-              revision: input.target.revision,
-              combined,
-              // `combined` starts at absolute offset carryStart, so a match's
-              // index INSIDE the buffer is absolute - carryStart. Slicing with
-              // the absolute offset would read past the end of the window.
-              indexInBuffer: absolute - carryStart,
-              absolute,
-              queryBytes,
-            });
-            matches.push(folded);
-            lastMatchEnd = absolute + queryBytes.byteLength;
-            committedAnyMatch = true;
-          }
-        }
-        offset = combined.indexOf(queryBytes, offset + 1);
-      }
-
-      scanned += window.buffer.byteLength;
-      cursorPosition += window.buffer.byteLength;
-
-      // Carry the overlap BEFORE any break so it is correct for every exit
-      // path, not just the fall-through one.
-      //
-      // The continuation must resume at the START of the overlap, not at
-      // `cursorPosition`: a match that begins a few bytes before the end of
-      // this window and extends past it cannot be found here (its tail has not
-      // been read yet) and would never be found on a continuation that resumes
-      // at `cursorPosition`, because its START is already behind the cursor.
-      // Resuming at `carryStart` re-reads at most `queryBytes.byteLength - 1`
-      // bytes, and `lastMatchEnd` suppresses anything already committed, so the
-      // overlap is exactly the idempotent window.
-      carry = combined.subarray(Math.max(0, combined.byteLength - overlap));
-      carryStart = cursorPosition - carry.byteLength;
-
-      if (cursorPosition >= window.totalBytes) {
-        // Only here is it true that EVERY byte of the captured representation
-        // was examined.
-        scanComplete = true;
-        break;
-      }
-      await this.onYield?.();
-    }
-
-    const nextCursor = scanComplete
+    const nextCursor = scanResult.scanComplete
       ? null
       : encodeToolResultCursor({
           outputId: input.target.outputId,
           revision: input.target.revision,
           mode: "search",
-          // Resume at the first byte that could still begin an UNCOMMITTED
-          // match, NOT at the end of the last window.
-          //
-          // Three stop reasons need three positions:
-          //
-          //  - Match budget filled: `resumePosition` is the first hit that
-          //    would open another excerpt window. Hits inside the returned
-          //    windows were counted, so the next page starts at new text.
-          //  - Ceiling/deadline: the whole window WAS examined, so only the
-          //    trailing overlap can still begin an uncommitted match, and
-          //    resuming at `carryStart` avoids re-scanning megabytes.
-          //  - A match was committed and the scan stopped for another reason:
-          //    resume at `lastMatchEnd`, never past bytes that were not read.
-          //
-          // Clamped so the cursor is MONOTONIC when nothing was committed: with no
-          // match in this page, `lastMatchEnd` is still 0 and using it would
-          // rewind to the very start, re-scanning the same bytes forever.
-          position:
-            resumePosition !== null
-              ? resumePosition
-              : committedAnyMatch
-                ? Math.min(lastMatchEnd, carryStart)
-                : carryStart,
+          position: scanResult.nextPosition,
           queryDigest,
-          lastMatchEnd: resumePosition !== null ? resumePosition : lastMatchEnd,
+          lastMatchEnd: scanResult.nextLastMatchEnd,
         });
 
     return {
       ok: true,
       page: {
         outputId: input.target.outputId,
-        matches: matches.map((match) => ({
+        matches: scanResult.matches.map((match) => ({
           startByte: match.startByte,
           endByte: match.endByte,
           excerpt: match.excerpt,
           readCursor: match.readCursor,
           matchCountInWindow: match.matchCountInWindow,
         })),
-        scanComplete,
+        scanComplete: scanResult.scanComplete,
         nextCursor,
         // Deliberately the PRODUCER's completeness, not the scan's: a fully
         // scanned incomplete capture still cannot prove absence upstream.
@@ -600,6 +489,181 @@ export class ToolResultRetrievalService {
       },
     };
   }
+
+  private async readValidatedSearchWindow(
+    target: RetrievalTarget,
+    startByte: number,
+    maxBytes: number
+  ): Promise<
+    | { readonly ok: false; readonly code: ToolResultErrorCode }
+    | { readonly ok: true; readonly buffer: Buffer; readonly totalBytes: number }
+  > {
+    let window: { buffer: Buffer; totalBytes: number };
+    try {
+      window = await this.readSource.read({ target, startByte, maxBytes });
+    } catch {
+      return { ok: false, code: "OUTPUT_NOT_AVAILABLE" };
+    }
+    if (this.identityMismatch(target, window.totalBytes)) {
+      return { ok: false, code: "OUTPUT_INTEGRITY_FAILED" };
+    }
+    return { ok: true, buffer: window.buffer, totalBytes: window.totalBytes };
+  }
+
+  private async executeSearchScan(input: {
+    readonly target: RetrievalTarget;
+    readonly queryBytes: Buffer;
+    readonly overlap: number;
+    readonly position: number;
+    readonly lastMatchEnd: number;
+    readonly committedAnyMatch: boolean;
+    readonly maxMatches: number;
+    readonly scanCeiling: number;
+    readonly deadline: number;
+  }): Promise<
+    | { readonly ok: false; readonly code: ToolResultErrorCode }
+    | {
+        readonly ok: true;
+        readonly matches: readonly FoldedSearchMatch[];
+        readonly scanComplete: boolean;
+        readonly nextPosition: number;
+        readonly nextLastMatchEnd: number;
+      }
+  > {
+    const matches: FoldedSearchMatch[] = [];
+    let lastMatchEnd = input.lastMatchEnd;
+    let committedAnyMatch = input.committedAnyMatch;
+    let resumePosition: number | null = null;
+    let scanned = 0;
+    let scanComplete = false;
+    let carry: Buffer = Buffer.alloc(0);
+    let carryStart = input.position;
+    let cursorPosition = input.position;
+
+    while (scanned < input.scanCeiling && Date.now() < input.deadline) {
+      const budget = Math.min(64 * 1024, input.scanCeiling - scanned);
+      const window = await this.readValidatedSearchWindow(
+        input.target,
+        cursorPosition,
+        budget
+      );
+      if (!window.ok) return window;
+      if (window.buffer.byteLength === 0) {
+        scanComplete = true;
+        break;
+      }
+
+      const combined = carry.byteLength > 0 ? Buffer.concat([carry, window.buffer]) : window.buffer;
+      const scanWindow = scanCombinedBuffer({
+        combined,
+        carryStart,
+        queryBytes: input.queryBytes,
+        outputId: input.target.outputId,
+        revision: input.target.revision,
+        matches,
+        maxMatches: input.maxMatches,
+        lastMatchEnd,
+      });
+      lastMatchEnd = scanWindow.lastMatchEnd;
+      committedAnyMatch = committedAnyMatch || scanWindow.committedAnyMatch;
+      if (scanWindow.resumePosition !== null) {
+        resumePosition = scanWindow.resumePosition;
+        break;
+      }
+
+      scanned += window.buffer.byteLength;
+      cursorPosition += window.buffer.byteLength;
+      carry = combined.subarray(Math.max(0, combined.byteLength - input.overlap));
+      carryStart = cursorPosition - carry.byteLength;
+
+      if (cursorPosition >= window.totalBytes) {
+        scanComplete = true;
+        break;
+      }
+      await this.onYield?.();
+    }
+
+    return buildScanOutcome({
+      matches,
+      scanComplete,
+      resumePosition,
+      committedAnyMatch,
+      lastMatchEnd,
+      carryStart,
+    });
+  }
+}
+
+function scanCombinedBuffer(input: {
+  combined: Buffer;
+  carryStart: number;
+  queryBytes: Buffer;
+  outputId: string;
+  revision: number;
+  matches: FoldedSearchMatch[];
+  maxMatches: number;
+  lastMatchEnd: number;
+}): {
+  lastMatchEnd: number;
+  committedAnyMatch: boolean;
+  resumePosition: number | null;
+} {
+  let lastMatchEnd = input.lastMatchEnd;
+  let committedAnyMatch = false;
+  let offset = input.combined.indexOf(input.queryBytes, 0);
+  while (offset >= 0) {
+    const absolute = input.carryStart + offset;
+    if (absolute >= lastMatchEnd) {
+      const previous = input.matches[input.matches.length - 1];
+      if (previous && absolute < previous.excerptEndByte) {
+        previous.matchCountInWindow += 1;
+        lastMatchEnd = absolute + input.queryBytes.byteLength;
+      } else if (input.matches.length >= input.maxMatches) {
+        return { lastMatchEnd, committedAnyMatch, resumePosition: absolute };
+      } else {
+        input.matches.push(
+          buildMatch({
+            outputId: input.outputId,
+            revision: input.revision,
+            combined: input.combined,
+            indexInBuffer: absolute - input.carryStart,
+            absolute,
+            queryBytes: input.queryBytes,
+          })
+        );
+        lastMatchEnd = absolute + input.queryBytes.byteLength;
+        committedAnyMatch = true;
+      }
+    }
+    offset = input.combined.indexOf(input.queryBytes, offset + 1);
+  }
+  return { lastMatchEnd, committedAnyMatch, resumePosition: null };
+}
+
+function buildScanOutcome(input: {
+  matches: readonly FoldedSearchMatch[];
+  scanComplete: boolean;
+  resumePosition: number | null;
+  committedAnyMatch: boolean;
+  lastMatchEnd: number;
+  carryStart: number;
+}): {
+  readonly ok: true;
+  readonly matches: readonly FoldedSearchMatch[];
+  readonly scanComplete: boolean;
+  readonly nextPosition: number;
+  readonly nextLastMatchEnd: number;
+} {
+  const fallbackPosition = input.committedAnyMatch
+    ? Math.min(input.lastMatchEnd, input.carryStart)
+    : input.carryStart;
+  return {
+    ok: true,
+    matches: input.matches,
+    scanComplete: input.scanComplete,
+    nextPosition: input.resumePosition ?? fallbackPosition,
+    nextLastMatchEnd: input.resumePosition ?? input.lastMatchEnd,
+  };
 }
 
 /** A search hit plus the absolute end of its excerpt, used to fold neighbors. */
@@ -658,23 +722,26 @@ function buildMatch(input: {
  * remainder is replaced with the continuation marker, and a leading partial
  * sequence is dropped.
  */
-export function decodeUtf8Window(buffer: Buffer, absoluteStart: number): string {
-  let start = 0;
-  let end = buffer.byteLength;
+function utf8LeadExpectedLength(lead: number): number {
+  if (lead < 0x80) return 1;
+  if ((lead & 0xe0) === 0xc0) return 2;
+  if ((lead & 0xf0) === 0xe0) return 3;
+  return (lead & 0xf8) === 0xf0 ? 4 : 1;
+}
 
-  // Trim a partial sequence at the END.
+function trimTrailingPartialUtf8(buffer: Buffer, end: number): number {
   let i = end - 1;
   while (i >= 0 && (buffer[i] & 0xc0) === 0x80) i -= 1;
-  if (i >= 0) {
-    const lead = buffer[i];
-    const needed =
-      lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
-    if (end - i < needed) end = i;
-  }
+  if (i < 0) return end;
+  return end - i < utf8LeadExpectedLength(buffer[i]) ? i : end;
+}
+
+export function decodeUtf8Window(buffer: Buffer, absoluteStart: number): string {
+  let start = 0;
+  const end = trimTrailingPartialUtf8(buffer, buffer.byteLength);
 
   // Drop a partial sequence at the START (a continuation byte with no lead).
-  if (absoluteStart > 0 && start < end && (buffer[start] & 0xc0) === 0x80) {
-    start += 1;
+  if (absoluteStart > 0) {
     while (start < end && (buffer[start] & 0xc0) === 0x80) start += 1;
   }
 

@@ -386,4 +386,19 @@ describe("AuditDetail — typed evidence + diagnostic recheck (T10)", () => {
       wrapper.find('[data-testid="audit-detail-recheck-result"]').exists()
     ).toBe(true);
   });
+
+  it("displays messageSubject fallback in the detail header when draft/sent subjects are absent", async () => {
+    vi.mocked(getAutoReplyAuditLog).mockResolvedValue(
+      auditFixture({
+        sentSubject: null,
+        generatedSubject: null,
+        messageSubject: "What is price of AiFetchly?",
+      })
+    );
+    const wrapper = mountDetail();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="audit-detail-subject"]').text().trim()).toBe(
+      "What is price of AiFetchly?"
+    );
+  });
 });

@@ -40,6 +40,9 @@ const OBSERVE_STATES: ReadonlySet<ManagedBrowserSessionState> = new Set([
   "running",
   "awaiting_approval",
   "handoff",
+  // login_required is the automated sign-in state. The model must be
+  // able to see the form so browser_sign_in can show the credential card.
+  "login_required",
 ]);
 
 const ACTION_STATES: ReadonlySet<ManagedBrowserSessionState> = new Set([

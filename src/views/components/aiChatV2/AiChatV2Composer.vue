@@ -158,7 +158,7 @@
       :variant="workspaceLayout ? 'plain' : 'outlined'"
       auto-grow
       rows="2"
-      max-rows="6"
+      :max-rows="workspaceLayout ? 12 : 6"
       hide-details
       density="comfortable"
       :disabled="isProcessing"
@@ -2054,6 +2054,14 @@ watch(
 .v2-composer--workspace :deep(.v-textarea .v-field__input) {
   line-height: 1.5;
   color: var(--app-text);
+}
+
+.v2-composer--workspace :deep(textarea.v-field__input:not(.v-textarea__sizer)) {
+  --composer-input-max-height: max(3lh, 30vh);
+  /* Cap Vuetify's measured minimum so the editable field can scroll. */
+  --v-input-control-height: min(var(--v-textarea-control-height), var(--composer-input-max-height));
+  max-height: var(--composer-input-max-height);
+  overflow-y: auto;
 }
 
 .v2-composer--workspace :deep(textarea::placeholder) {

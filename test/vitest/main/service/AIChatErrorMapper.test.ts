@@ -464,4 +464,26 @@ describe("AIChatErrorMapper - image edit auth-phrase guard", () => {
       imageEditErrorCode(new Error("image generation failed on provider"))
     ).toBe("image_edit_provider_failed");
   });
+
+  it("does NOT classify finish_reason=error carrying permanent quota/context/payload/model codes as content-level transient", () => {
+    expect(
+      isContentLevelTransientError(
+        new Error(
+          "AI server returned finish_reason=error (code=insufficient_quota): 402 Payment Required"
+        )
+      )
+    ).toBe(false);
+    expect(
+      isContentLevelTransientError(
+        new Error(
+          "AI server returned finish_reason=error (code=context_window_exceeded): input too long"
+        )
+      )
+    ).toBe(false);
+    expect(
+      isContentLevelTransientError(
+        new Error("AI server returned finish_reason=error (code=413): Payload Too Large")
+      )
+    ).toBe(false);
+  });
 });

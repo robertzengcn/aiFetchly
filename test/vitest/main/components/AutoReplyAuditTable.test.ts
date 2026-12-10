@@ -105,6 +105,7 @@ function mountTable() {
             <div class="test-headers">{{ headers.map((h) => h.title).join("|") }}</div>
             <div v-for="item in items" :key="item.id" class="test-row">
               <slot name="item.decisionStatus" :item="item" />
+              <span class="test-subject"><slot name="item.generatedSubject" :item="item" /></span>
               <slot name="item.replyEvidence" :item="item" />
               <slot name="item.actions" :item="item" />
             </div>
@@ -205,5 +206,50 @@ describe("AutoReplyAuditTable — reply evidence column (T10)", () => {
     const wrapper = mountTable();
     await flushPromises();
     expect(wrapper.find(".test-row").text()).toContain("Failed");
+  });
+
+  it("displays sentSubject, generatedSubject, or messageSubject fallback instead of (no subject)", async () => {
+    vi.mocked(listAutoReplyAuditLogs).mockResolvedValue({
+      data: [
+        auditRow({
+          id: 1,
+          decisionStatus: "auto_sent",
+          sentSubject: "Re: Pricing inquiry",
+          generatedSubject: null,
+          messageSubject: "Pricing inquiry",
+        }),
+        auditRow({
+          id: 2,
+          decisionStatus: "draft_created",
+          sentSubject: null,
+          generatedSubject: "Re: Product demo",
+          messageSubject: "Product demo",
+        }),
+        auditRow({
+          id: 3,
+          decisionStatus: "skipped",
+          sentSubject: null,
+          generatedSubject: null,
+          messageSubject: "What is price of AiFetchly?",
+        }),
+        auditRow({
+          id: 4,
+          decisionStatus: "skipped",
+          sentSubject: null,
+          generatedSubject: null,
+          messageSubject: null,
+        }),
+      ],
+      total: 4,
+    });
+    const wrapper = mountTable();
+    await flushPromises();
+    const subjects = wrapper.findAll(".test-subject").map((el) => el.text().trim());
+    expect(subjects).toEqual([
+      "Re: Pricing inquiry",
+      "Re: Product demo",
+      "What is price of AiFetchly?",
+      "(no subject)",
+    ]);
   });
 });
