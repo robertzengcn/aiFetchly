@@ -1003,6 +1003,12 @@ export const LOCAL_AI_RUNTIME_CHECK_UPDATE = "local-ai-runtime:check-update";
 export const LOCAL_AI_RUNTIME_REPAIR = "local-ai-runtime:repair";
 export const LOCAL_AI_RUNTIME_REMOVE = "local-ai-runtime:remove";
 export const LOCAL_AI_RUNTIME_PROGRESS = "local-ai-runtime:progress";
+// T07: install sets (native runtime + grounding models in one consented offer)
+// and grouped component management.
+export const LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET =
+  "local-ai-runtime:prepare-install-set";
+export const LOCAL_AI_RUNTIME_INSTALL_SET = "local-ai-runtime:install-set";
+export const LOCAL_AI_RUNTIME_LIST_GROUP = "local-ai-runtime:list-group";
 
 /* Computer Use (computer-use design §7.9, §10) */
 export const COMPUTER_USE_STATUS = "computer-use:status";

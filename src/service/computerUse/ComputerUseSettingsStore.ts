@@ -24,6 +24,20 @@ const computerUseSettingsSchema = z.object({
   localVisionEnabled: z.boolean(),
   groundingModelRuntimeId: z.string().min(1).max(120).nullable(),
   visualPlannerEnabled: z.boolean(),
+  // Audit B14: blobs written before consent existed load as "never granted".
+  visualPlannerConsent: z
+    .object({
+      provider: z.string().min(1).max(200),
+      modelId: z.string().min(1).max(200),
+      policyRevision: z.string().min(1).max(200),
+      grantedAt: z.number().int().nonnegative(),
+    })
+    .nullable()
+    .default(null),
+  // T05: hosted model selected for screenshots; absent in older blobs.
+  visualPlannerModelId: z.string().min(1).max(200).nullable().default(null),
+  // T05: independent input permission; absent in older blobs (on).
+  inputEnabled: z.boolean().default(true),
   stopHotkey: z.string().min(3).max(120),
   debugCaptureEnabled: z.boolean(),
   debugRetentionDays: z.number().int().min(1).max(365),

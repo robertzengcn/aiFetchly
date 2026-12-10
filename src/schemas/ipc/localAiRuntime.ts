@@ -37,6 +37,32 @@ export const runtimeCancelInputSchema = lazySchema(() =>
   z.strictObject({ operationId: uuidSchema }),
 );
 
+/** T07: only v2 catalog runtimes (ONNX runtime + grounding models) come in sets. */
+export const runtimeInstallSetIdSchema = z.enum([
+  "grounding-onnxruntime",
+  "grounding-model-gui-actor-2b-int4",
+  "grounding-model-gui-actor-2b-fp16",
+]);
+
+export const runtimePrepareInstallSetInputSchema = lazySchema(() =>
+  z.strictObject({
+    runtimeIds: z.array(runtimeInstallSetIdSchema).min(1).max(8),
+  }),
+);
+
+export const runtimeInstallSetInputSchema = lazySchema(() =>
+  z.strictObject({
+    operationId: uuidSchema,
+    consentToken: uuidSchema,
+  }),
+);
+
+export const runtimeListGroupInputSchema = lazySchema(() =>
+  z.strictObject({
+    groupId: z.enum(["local-ai", "computer-use"]),
+  }),
+);
+
 export const runtimeCheckUpdateInputSchema = lazySchema(() =>
   z.strictObject({ runtimeId: runtimeIdSchema }),
 );

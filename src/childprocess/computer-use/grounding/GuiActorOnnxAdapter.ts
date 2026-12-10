@@ -14,19 +14,19 @@
  * loading fails with typed `model_not_ready`/`backend_unavailable` — no
  * speculative inference on unqualified artifacts.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ComputerUseError,
   type GroundingAdapterCapabilities,
-  type GroundingCandidate,
   type GroundingModelIdentity,
 } from "@/entityTypes/computerUseTypes";
 import {
   buildPreprocessingTransform,
+  computeTensorGeometry,
   GUI_ACTOR_PREPROCESSING_REVISION,
 } from "@/childprocess/computer-use/GuiActorPreprocessor";
 import {
-  classifyGrounding,
   calibrationRevisionOf,
   GUI_ACTOR_DECODING_REVISION,
 } from "@/childprocess/computer-use/GuiActorPostprocessor";
@@ -34,22 +34,34 @@ import {
   loadOnnxRuntimeFromRoot,
   OnnxRuntimeLoadError,
   type LoadedOnnxRuntime,
-  type OnnxSessionLike,
 } from "@/childprocess/computer-use/OnnxRuntimeLoader";
+import {
+  ProviderSessionSet,
+} from "@/childprocess/computer-use/grounding/ProviderSessionSet";
 import {
   GroundingAdapterError,
   validateGroundRequest,
-  validateGroundResult,
   type AdapterGroundRequest,
   type AdapterGroundResult,
   type AdapterLoadContext,
   type AdapterLoadResult,
   type GroundingModelAdapter,
 } from "@/childprocess/computer-use/grounding/GroundingModelAdapter";
+import {
+  GUI_ACTOR_ADAPTER_ID,
+  GUI_ACTOR_ADAPTER_VERSION,
+  GUI_ACTOR_ARCHITECTURE,
+  readGuiActorModelManifest,
+  type GuiActorModelManifestView,
+} from "@/childprocess/computer-use/grounding/GuiActorManifestIntake";
 
-export const GUI_ACTOR_ADAPTER_ID = "gui-actor-onnx";
-export const GUI_ACTOR_ADAPTER_VERSION = "1.0.0";
-export const GUI_ACTOR_ARCHITECTURE = "gui-actor-2b-qwen2vl";
+// The adapter identity constants live with the manifest intake so the worker
+// has ONE definition of what this build implements (audit R06).
+export {
+  GUI_ACTOR_ADAPTER_ID,
+  GUI_ACTOR_ADAPTER_VERSION,
+  GUI_ACTOR_ARCHITECTURE,
+} from "@/childprocess/computer-use/grounding/GuiActorManifestIntake";
 
 /** Files the default GUI-Actor model package must contain (§7.5). */
 const REQUIRED_MODEL_FILES = [
@@ -63,6 +75,9 @@ const REQUIRED_MODEL_FILES = [
   "health/expected.json",
 ] as const;
 
+/** Graphs this adapter opens sessions for (drives the memory estimate). */
+const SESSION_GRAPHS = ["graph/decoder.onnx", "graph/pointer_head.onnx"] as const;
+
 export const GUI_ACTOR_CAPABILITIES: GroundingAdapterCapabilities = {
   id: GUI_ACTOR_ADAPTER_ID,
   version: GUI_ACTOR_ADAPTER_VERSION,
@@ -74,22 +89,13 @@ export const GUI_ACTOR_CAPABILITIES: GroundingAdapterCapabilities = {
   requiredFiles: REQUIRED_MODEL_FILES,
 };
 
-interface GroundingModelManifest {
-  modelArchitecture: string;
-  preprocessingRevision: string;
-  decodingRevision: string;
-  calibrationRevision: string;
-  graphInputs: Record<string, string>;
-  pointerOutput: string;
-  attentionOutput?: string;
-}
+interface GroundingModelManifest extends GuiActorModelManifestView {}
 
 export class GuiActorOnnxAdapter implements GroundingModelAdapter {
   readonly capabilities = GUI_ACTOR_CAPABILITIES;
 
   private runtime: LoadedOnnxRuntime | null = null;
-  private sessions: { decoder: OnnxSessionLike; pointer: OnnxSessionLike } | null =
-    null;
+  private sessionSet: ProviderSessionSet | null = null;
   private loadContext: AdapterLoadContext | null = null;
   private modelManifest: GroundingModelManifest | null = null;
   private provider = "cpu";
@@ -97,102 +103,71 @@ export class GuiActorOnnxAdapter implements GroundingModelAdapter {
   async load(context: AdapterLoadContext): Promise<AdapterLoadResult> {
     this.loadContext = context;
     const startedAt = Date.now();
-
-    // 1. Model files must all exist and the manifest must declare the
-    //    processing revisions this adapter implements (§5.3 evidence gate).
-    for (const file of REQUIRED_MODEL_FILES) {
-      if (!existsSync(join(context.modelRoot, file))) {
-        throw new GroundingAdapterError({
-          code: "model_not_ready",
-          message: `model package file missing: ${file}`,
-        });
-      }
-    }
-    try {
-      this.modelManifest = JSON.parse(
-        readFileSync(join(context.modelRoot, "manifest.json"), "utf8")
-      ) as GroundingModelManifest;
-    } catch (error) {
-      throw new GroundingAdapterError({
-        code: "model_not_ready",
-        message: `model manifest unreadable: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      });
-    }
-    const manifest = this.modelManifest;
-    if (
-      manifest.modelArchitecture !== GUI_ACTOR_ARCHITECTURE ||
-      manifest.preprocessingRevision !== GUI_ACTOR_PREPROCESSING_REVISION ||
-      manifest.decodingRevision !== GUI_ACTOR_DECODING_REVISION
-    ) {
-      throw new GroundingAdapterError({
-        code: "model_not_ready",
-        message:
-          "model package does not match this adapter's qualified processing revisions",
-      });
-    }
-
+    // 1. The SAME canonical manifest the installer validated must be present
+    //    and bound to the validated identity tuple (audit R06, §5.3 evidence
+    //    gate); the calibration in this request must be the qualified one.
+    this.modelManifest = readQualifiedManifest(context);
     // 2. Load the ONNX Runtime binding from the leased version root.
-    try {
-      this.runtime = loadOnnxRuntimeFromRoot(
-        context.runtimeRoot,
-        context.runtimeVersion
-      );
-    } catch (error) {
-      if (error instanceof OnnxRuntimeLoadError) {
-        throw new GroundingAdapterError({
-          code: "backend_unavailable",
-          message: `ONNX Runtime unavailable (${error.code})`,
-        });
-      }
-      throw error;
-    }
+    const runtime = loadRuntimeBinding(context);
+    this.runtime = runtime;
+    // 3. Open sessions per provider, preferring the first that initializes;
+    //    a GPU provider failure falls back to CPU (§5.5). ProviderSessionSet
+    //    releases the decoder when the pointer session fails, so a fallback
+    //    never leaks a half-created provider (B08). The provider never
+    //    changes mid-session: `ground` runs on the one chosen here.
+    return this.openFirstProvider(context, runtime, startedAt);
+  }
 
-    // 3. Create sessions, preferring the first provider that initializes;
-    //    a GPU provider failure falls back to CPU (§5.5). A provider never
-    //    changes mid-session: `ground` runs on the provider chosen here.
-    const providers = [...context.preferredProviders, "cpu"];
-    let lastError: unknown = null;
-    for (const provider of providers) {
+  private async openFirstProvider(
+    context: AdapterLoadContext,
+    runtime: LoadedOnnxRuntime,
+    startedAt: number
+  ): Promise<AdapterLoadResult> {
+    let lastError: GroundingAdapterError | null = null;
+    for (const provider of orderedProviders(context.preferredProviders)) {
       try {
-        const decoder = await this.runtime.binding.InferenceSession.create(
-          join(context.modelRoot, "graph/decoder.onnx"),
-          { executionProviders: [provider] }
-        );
-        const pointer = await this.runtime.binding.InferenceSession.create(
-          join(context.modelRoot, "graph/pointer_head.onnx"),
-          { executionProviders: [provider] }
-        );
-        this.sessions = { decoder, pointer };
+        this.sessionSet = await ProviderSessionSet.create({
+          provider,
+          openDecoder: () =>
+            runtime.binding.InferenceSession.create(
+              join(context.modelRoot, "graph/decoder.onnx"),
+              { executionProviders: [provider] }
+            ),
+          openPointer: () =>
+            runtime.binding.InferenceSession.create(
+              join(context.modelRoot, "graph/pointer_head.onnx"),
+              { executionProviders: [provider] }
+            ),
+        });
         this.provider = provider;
         return {
           provider,
-          availableProviders: this.runtime.availableProviders,
+          availableProviders: runtime.availableProviders,
           loadMs: Date.now() - startedAt,
-          memoryEstimateBytes: 0,
+          memoryEstimateBytes: estimateGraphBytes(context.modelRoot),
         };
       } catch (error) {
+        if (!(error instanceof GroundingAdapterError)) {
+          throw error;
+        }
         lastError = error;
+        this.sessionSet = null;
       }
     }
     throw new GroundingAdapterError({
       code: "backend_unavailable",
-      message: `no execution provider initialized: ${
-        lastError instanceof Error ? lastError.message : String(lastError)
-      }`,
+      message: `no execution provider initialized: ${lastError?.adapterError.message ?? "unknown"}`,
     });
   }
 
   async ground(request: AdapterGroundRequest): Promise<AdapterGroundResult> {
-    if (!this.sessions || !this.loadContext) {
+    if (!this.sessionSet || !this.loadContext) {
       throw new GroundingAdapterError({
         code: "model_not_ready",
         message: "GUI-Actor adapter is not loaded",
       });
     }
     validateGroundRequest(request, this.capabilities);
-    const preprocessStarted = Date.now();
 
     const crop = request.crop ?? {
       x: 0,
@@ -200,53 +175,44 @@ export class GuiActorOnnxAdapter implements GroundingModelAdapter {
       width: request.imageWidth,
       height: request.imageHeight,
     };
-    const transform = buildPreprocessingTransform({
-      sourceWidth: crop.width,
-      sourceHeight: crop.height,
-      cropX: crop.x,
-      cropY: crop.y,
-      pixelBudget: request.maxPixels,
-    });
-    const preprocessMs = Date.now() - preprocessStarted;
-
-    const inferenceStarted = Date.now();
-    // One prefill forward pass with the pointer head (§5.2). Feeds follow
-    // the manifest's graph I/O contract; the pixel tensor itself is
-    // produced graph-side from the raw bytes at the recorded input size.
-    let outputs: Record<string, unknown>;
+    // B08: geometry is computed and recorded BEFORE any session runs, and an
+    // unsupported crop/budget combination is a typed request_invalid.
+    let transform;
+    let geometry;
     try {
-      outputs = await this.sessions.pointer.run({
-        [this.modelManifest?.graphInputs?.image ?? "pixel_values"]:
-          request.imageBytes,
-        [this.modelManifest?.graphInputs?.text ?? "input_ids"]:
-          request.targetDescription,
+      transform = buildPreprocessingTransform({
+        sourceWidth: crop.width,
+        sourceHeight: crop.height,
+        cropX: crop.x,
+        cropY: crop.y,
+        pixelBudget: request.maxPixels,
       });
+      geometry = computeTensorGeometry(transform, request.maxPixels);
     } catch (error) {
-      throw new GroundingAdapterError({
-        code: "output_invalid",
-        message: `pointer-head inference failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      });
+      if (error instanceof ComputerUseError) {
+        throw new GroundingAdapterError(
+          { code: "request_invalid", message: error.message },
+          { stage: "preprocess" }
+        );
+      }
+      throw error;
     }
-    const inferenceMs = Date.now() - inferenceStarted;
 
-    const postprocessStarted = Date.now();
-    const candidates = this.decodePointerOutputs(outputs);
-    const { outcome, ranked } = classifyGrounding(candidates, {
-      ambiguityRatio: this.loadContext.calibration.ambiguityRatio,
-      absenceThreshold: this.loadContext.calibration.absenceThreshold,
-    });
-    const postprocessMs = Date.now() - postprocessStarted;
-
-    const result: AdapterGroundResult = {
-      candidates: ranked,
-      transform,
-      outcome,
-      timings: { preprocessMs, inferenceMs, postprocessMs },
-    };
-    validateGroundResult(result);
-    return result;
+    // B08: the pinned export's image decode → crop/resize → normalize →
+    // patchify → tokenize/chat-template → vision encoder → decoder → pointer
+    // pipeline is NOT implemented in this adapter yet (it requires the pinned
+    // export and real weights, T06). Rather than send raw image bytes and
+    // target text to the pointer session — which produces meaningless
+    // activations — fail closed with an explicit typed error carrying the
+    // actual tensor geometry. No speculative inference on unqualified inputs.
+    throw new GroundingAdapterError(
+      {
+        code: "model_not_ready",
+        message:
+          "GUI-Actor pipeline stage not implemented for this export: image_decode..pointer_head (T06)",
+      },
+      { stage: "image_decode", tensorGeometry: geometry }
+    );
   }
 
   cancel(_requestKey: string): void {
@@ -256,12 +222,11 @@ export class GuiActorOnnxAdapter implements GroundingModelAdapter {
   }
 
   async unload(): Promise<void> {
-    const sessions = this.sessions;
-    this.sessions = null;
+    const sessionSet = this.sessionSet;
+    this.sessionSet = null;
     this.runtime = null;
-    if (sessions) {
-      await sessions.decoder.release().catch(() => undefined);
-      await sessions.pointer.release().catch(() => undefined);
+    if (sessionSet) {
+      await sessionSet.release();
     }
   }
 
@@ -274,10 +239,14 @@ export class GuiActorOnnxAdapter implements GroundingModelAdapter {
       runtimeVersion: this.loadContext?.runtimeVersion ?? "0",
       preprocessingRevision: GUI_ACTOR_PREPROCESSING_REVISION,
       decodingRevision: GUI_ACTOR_DECODING_REVISION,
-      calibrationRevision: calibrationRevisionOf({
-        ambiguityRatio: this.loadContext?.calibration.ambiguityRatio ?? 0.85,
-        absenceThreshold: this.loadContext?.calibration.absenceThreshold ?? 0.2,
-      }),
+      // Audit R06: repeat the manifest's qualified calibration revision when
+      // the document declared one; otherwise derive it from the thresholds.
+      calibrationRevision:
+        this.modelManifest?.calibrationRevision ??
+        calibrationRevisionOf({
+          ambiguityRatio: this.loadContext?.calibration.ambiguityRatio ?? 0.85,
+          absenceThreshold: this.loadContext?.calibration.absenceThreshold ?? 0.2,
+        }),
       executionProvider: provider,
     };
   }
@@ -286,116 +255,51 @@ export class GuiActorOnnxAdapter implements GroundingModelAdapter {
   get activeProvider(): string {
     return this.provider;
   }
-
-  /**
-   * Decode pointer-head outputs into candidates from DETECTED PEAKS
-   * (audit F11): never a whole-grid centroid and never a manufactured
-   * runner-up. The top local maxima become candidates with their real
-   * activation values; an (optional) second separated peak carries its own
-   * score so the calibrated ambiguity check (§5.7) can classify two
-   * equally strong controls as `target_ambiguous`. A zero/negative signal
-   * grid decodes to a zero-score top candidate, which the absence
-   * threshold turns into `target_not_found` — no artificial 0.5 fallback.
-   */
-  private decodePointerOutputs(
-    outputs: Record<string, unknown>
-  ): GroundingCandidate[] {
-    const pointerKey = this.modelManifest?.pointerOutput ?? "pointer";
-    const tensor = outputs[pointerKey];
-    if (!tensor || typeof tensor !== "object") {
-      throw new GroundingAdapterError({
-        code: "output_invalid",
-        message: "pointer output tensor missing",
-      });
-    }
-    const record = tensor as { data?: ArrayLike<number>; dims?: readonly number[] };
-    const data = record.data;
-    const dims = record.dims;
-    if (!data || !dims || dims.length !== 2) {
-      throw new GroundingAdapterError({
-        code: "output_invalid",
-        message: "pointer tensor must be a 2-D activation grid",
-      });
-    }
-    const [gridH, gridW] = dims as [number, number];
-    if (!Number.isFinite(gridH) || !Number.isFinite(gridW) || gridH <= 0 || gridW <= 0) {
-      throw new GroundingAdapterError({
-        code: "output_invalid",
-        message: "pointer tensor dimensions must be finite and positive",
-      });
-    }
-    // Collect cells with positive signal.
-    const cells: Array<{ x: number; y: number; value: number }> = [];
-    let max = -Infinity;
-    for (let y = 0; y < gridH; y++) {
-      for (let x = 0; x < gridW; x++) {
-        const raw = Number(data[y * gridW + x]);
-        if (!Number.isFinite(raw)) {
-          throw new GroundingAdapterError({
-            code: "output_invalid",
-            message: "pointer activation grid carries a non-finite value",
-          });
-        }
-        if (raw > 0) cells.push({ x, y, value: raw });
-        if (raw > max) max = raw;
-      }
-    }
-    if (cells.length === 0 || !Number.isFinite(max) || max <= 0) {
-      // No positive signal at all: the absence threshold classifies this
-      // as target_not_found — a typed outcome, never an invented peak.
-      return [{ nx: 0.5, ny: 0.5, score: 0 }];
-    }
-    // Local-maximum peaks (strictly greater than 4-neighbours).
-    const at = (x: number, y: number): number =>
-      x < 0 || y < 0 || x >= gridW || y >= gridH
-        ? 0
-        : Number(data[y * gridW + x]) || 0;
-    const peaks = cells
-      .filter(
-        (c) =>
-          c.value >= at(c.x - 1, c.y) &&
-          c.value >= at(c.x + 1, c.y) &&
-          c.value >= at(c.x, c.y - 1) &&
-          c.value >= at(c.x, c.y + 1)
-      )
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 4); // candidate cap; classifyGrounding keeps the meaning
-    const top = peaks[0];
-    const candidates: GroundingCandidate[] = [
-      {
-        nx: (top.x + 0.5) / gridW,
-        ny: (top.y + 0.5) / gridH,
-        score: normalizeScore(top.value, max),
-        regionWidthNormalized: 1 / gridW,
-        regionHeightNormalized: 1 / gridH,
-      },
-    ];
-    // Real competing peaks only: separated from the top peak and carrying
-    // their own activation (audit F11 — no fabricated half-score runner-up).
-    for (const peak of peaks.slice(1)) {
-      const separated =
-        Math.abs(peak.x - top.x) > 1 || Math.abs(peak.y - top.y) > 1;
-      if (separated) {
-        candidates.push({
-          nx: (peak.x + 0.5) / gridW,
-          ny: (peak.y + 0.5) / gridH,
-          score: normalizeScore(peak.value, max),
-          regionWidthNormalized: 1 / gridW,
-          regionHeightNormalized: 1 / gridH,
-        });
-        break; // one runner-up is enough for the ambiguity classification
-      }
-    }
-    return candidates;
-  }
 }
 
 /**
- * Normalize a raw activation against the grid maximum into a bounded
- * relative score in [0,1] (scores are ranking metadata, never calibrated
- * probabilities — §5.7).
+ * Every shipped file must exist, and the canonical `manifest.json` must be the
+ * validated document bound to the request's identity and calibration (§5.3, R06).
  */
-function normalizeScore(value: number, max: number): number {
-  const normalized = max > 0 ? value / max : 0;
-  return Number(Math.min(1, Math.max(0, normalized)).toFixed(6));
+function readQualifiedManifest(context: AdapterLoadContext): GroundingModelManifest {
+  for (const file of REQUIRED_MODEL_FILES) {
+    if (!existsSync(join(context.modelRoot, file))) {
+      throw new GroundingAdapterError({ code: "model_not_ready", message: `model package file missing: ${file}` });
+    }
+  }
+  const manifest = readGuiActorModelManifest(context.modelRoot, context.modelIdentity);
+  if (context.modelIdentity) {
+    const requestCalibration = calibrationRevisionOf(context.calibration);
+    if (requestCalibration !== context.modelIdentity.calibrationRevision) {
+      throw new GroundingAdapterError({
+        code: "model_not_ready",
+        message: `load request calibration "${requestCalibration}" is not the manifest's qualified "${context.modelIdentity.calibrationRevision}"`,
+      });
+    }
+  }
+  return manifest;
+}
+
+function loadRuntimeBinding(context: AdapterLoadContext): LoadedOnnxRuntime {
+  try {
+    return loadOnnxRuntimeFromRoot(context.runtimeRoot, context.runtimeVersion);
+  } catch (error) {
+    if (error instanceof OnnxRuntimeLoadError) {
+      throw new GroundingAdapterError({ code: "backend_unavailable", message: `ONNX Runtime unavailable (${error.code})` });
+    }
+    throw error;
+  }
+}
+
+/** Preferred providers first, CPU always last as the fallback, deduplicated. */
+function orderedProviders(preferred: readonly string[]): string[] {
+  return [...new Set([...preferred, "cpu"])];
+}
+
+/** Weights bytes on disk for the graphs this adapter opens (B08 evidence). */
+function estimateGraphBytes(modelRoot: string): number {
+  return SESSION_GRAPHS.reduce(
+    (total, graph) => total + statSync(join(modelRoot, graph)).size,
+    0
+  );
 }

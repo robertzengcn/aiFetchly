@@ -91,6 +91,7 @@ interface FakeSetup {
   module: LocalAiRuntimeModule;
   state: LocalAiRuntimeStateStore;
   paths: LocalAiRuntimePathService;
+  coordinator: LocalAiRuntimeOperationCoordinator;
   setCatalogVersion: (version: string) => void;
   setHealthOk: (ok: boolean) => void;
   progress: LocalAiRuntimeDownloadProgress[];
@@ -173,6 +174,7 @@ function setup(initialVersion = "1.0.0"): FakeSetup {
     module,
     state,
     paths,
+    coordinator,
     setCatalogVersion: (v) => (catalogVersion = v),
     setHealthOk: (ok) => (healthOk = ok),
     progress,
@@ -366,5 +368,146 @@ describe("LocalAiRuntimeModule update/repair/remove", () => {
     env.module
       .getOperationCoordinator()
       .releaseVersionLease("voice-sherpa", "1.0.0");
+  });
+});
+
+async function installVersion(env: FakeSetup, version: string): Promise<void> {
+  env.setCatalogVersion(version);
+  const offer = await env.module.prepareInstall("voice-sherpa");
+  const result = await env.module.install({
+    operationId: offer.operationId,
+    runtimeId: "voice-sherpa",
+    expectedRuntimeVersion: offer.runtimeVersion,
+    consentToken: offer.consentToken,
+  });
+  expect(result.activated).toBe(true);
+}
+
+async function deferUpdate(env: FakeSetup): Promise<void> {
+  env.coordinator.acquireVersionLease("voice-sherpa", "1.0.0");
+  env.setCatalogVersion("2.0.0");
+  const offer = await env.module.prepareInstall("voice-sherpa");
+  const result = await env.module.install({
+    operationId: offer.operationId,
+    runtimeId: "voice-sherpa",
+    expectedRuntimeVersion: offer.runtimeVersion,
+    consentToken: offer.consentToken,
+  });
+  expect(result.activated).toBe(false);
+}
+
+describe("D07: native activation defers while the current version is in use", () => {
+  test("the reproduced defect: an update under a live lease on the CURRENT version is deferred, then commits when the lease releases", async () => {
+    const env = setup("1.0.0");
+    await installVersion(env, "1.0.0");
+    await deferUpdate(env);
+    // The running consumer keeps its version; the intent is durable.
+    expect((await env.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("1.0.0");
+    expect(await env.state.readPendingActivation("voice-sherpa")).toMatchObject({
+      runtimeVersion: "2.0.0",
+      packageSha256: "a".repeat(64),
+    });
+    const { runtimeDir } = env.paths.getRuntimePaths("voice-sherpa", "2.0.0");
+    expect(fs.existsSync(path.join(runtimeDir, ".pending-2.0.0", "manifest.json"))).toBe(true);
+    // The last lease releases: the swap commits and the record clears.
+    env.coordinator.releaseVersionLease("voice-sherpa", "1.0.0");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await env.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("2.0.0");
+    expect((await env.state.readActive("voice-sherpa"))?.previousVersion).toBe("1.0.0");
+    expect(await env.state.readPendingActivation("voice-sherpa")).toBeNull();
+    const { versionRoot } = env.paths.getRuntimePaths("voice-sherpa", "2.0.0");
+    expect(fs.existsSync(path.join(versionRoot, "manifest.json"))).toBe(true);
+  });
+
+  test("a failed health re-check at commit keeps the previous version and clears the intent", async () => {
+    const env = setup("1.0.0");
+    await installVersion(env, "1.0.0");
+    await deferUpdate(env);
+    env.setHealthOk(false);
+    env.coordinator.releaseVersionLease("voice-sherpa", "1.0.0");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await env.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("1.0.0");
+    expect(await env.state.readPendingActivation("voice-sherpa")).toBeNull();
+    const { versionRoot } = env.paths.getRuntimePaths("voice-sherpa", "2.0.0");
+    expect(fs.existsSync(versionRoot)).toBe(false);
+  });
+
+  test("a restart completes the deferred native swap from the durable record", async () => {
+    const env = setup("1.0.0");
+    await installVersion(env, "1.0.0");
+    await deferUpdate(env);
+    // The in-memory deferred callback is gone after a restart; only the
+    // durable record and the pending bytes remain.
+    const restarted = setup("2.0.0");
+    await restarted.module.reconcilePendingActivations();
+    expect((await restarted.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("2.0.0");
+    expect(await restarted.state.readPendingActivation("voice-sherpa")).toBeNull();
+    const { versionRoot } = restarted.paths.getRuntimePaths("voice-sherpa", "2.0.0");
+    expect(fs.existsSync(path.join(versionRoot, "manifest.json"))).toBe(true);
+  });
+
+  test("reconciliation waits while the current version is still leased", async () => {
+    const env = setup("1.0.0");
+    await installVersion(env, "1.0.0");
+    await deferUpdate(env);
+    const restarted = setup("2.0.0");
+    restarted.coordinator.acquireVersionLease("voice-sherpa", "1.0.0");
+    await restarted.module.reconcilePendingActivations();
+    expect((await restarted.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("1.0.0");
+    expect(await restarted.state.readPendingActivation("voice-sherpa")).not.toBeNull();
+    restarted.coordinator.releaseVersionLease("voice-sherpa", "1.0.0");
+    await restarted.module.reconcilePendingActivations();
+    expect((await restarted.state.readActive("voice-sherpa"))?.runtimeVersion).toBe("2.0.0");
+  });
+});
+
+describe("T06/D07: vision resource leases", () => {
+  test("leases the model and its runtime through the coordinator and releases them", async () : Promise<void> => {
+    const paths = new LocalAiRuntimePathService(tmpRoot);
+    const state = new LocalAiRuntimeStateStore(paths);
+    const coordinator = new LocalAiRuntimeOperationCoordinator();
+    const module = new LocalAiRuntimeModule({
+      paths,
+      state,
+      catalog: {} as never,
+      compatibility: {} as never,
+      download: {} as never,
+      // Both resources resolve as installed at known versions.
+      resolver: {
+        resolve: async (id: string) =>
+          id === "grounding-onnxruntime" ? { runtimeVersion: "1.2.0" } : { runtimeVersion: "0.9.0" },
+      } as never,
+      coordinator,
+      health: {} as never,
+      target: TARGET,
+      publishProgress: (): void => undefined,
+    });
+    const lease = await module.acquireVisionLease({ sessionId: "cus_1", modelRuntimeId: "grounding-model-gui-actor-2b-int4" });
+    expect(lease).toEqual({ modelVersion: "0.9.0", runtimeId: "grounding-onnxruntime", runtimeVersion: "1.2.0" });
+    expect(coordinator.isVersionLeased("grounding-model-gui-actor-2b-int4", "0.9.0")).toBe(true);
+    expect(coordinator.isVersionLeased("grounding-onnxruntime", "1.2.0")).toBe(true);
+    module.releaseVisionLease("cus_1");
+    expect(coordinator.isVersionLeased("grounding-model-gui-actor-2b-int4", "0.9.0")).toBe(false);
+    expect(coordinator.isVersionLeased("grounding-onnxruntime", "1.2.0")).toBe(false);
+    module.releaseVisionLease("cus_1"); // idempotent
+  });
+
+  test("a missing model or runtime leases nothing", async () : Promise<void> => {
+    const paths = new LocalAiRuntimePathService(tmpRoot);
+    const coordinator = new LocalAiRuntimeOperationCoordinator();
+    const module = new LocalAiRuntimeModule({
+      paths,
+      state: new LocalAiRuntimeStateStore(paths),
+      catalog: {} as never,
+      compatibility: {} as never,
+      download: {} as never,
+      resolver: { resolve: async () => null } as never,
+      coordinator,
+      health: {} as never,
+      target: TARGET,
+      publishProgress: (): void => undefined,
+    });
+    expect(await module.acquireVisionLease({ sessionId: "cus_1", modelRuntimeId: "grounding-model-gui-actor-2b-int4" })).toBeNull();
+    expect(coordinator.versionLeaseCount("grounding-onnxruntime", "1.2.0")).toBe(0);
   });
 });

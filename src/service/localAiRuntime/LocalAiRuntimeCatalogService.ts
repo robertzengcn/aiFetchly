@@ -9,9 +9,10 @@
 import {
   LocalAiRuntimeError,
   type LocalAiRuntimeCatalog,
+  type LocalAiRuntimeCatalogV2,
   type RuntimeCatalogSourceConfig,
 } from "@/entityTypes/localAiRuntimeTypes";
-import { localAiRuntimeCatalogSchema } from "@/schemas/localAiRuntime";
+import { localAiRuntimeCatalogSchema, parseLocalAiRuntimeCatalogV2 } from "@/schemas/localAiRuntime";
 import type { LocalAiRuntimeStateStore, CatalogCacheMeta } from "./LocalAiRuntimeStateStore";
 import {
   RUNTIME_CATALOG_MAX_BYTES,
@@ -27,11 +28,69 @@ export interface CatalogServiceOptions {
 }
 
 export class LocalAiRuntimeCatalogService {
+  /** T07: in-memory v2 cache (install sets are infrequent; no disk cache). */
+  private v2Cache: { fetchedAt: number; catalog: LocalAiRuntimeCatalogV2 } | null = null;
+
   constructor(
     private readonly source: RuntimeCatalogSourceConfig,
     private readonly state: LocalAiRuntimeStateStore,
     private readonly options: CatalogServiceOptions = {},
   ) {}
+
+  /**
+   * Catalog v2 (computer-use design §7.3): native ONNX runtime + grounding
+   * model entries. Same HTTPS/host/size policy as v1, validated through the
+   * pinned v2 parser, cached in memory for the source TTL. A v1 document at
+   * the v2 URL is rejected — there is no silent fallback.
+   */
+  async getCatalogV2(): Promise<LocalAiRuntimeCatalogV2> {
+    const url = this.source.catalogV2Url;
+    if (!url) {
+      throw new LocalAiRuntimeError(
+        "runtime_catalog_unavailable",
+        "No v2 catalog is configured for this build."
+      );
+    }
+    const ttl = this.source.cacheTtlMs || RUNTIME_CATALOG_CACHE_TTL_MS;
+    if (this.v2Cache && Date.now() - this.v2Cache.fetchedAt < ttl) {
+      return this.v2Cache.catalog;
+    }
+    const enforceHttps = this.options.enforceHttps ?? true;
+    this.validateSourceUrl(url, enforceHttps);
+    const timeoutMs = this.options.timeoutMs ?? RUNTIME_CATALOG_TIMEOUT_MS;
+    const fetchImpl = this.options.fetchImpl ?? fetch;
+
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: "follow",
+      });
+    } catch (error) {
+      throw new LocalAiRuntimeError(
+        "runtime_catalog_unavailable",
+        `Catalog v2 fetch failed: ${(error as Error).message}`,
+      );
+    }
+    if (!res.ok) {
+      throw new LocalAiRuntimeError(
+        "runtime_catalog_unavailable",
+        `Catalog v2 fetch failed with HTTP ${res.status}.`,
+      );
+    }
+    const text = await this.readBoundedText(res);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new LocalAiRuntimeError("runtime_catalog_invalid", "Catalog v2 response is not valid JSON.");
+    }
+    const catalog = parseLocalAiRuntimeCatalogV2(parsed).catalog;
+    this.v2Cache = { fetchedAt: Date.now(), catalog };
+    return catalog;
+  }
 
   async getCatalog(forceRefresh = false): Promise<LocalAiRuntimeCatalog> {
     const now = Date.now();
@@ -49,7 +108,7 @@ export class LocalAiRuntimeCatalogService {
     if (meta?.lastModified) headers["If-Modified-Since"] = meta.lastModified;
 
     const enforceHttps = this.options.enforceHttps ?? true;
-    this.validateSourceUrl(enforceHttps);
+    this.validateSourceUrl(this.source.catalogUrl, enforceHttps);
 
     const timeoutMs = this.options.timeoutMs ?? RUNTIME_CATALOG_TIMEOUT_MS;
     const fetchImpl = this.options.fetchImpl ?? fetch;
@@ -146,10 +205,10 @@ export class LocalAiRuntimeCatalogService {
     return new TextDecoder().decode(merged);
   }
 
-  private validateSourceUrl(enforceHttps: boolean): void {
+  private validateSourceUrl(sourceUrl: string, enforceHttps: boolean): void {
     let parsed: URL;
     try {
-      parsed = new URL(this.source.catalogUrl);
+      parsed = new URL(sourceUrl);
     } catch {
       throw new LocalAiRuntimeError("runtime_catalog_invalid", "Invalid catalog URL.");
     }

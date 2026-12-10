@@ -15,9 +15,14 @@
  */
 import {
   GroundingAdapterError,
+  validateGroundRequest,
   type GroundingModelAdapter,
 } from "@/childprocess/computer-use/grounding/GroundingModelAdapter";
 import { createAdapter } from "@/childprocess/computer-use/grounding/GroundingAdapterRegistry";
+import {
+  validateLoadedReply,
+  validateResultReply,
+} from "@/childprocess/computer-use/grounding/GroundingReplyValidation";
 import type {
   GroundingResult,
   GroundingWorkerErrorCode,
@@ -84,10 +89,22 @@ export class GroundingWorkerServer {
         modelVersion: payload.modelVersion,
         preferredProviders: payload.preferredProviders,
         calibration: payload.calibration,
+        // Audit R06: the validated identity binds the on-disk manifest and the
+        // calibration to what the host qualified.
+        ...(payload.modelIdentity ? { modelIdentity: payload.modelIdentity } : {}),
       });
       this.adapter = adapter;
       this.loadedProvider = loadResult.provider;
-      this.send({ type: "loaded", payload: { ...loadResult, adapterId: payload.adapterId } });
+      // B09: the loaded reply carries the adapter's full identity so the host
+      // can bind every later result to this exact model/processing/provider
+      // tuple; the outbound shape is validated before it leaves the worker.
+      const loaded = {
+        ...loadResult,
+        adapterId: payload.adapterId,
+        identity: adapter.identity(loadResult.provider),
+      };
+      validateLoadedReply(loaded);
+      this.send({ type: "loaded", payload: loaded });
     } catch (error) {
       this.send({
         type: "error",
@@ -126,6 +143,9 @@ export class GroundingWorkerServer {
     }
     this.inFlight = payload.requestKey;
     try {
+      // B09: the worker boundary re-checks the request (image byte/dimension
+      // limits, crop geometry) before any adapter code runs.
+      validateGroundRequest(payload, this.adapter.capabilities);
       const result = await this.adapter.ground(payload);
       if (this.inFlight !== payload.requestKey) {
         return; // superseded — drop the result
@@ -142,6 +162,8 @@ export class GroundingWorkerServer {
         timings: result.timings,
         outcome: result.outcome,
       };
+      // B09: nothing malformed ever leaves the worker.
+      validateResultReply(groundingResult, { identity, provider: this.loadedProvider });
       this.send({ type: "result", payload: groundingResult });
     } catch (error) {
       // Audit F09: only clear the busy slot for THIS request's failure; a

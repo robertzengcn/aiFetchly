@@ -10,12 +10,14 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type {
-  LocalAiRuntimeId,
-  LocalAiRuntimePackageManifest,
-  LocalAiRuntimeState,
-  LocalAiRuntimeTarget,
-  ResolvedLocalAiRuntime,
+import {
+  LOCAL_AI_MODEL_RUNTIME_IDS,
+  type LocalAiRuntimeId,
+  type LocalAiRuntimePackageManifest,
+  type LocalAiRuntimeState,
+  type LocalAiRuntimeTarget,
+  type InstalledGroundingModelManifest,
+  type ResolvedLocalAiRuntime,
 } from "@/entityTypes/localAiRuntimeTypes";
 import type { LocalAiRuntimePathService } from "./LocalAiRuntimePathService";
 import type { LocalAiRuntimeStateStore } from "./LocalAiRuntimeStateStore";
@@ -29,10 +31,17 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+function isModelRuntime(runtimeId: LocalAiRuntimeId): boolean {
+  return (LOCAL_AI_MODEL_RUNTIME_IDS as readonly string[]).includes(runtimeId);
+}
+
 export interface RuntimeDiagnosis {
   state: LocalAiRuntimeState;
   installedVersion?: string;
+  /** Native runtime record (native ids only). */
   manifest?: LocalAiRuntimePackageManifest;
+  /** Grounding model record (model ids only, audit B05). */
+  modelManifest?: InstalledGroundingModelManifest;
 }
 
 export class LocalAiRuntimeResolver {
@@ -51,6 +60,36 @@ export class LocalAiRuntimeResolver {
   async diagnose(runtimeId: LocalAiRuntimeId): Promise<RuntimeDiagnosis> {
     const active = await this.state.readActive(runtimeId);
     if (!active) return { state: "not_installed" };
+
+    // Audit B05: a grounding model has no platform/ABI; its readiness is its
+    // own manifest plus every file of its set existing under the version root.
+    if (isModelRuntime(runtimeId)) {
+      const modelManifest = await this.state.readModelManifest(
+        runtimeId,
+        active.runtimeVersion
+      );
+      if (!modelManifest) {
+        return { state: "corrupted", installedVersion: active.runtimeVersion };
+      }
+      const { versionRoot } = this.paths.getRuntimePaths(
+        runtimeId,
+        active.runtimeVersion
+      );
+      // Audit R07: readiness is measured, not assumed. A file that is
+      // present but truncated (a crash mid-write, a partial copy) is corrupted.
+      if (!(await this.modelFilesMatch(versionRoot, modelManifest.files))) {
+        return {
+          state: "corrupted",
+          installedVersion: active.runtimeVersion,
+          modelManifest,
+        };
+      }
+      return {
+        state: "ready",
+        installedVersion: active.runtimeVersion,
+        modelManifest,
+      };
+    }
 
     const manifest = await this.state.readPackageManifest(
       runtimeId,
@@ -98,31 +137,45 @@ export class LocalAiRuntimeResolver {
   ): Promise<ResolvedLocalAiRuntime | null> {
     const active = await this.state.readActive(runtimeId);
     if (!active) return null;
-
-    const manifest = await this.state.readPackageManifest(
-      runtimeId,
-      active.runtimeVersion
-    );
-    if (!manifest) return null;
-
-    // Target compatibility: the installed native runtime must match this process.
-    if (manifest.platform !== this.target.platform) return null;
-    if (manifest.arch !== this.target.arch) return null;
-    if (manifest.nodeModuleAbi !== this.target.nodeModuleAbi) return null;
-
-    const { versionRoot } = this.paths.getRuntimePaths(
-      runtimeId,
-      active.runtimeVersion
-    );
-
-    for (const requiredFile of manifest.requiredFiles) {
-      const present = await pathExists(path.join(versionRoot, requiredFile));
-      if (!present) return null;
+    // Audit B05: model ids resolve through their own manifest and file set.
+    if (isModelRuntime(runtimeId)) {
+      return this.resolveModel(runtimeId, active.runtimeVersion);
     }
+    return this.resolveNative(runtimeId, active.runtimeVersion);
+  }
 
+  private async resolveModel(
+    runtimeId: LocalAiRuntimeId,
+    version: string
+  ): Promise<ResolvedLocalAiRuntime | null> {
+    const modelManifest = await this.state.readModelManifest(runtimeId, version);
+    if (!modelManifest) return null;
+    const { versionRoot } = this.paths.getRuntimePaths(runtimeId, version);
+    // Audit R07: a truncated file is never "ready"; measure the byte length of
+    // every file of the set (hashing stays on the install path).
+    if (!(await this.modelFilesMatch(versionRoot, modelManifest.files))) return null;
+    return { runtimeId, runtimeVersion: version, runtimeRoot: versionRoot, modelManifest };
+  }
+
+  private async resolveNative(
+    runtimeId: LocalAiRuntimeId,
+    version: string
+  ): Promise<ResolvedLocalAiRuntime | null> {
+    const manifest = await this.state.readPackageManifest(runtimeId, version);
+    if (!manifest) return null;
+    // Target compatibility: the installed native runtime must match this process.
+    if (!this.targetCompatible(manifest)) return null;
+    const { versionRoot } = this.paths.getRuntimePaths(runtimeId, version);
+    if (!(await this.allFilesPresent(versionRoot, manifest.requiredFiles))) return null;
+    // Audit R07: a native runtime that declares an entryModule is loaded via
+    // its package.json; without that file it cannot load, so it is not
+    // resolvable — the model probe must fail closed, not proceed.
+    if (manifest.entryModule && !(await pathExists(path.join(versionRoot, "package.json")))) {
+      return null;
+    }
     return {
       runtimeId,
-      runtimeVersion: active.runtimeVersion,
+      runtimeVersion: version,
       runtimeRoot: versionRoot,
       manifest,
       entryPath: manifest.entryPoint
@@ -132,5 +185,35 @@ export class LocalAiRuntimeResolver {
         ? path.join(versionRoot, "package.json")
         : undefined,
     };
+  }
+
+  private targetCompatible(manifest: LocalAiRuntimePackageManifest): boolean {
+    return (
+      manifest.platform === this.target.platform &&
+      manifest.arch === this.target.arch &&
+      manifest.nodeModuleAbi === this.target.nodeModuleAbi
+    );
+  }
+
+  private async allFilesPresent(root: string, files: readonly string[]): Promise<boolean> {
+    for (const file of files) {
+      if (!(await pathExists(path.join(root, file)))) return false;
+    }
+    return true;
+  }
+
+  /** Every file of a grounding model set exists with exactly its recorded size. */
+  private async modelFilesMatch(
+    root: string,
+    files: readonly { path: string; sizeBytes: number }[]
+  ): Promise<boolean> {
+    for (const file of files) {
+      const size = await fs.stat(path.join(root, file.path)).then(
+        (stat) => stat.size,
+        () => null
+      );
+      if (size === null || size !== file.sizeBytes) return false;
+    }
+    return true;
   }
 }

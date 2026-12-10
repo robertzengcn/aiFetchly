@@ -32,6 +32,8 @@ export class LocalAiRuntimeOperationCoordinator {
   private readonly versionLeases = new Map<string, number>();
   /** Deferred activations waiting for the current version's leases to drop. */
   private readonly pendingActivations = new Map<LocalAiRuntimeId, PendingActivation>();
+  /** Deferred commits currently running (so reconcile can await them). */
+  private readonly runningActivations = new Map<LocalAiRuntimeId, Promise<void>>();
 
   /** Acquire the operation lock for a runtime. Throws `runtime_busy` if held. */
   acquire(
@@ -76,6 +78,9 @@ export class LocalAiRuntimeOperationCoordinator {
     for (const [runtimeId, lease] of this.operations) {
       if (lease.operationId === operationId) {
         this.operations.delete(runtimeId);
+        // A deferred commit that was waiting on the lock can now run. Fire and
+        // forget; waitForPendingActivation() observes it.
+        void this.runPendingActivation(runtimeId);
         return;
       }
     }
@@ -136,24 +141,59 @@ export class LocalAiRuntimeOperationCoordinator {
     return this.pendingActivations.has(runtimeId);
   }
 
+  /** Drop a deferred activation without running it (removal/reconcile). */
+  clearPendingActivation(runtimeId: LocalAiRuntimeId): void {
+    this.pendingActivations.delete(runtimeId);
+  }
+
+  /** Await a deferred commit that is already in flight, if any. */
+  async waitForPendingActivation(runtimeId: LocalAiRuntimeId): Promise<void> {
+    const running = this.runningActivations.get(runtimeId);
+    if (running) await running.catch(() => undefined);
+  }
+
   /** Run the pending activation when the runtime's versions are unleased. */
   private async runPendingActivation(
     runtimeId: LocalAiRuntimeId
   ): Promise<void> {
+    const inFlight = this.runningActivations.get(runtimeId);
+    if (inFlight) return inFlight;
     const pending = this.pendingActivations.get(runtimeId);
     if (!pending) return;
     if (this.anyVersionLeased(runtimeId)) return;
-    this.pendingActivations.delete(runtimeId);
+    // Audit R07: a deferred commit is a runtime operation and must never
+    // bypass the per-runtime operation lock.
+    if (this.operations.has(runtimeId)) return;
+
+    const run = (async (): Promise<void> => {
+      try {
+        this.acquire(runtimeId, `deferred-activation:${runtimeId}`);
+      } catch {
+        // Lost the race for the lock: keep the pending activation for later.
+        return;
+      }
+      this.pendingActivations.delete(runtimeId);
+      try {
+        await pending.apply();
+      } catch (error) {
+        // A failed deferred activation keeps the previous working version
+        // (safe default), but it must be visible: the prepared update silently
+        // never lands otherwise.
+        log.warn(
+          `[local-ai-runtime] deferred activation of ${runtimeId}@${pending.version} failed; previous version stays active:`,
+          error instanceof Error ? error.message : String(error)
+        );
+      } finally {
+        // Delete directly (not release()) so the lock release cannot re-enter
+        // this activation from inside the deferred commit.
+        this.operations.delete(runtimeId);
+      }
+    })();
+    this.runningActivations.set(runtimeId, run);
     try {
-      await pending.apply();
-    } catch (error) {
-      // A failed deferred activation keeps the previous working version
-      // (safe default), but it must be visible: the prepared update silently
-      // never lands otherwise.
-      log.warn(
-        `[local-ai-runtime] deferred activation of ${runtimeId}@${pending.version} failed; previous version stays active:`,
-        error instanceof Error ? error.message : String(error)
-      );
+      await run;
+    } finally {
+      this.runningActivations.delete(runtimeId);
     }
   }
 

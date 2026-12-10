@@ -4,7 +4,7 @@ import { registerExtraModulesIpcHandlers } from "@/main-process/communication/ex
 import { registerScheduleIpcHandlers } from "@/main-process/communication/scheduleIpc";
 import SyncMsg from "@/main-process/communication/sync-msg";
 import AsyncMsg from "@/main-process/communication/async-msg";
-import { BrowserWindow } from "electron";
+import { app, BrowserWindow } from "electron";
 import { registerSearchIpcHandlers } from "@/main-process/communication/search-ipc";
 import { registeProxyIpcHandlers } from "@/main-process/communication/proxy-ipc";
 import { registerEmailextractionIpcHandlers } from "@/main-process/communication/emailextraction-ipc";
@@ -57,13 +57,33 @@ import { registerCommunityPluginIpcHandlers } from "@/main-process/communication
 import { registerPluginMarketplaceIpcHandlers } from "@/main-process/communication/plugin-marketplace-ipc";
 import { registerAIUserMemoryIpcHandlers } from "@/main-process/communication/ai-user-memory-ipc";
 import { registerAIWorkspaceIpcHandlers } from "@/main-process/communication/ai-workspace-ipc";
-import { registerLocalAiRuntimeIpcHandlers } from "@/main-process/communication/local-ai-runtime-ipc";
+import {
+  createLocalAiRuntimeModule,
+  registerLocalAiRuntimeIpcHandlers,
+} from "@/main-process/communication/local-ai-runtime-ipc";
 import {
   registerComputerUseIpcHandlers,
   setComputerUseSettingsStore,
 } from "@/main-process/communication/computer-use-ipc";
-import { ComputerUseError } from "@/entityTypes/computerUseTypes";
 import { TokenComputerUseSettingsStore } from "@/service/computerUse/ComputerUseSettingsStore";
+import { createComputerUseComposition } from "@/main-process/communication/computer-use-composition";
+import { createPlannerProviderReader } from "@/service/computerUse/ComputerUsePlannerProvider";
+import {
+  createInstalledBackendResolver,
+  readInstalledBackendInstallation,
+  type InstalledBackendInstallation,
+} from "@/service/computerUse/ComputerUseBackendLaunch";
+import { getSharedMcpSessionPool } from "@/service/MCPToolService";
+import {
+  createComputerUseHistory,
+  createComputerUseHistoryStore,
+  resolveComputerUseHistoryDbPath,
+} from "@/service/computerUse/ComputerUseHistory";
+import { Token } from "@/modules/token";
+import { USERSDBPATH } from "@/config/usersetting";
+import fs from "node:fs/promises";
+import { join } from "node:path";
+import { AIProviderSettingsService } from "@/service/aiProvider/AIProviderSettingsService";
 import { registerAIProviderIpcHandlers } from "@/main-process/communication/ai-provider-ipc";
 import { registerAiChatVoiceIpcHandlers } from "@/main-process/communication/ai-chat-v2-voice-ipc";
 import { registerAIArtifactIpcHandlers } from "@/main-process/communication/ai-artifact-ipc";
@@ -168,36 +188,93 @@ export function registerCommunicationIpcHandlers(
     registerPluginMarketplaceIpcHandlers();
     registerAIUserMemoryIpcHandlers();
     registerAIWorkspaceIpcHandlers(win);
-    registerLocalAiRuntimeIpcHandlers(() => win);
-    registerComputerUseIpcHandlers({
-      // Until a qualified plugin backend ships, sessions fail closed with
-      // the typed `backend_unavailable` instead of "No handler registered"
-      // (review D1-A). Settings/status/readiness are live.
-      listSessions: () => [],
-      startSession: async () => {
-        throw new ComputerUseError(
-          "backend_unavailable",
-          "No qualified desktop backend is installed"
-        );
-      },
-      stopSession: async () => {
-        throw new ComputerUseError("session_invalid", "No session is active");
-      },
-      pauseSession: async () => {
-        throw new ComputerUseError("session_invalid", "No session is active");
-      },
-      resumeSession: async () => {
-        throw new ComputerUseError("session_invalid", "No session is active");
-      },
-      listWindows: async () => [],
-      // Grounding is Windows-only in this release; on other platforms the
-      // components cannot be offered at all (PRD §5.2 platform matrix).
-      groundingReadiness: () =>
-        process.platform === "win32" ? "not_installed" : "unsupported_target",
-    });
+    // One runtime module instance serves both IPC surfaces: Computer Use
+    // derives grounding readiness from its measured statuses (T07).
+    const runtimeModule = createLocalAiRuntimeModule(() => win);
+    registerLocalAiRuntimeIpcHandlers(() => win, () => runtimeModule);
     // Audit A21: writes are persisted through the Token-backed store (validated
     // on write AND on load); readiness is derived, not hardcoded.
-    setComputerUseSettingsStore(new TokenComputerUseSettingsStore());
+    const computerUseSettings = new TokenComputerUseSettingsStore();
+    setComputerUseSettingsStore(computerUseSettings);
+    // T01: the ONE authoritative supervisor with the real lease, target store,
+    // authorization, task authority, stop-hotkey and safety services. Sessions
+    // fail closed with `backend_unavailable` until T02's installed-artifact
+    // resolver returns a qualified plugin backend; list/stop/pause/resume,
+    // windows and readiness are live from the supervisor.
+    // T05: consent binds to the ACTUAL chat provider/model — the configured
+    // local provider, or the hosted provider with the model selected for
+    // screenshots — read on every call so a change invalidates consent.
+    const providerSettings = new AIProviderSettingsService();
+    const plannerProvider = createPlannerProviderReader({
+      getMode: () => providerSettings.getMode(),
+      getLocalProviderConfig: () => providerSettings.getLocalProviderConfig(),
+      getPlannerSettings: () => computerUseSettings.read(),
+    });
+    // T01a: a session backend is launched only from a verified installation
+    // (record written by the installer) through a private pinned stdio session
+    // in the shared MCP pool. No installation → sessions fail closed with
+    // backend_unavailable; the desktop lease is taken before any launch.
+    // Audit R08: the ACTIVE profile database path (USERSDBPATH). Read through
+    // a guarded helper so an unavailable settings store at startup can never
+    // make the composition throw.
+    const activeProfileDbPath = (): string | null => {
+      try {
+        return new Token().getValue(USERSDBPATH);
+      } catch {
+        return null;
+      }
+    };
+    const computerUseDataDir = join(app.getPath("userData"), "computer-use");
+    const readBackendInstallation = () : Promise<{ readonly installation: InstalledBackendInstallation; readonly launchProfile: unknown; } | null> =>
+      readInstalledBackendInstallation({
+        recordPath: join(computerUseDataDir, "backend-installation.json"),
+        readFile: (path) => fs.readFile(path, "utf8"),
+        readLaunchProfile: (runtimeRoot) =>
+          fs.readFile(join(runtimeRoot, "launch-profile.json"), "utf8").then(JSON.parse),
+      });
+    const resolveBackend = createInstalledBackendResolver({
+      pool: getSharedMcpSessionPool(),
+      readInstallation: async () => (await readBackendInstallation())?.installation ?? null,
+      readLaunchProfile: async (installation) =>
+        fs.readFile(join(installation.runtimeRoot, "launch-profile.json"), "utf8").then(JSON.parse),
+    });
+    const computerUse = createComputerUseComposition({
+      runtimeModule,
+      settingsStore: computerUseSettings,
+      plannerProvider,
+      resolveBackend,
+      // T08: sanitized history through the app's database (Models/Entities).
+      // Audit R08: stored in the ACTIVE profile database (USERSDBPATH) — never
+      // the application-level userData directory, which would replace the live
+      // SQLite singleton — and every session stays bound to the profile it
+      // started under.
+      history: createComputerUseHistory({
+        // Audit R08: resolve the ACTIVE profile database path explicitly —
+        // the composition root never derives it from app.getPath("userData").
+        store: createComputerUseHistoryStore({
+          activeDbPath: resolveComputerUseHistoryDbPath({
+            activeDbPath: activeProfileDbPath(),
+            userDataPath: app.getPath("userData"),
+          }),
+          userDataPath: app.getPath("userData"),
+        }),
+        activeProfileId: activeProfileDbPath,
+        onError: (operation, error) =>
+          console.warn(`[computer-use] history write failed (${operation}):`, error instanceof Error ? error.message : error),
+      }),
+    });
+    registerComputerUseIpcHandlers({
+      listSessions: () => computerUse.supervisor.listSessions(),
+      startSession: (input) => computerUse.startSession(input),
+      stopSession: (sessionId) => computerUse.stopSession(sessionId, "user_request"),
+      pauseSession: (sessionId, reason) => computerUse.pauseSession(sessionId, reason ?? "user_request"),
+      resumeSession: (sessionId) => computerUse.resumeSession(sessionId),
+      listWindows: () => computerUse.listWindows(),
+      groundingReadiness: () => computerUse.groundingReadiness(),
+      isModelReady: (runtimeId) => computerUse.isModelReady(runtimeId),
+      plannerProvider,
+      onPlannerModeChanged: (sessionId, mode) => computerUse.setPlannerMode(sessionId, mode),
+    });
     registerAIProviderIpcHandlers();
     registerAiChatVoiceIpcHandlers();
     registerAIArtifactIpcHandlers();

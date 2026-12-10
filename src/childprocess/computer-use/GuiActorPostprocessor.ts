@@ -118,4 +118,18 @@ export function calibrationRevisionOf(
   return `gui-actor-calib-a${calibration.ambiguityRatio.toFixed(3)}-t${calibration.absenceThreshold.toFixed(3)}`;
 }
 
+/**
+ * Audit R06: the qualified calibration that a manifest's `calibrationRevision`
+ * names, or null when this build implements no such calibration. Callers bind
+ * the load request's thresholds to the manifest through this — never to a
+ * fixed constant — so the loaded identity repeats the qualified revision.
+ */
+export function calibrationForRevision(
+  revision: string
+): GroundingCalibration | null {
+  return calibrationRevisionOf(GUI_ACTOR_DEFAULT_CALIBRATION) === revision
+    ? { ...GUI_ACTOR_DEFAULT_CALIBRATION }
+    : null;
+}
+
 export const GUI_ACTOR_DECODING_REVISION = "gui-actor-pointer-centroid-v1";

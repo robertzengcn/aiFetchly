@@ -288,7 +288,7 @@ describe("DisposableVoiceRuntimeProbe", () => {
     const fake = makeFakeProbeProcess();
     const probe = makeProbe(fake);
     const runtime = resolvedRuntime();
-    runtime.manifest = { ...runtime.manifest, entryModule: undefined };
+    runtime.manifest = { ...resolvedRuntime().manifest!, entryModule: undefined };
     const outcome = (await probe.run(
       runtime,
       "runtime_only",

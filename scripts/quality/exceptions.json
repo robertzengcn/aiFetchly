@@ -719,22 +719,17 @@
     {
       "path": "src/childprocess/computer-use/grounding/GroundingModelAdapter.ts",
       "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 2,
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 19, total 37) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "maxCount": 1,
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 19, total 19) re-pinned with per-function identities at the 2026-12-10 computer-use merge; the result validator was split below threshold, shrinking the debt; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 19,
-      "maxTotalComplexity": 37,
+      "maxTotalComplexity": 19,
       "functions": [
         {
-          "line": 107,
+          "line": 148,
           "column": 17,
           "maxComplexity": 19
-        },
-        {
-          "line": 178,
-          "column": 17,
-          "maxComplexity": 18
         }
       ]
     },
@@ -7150,16 +7145,16 @@
       "path": "src/service/computerUse/ComputerUseSafetyService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 25, total 25) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 22, total 22) re-pinned with per-function identities at the 2026-12-10 computer-use merge (position shifted, value decreased); count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 25,
-      "maxTotalComplexity": 25,
+      "maxComplexity": 22,
+      "maxTotalComplexity": 22,
       "functions": [
         {
-          "line": 132,
+          "line": 141,
           "column": 9,
-          "maxComplexity": 25
+          "maxComplexity": 22
         }
       ]
     },
@@ -7200,16 +7195,16 @@
       "path": "src/service/computerUse/excel/ExcelLeadListPlanner.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 19, total 19) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 17, total 17) re-pinned with per-function identities at the 2026-12-10 computer-use merge (readback row comparison extracted, value decreased); count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 19,
-      "maxTotalComplexity": 19,
+      "maxComplexity": 17,
+      "maxTotalComplexity": 17,
       "functions": [
         {
-          "line": 244,
-          "column": 17,
-          "maxComplexity": 19
+          "line": 476,
+          "column": 10,
+          "maxComplexity": 17
         }
       ]
     },
@@ -8110,14 +8105,14 @@
       "path": "src/service/localAiRuntime/LocalAiRuntimeCatalogService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-12-10 computer-use merge (position shifted, value unchanged); count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 18,
       "maxTotalComplexity": 18,
       "functions": [
         {
-          "line": 36,
+          "line": 95,
           "column": 9,
           "maxComplexity": 18
         }
@@ -8280,24 +8275,24 @@
       "path": "src/service/MCPToolService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 26, total 50) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 3 over-threshold function(s) (worst 34, total 77) re-pinned with per-function identities at the 2026-12-10 computer-use merge (positions shifted, values unchanged); count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 34,
       "maxTotalComplexity": 77,
       "functions": [
         {
-          "line": 131,
+          "line": 132,
           "column": 17,
           "maxComplexity": 34
         },
         {
-          "line": 496,
+          "line": 573,
           "column": 9,
           "maxComplexity": 24
         },
         {
-          "line": 912,
+          "line": 985,
           "column": 9,
           "maxComplexity": 19
         }
@@ -10114,34 +10109,34 @@
       "path": "src/service/ToolExecutor.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 5,
-      "reason": "Legacy complexity: 4 over-threshold function(s) (worst 40, total 116) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 5 over-threshold function(s) (worst 40, total 137) re-pinned with per-function identities at the 2026-12-10 computer-use merge (positions shifted, values unchanged); count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 40,
       "maxTotalComplexity": 137,
       "functions": [
         {
-          "line": 51,
+          "line": 52,
           "column": 10,
           "maxComplexity": 22
         },
         {
-          "line": 422,
+          "line": 438,
           "column": 24,
           "maxComplexity": 21
         },
         {
-          "line": 597,
+          "line": 613,
           "column": 24,
           "maxComplexity": 30
         },
         {
-          "line": 826,
+          "line": 842,
           "column": 24,
           "maxComplexity": 24
         },
         {
-          "line": 1861,
+          "line": 1877,
           "column": 24,
           "maxComplexity": 40
         }

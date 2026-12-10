@@ -7,6 +7,7 @@
 // service, and action authorization units.
 import { describe, it, expect, vi } from "vitest";
 import { ComputerUseSupervisor } from "@/service/computerUse/ComputerUseSupervisor";
+import { classifyActionClass } from "@/service/computerUse/ComputerUseActionClassifier";
 import { ComputerUseTargetStore } from "@/service/computerUse/ComputerUseTargetStore";
 import { ComputerUseLeaseService } from "@/service/computerUse/ComputerUseLeaseService";
 import {
@@ -18,6 +19,7 @@ import {
   type ComputerUseDesktopAdapter,
   type ComputerUseObservation,
   type ComputerUseSafetyController,
+  type ComputerUseSafetyVerdict,
   type ComputerUseStopController,
   type ComputerUseWindowInfo,
 } from "@/entityTypes/computerUseTypes";
@@ -86,6 +88,25 @@ const safetyAllow: ComputerUseSafetyController = {
   preStartCheck: async () => ({ allowed: true }),
   preDispatchCheck: async () => ({ allowed: true }),
 };
+
+/**
+ * Audit B03: a pointer activation labelled within_task needs an exact scoped
+ * approval before it is bound to the task. These tests are about other
+ * invariants, so a within_task dispatch here carries that approval — but only
+ * when an exact approval can bind the gesture (a Ctrl+S under that label
+ * classifies consequential regardless and must still be denied).
+ */
+async function approvedDispatch(
+  supervisor: ComputerUseSupervisor,
+  sessionId: string,
+  request: Parameters<ComputerUseSupervisor["dispatch"]>[1],
+  label: Parameters<ComputerUseSupervisor["dispatch"]>[2]
+) {
+  if (label === "within_task" && classifyActionClass(request, { exactApproval: true }) === "within_task") {
+    await supervisor.approveTask({ sessionId, requestHash: hashActionRequest(request) });
+  }
+  return supervisor.dispatch(sessionId, request, label);
+}
 
 describe("ComputerUseLeaseService", () => {
   it("grants exclusivity and reports desktop_busy", () => {
@@ -343,7 +364,7 @@ describe("ComputerUseSupervisor", () => {
     );
     await supervisor.pauseSession(session.sessionId, "handoff");
     await supervisor.resumeSession(session.sessionId);
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -380,7 +401,7 @@ describe("ComputerUseSupervisor", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -397,14 +418,14 @@ describe("ComputerUseSupervisor", () => {
     await supervisor.stopSession(session.sessionId);
   });
 
-  it("safety rejection blocks the adapter call", async () => {
+  it("safety rejection blocks the adapter call", async () : Promise<void> => {
     const adapter = fakeAdapter();
     const supervisor = new ComputerUseSupervisor({
       adapter,
       stopController: stopController(),
       safety: {
         preStartCheck: async () => ({ allowed: true }),
-        preDispatchCheck: async () => ({
+        preDispatchCheck: async (): Promise<ComputerUseSafetyVerdict> => ({
           allowed: false,
           errorCode: "own_window",
         }),
@@ -422,7 +443,7 @@ describe("ComputerUseSupervisor", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -457,7 +478,7 @@ describe("ComputerUseSupervisor", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -499,7 +520,7 @@ describe("ComputerUseSupervisor", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const dispatchPromise = supervisor.dispatch(
+    const dispatchPromise = approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -513,7 +534,7 @@ describe("ComputerUseSupervisor", () => {
     await supervisor.stopSession(session.sessionId);
     gate.release?.();
     const outcome = await dispatchPromise;
-    expect(outcome.outcome).toBe("cancelled");
+    expect(outcome.outcome).toBe("uncertain"); // audit B01: dispatched before the stop
   });
 
   it("pauses on human input and focus change reasons", async () => {

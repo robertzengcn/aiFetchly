@@ -3,6 +3,7 @@ import { MCPToolEntity } from "@/entity/MCPTool.entity";
 import { log } from "@/modules/Logger";
 import { MCPToolModule } from "@/modules/MCPToolModule";
 import { MCPClient, type MCPToolCallContent } from "@/modules/MCPClient";
+import { MCPSessionPool } from "@/service/MCPSessionPool";
 import { PluginOptionsStore } from "@/service/pluginCompat/PluginOptionsStore";
 import {
   buildPluginToolName,
@@ -305,9 +306,30 @@ function safeJsonParseRecord(
 /**
  * Service for managing MCP tools and servers
  */
+let sharedMcpSessionPool: MCPSessionPool | null = null;
+
+/**
+ * T01: the process-wide session pool every production construction shares.
+ * Created lazily; `MCPToolService.useSessionPool(null)` opts a service out
+ * (tests that need the per-call spawn behaviour).
+ */
+export function getSharedMcpSessionPool(): MCPSessionPool {
+  if (!sharedMcpSessionPool) sharedMcpSessionPool = new MCPSessionPool();
+  return sharedMcpSessionPool;
+}
+
 export class MCPToolService {
   private mcpToolModule: MCPToolModule;
   private readonly ownershipChecker: PluginMcpOwnershipChecker;
+  /**
+   * T01: production pooling for validated stdio servers. Keyed by the exact
+   * validated launch configuration plus the server's trust generation, so a
+   * changed command/args/env or a trust bump can never reuse a stale session.
+   * Per-execution calls (hostRuntime.context) stay per-call. `undefined`
+   * means the shared production pool; `null` disables pooling.
+   */
+  private sessionPool: MCPSessionPool | null | undefined;
+  private readonly trustGenerations = new Map<number, number>();
 
   /**
    * @param mcpToolModule Optional injected module for unit testing. Production
@@ -319,6 +341,61 @@ export class MCPToolService {
   ) {
     this.mcpToolModule = mcpToolModule ?? new MCPToolModule();
     this.ownershipChecker = ownershipChecker ?? new PluginMcpOwnershipChecker();
+  }
+
+  /** Route validated stdio servers through a session pool (null disables). */
+  useSessionPool(pool: MCPSessionPool | null): void {
+    this.sessionPool = pool;
+  }
+
+  private pool(): MCPSessionPool | null {
+    return this.sessionPool === undefined ? getSharedMcpSessionPool() : this.sessionPool;
+  }
+
+  /**
+   * Bump the server's trust generation and drop its pooled sessions. Call
+   * whenever a server's launch configuration or trust decision changes.
+   */
+  async invalidateMcpSessions(serverId: number): Promise<void> {
+    this.trustGenerations.set(
+      serverId,
+      (this.trustGenerations.get(serverId) ?? 0) + 1
+    );
+    await this.pool()?.invalidateServer(`server:${serverId}`);
+  }
+
+  /**
+   * A connected client for one unit of work. Pooled when possible (the
+   * borrower releases it back); otherwise a fresh per-call process.
+   */
+  private async openSession(
+    server: MCPToolEntity,
+    executeContext?: {
+      readonly executionId: string;
+      readonly deadlineEpochMs?: number;
+      readonly deadlinePerfMs?: number;
+      readonly authorizedRecovery?: HostAuthorizedRecoveryV1;
+    }
+  ): Promise<{ client: MCPClient; close: () => Promise<void> }> {
+    const pool = this.pool();
+    if (!executeContext && pool && server.transport === "stdio") {
+      const hostRuntime = await this.resolveValidatedHostRuntime(server);
+      const launchConfig = buildClientConfig(server, hostRuntime ?? undefined);
+      const pooled = await pool.acquire({
+        serverId: `server:${server.id}`,
+        launchConfig,
+        trustGeneration: this.trustGenerations.get(server.id) ?? 0,
+      });
+      return { client: pooled.client, close: async () => pooled.release() };
+    }
+    const client = await this.createClientForServer(server, executeContext);
+    await client.connect();
+    return {
+      client,
+      close: async () => {
+        await client.disconnect().catch(() => undefined);
+      },
+    };
   }
 
   /**
@@ -718,12 +795,11 @@ export class MCPToolService {
 
     this.assertStdioTrusted(server);
 
-    const client = await this.createClientForServer(server);
+    const session = await this.openSession(server);
+    const client = session.client;
 
     try {
-      await client.connect();
       const tools = await client.listTools();
-      await client.disconnect();
 
       // Update server with discovered tools
       const toolNames = tools.map((t) => t.name);
@@ -781,11 +857,8 @@ export class MCPToolService {
       });
 
       return tools;
-    } catch (error) {
-      await client.disconnect().catch(() => {
-        /* best-effort disconnect */
-      });
-      throw error;
+    } finally {
+      await session.close();
     }
   }
 
@@ -1034,7 +1107,11 @@ export class MCPToolService {
               signal: options.signal,
               resetTimeoutOnProgress: false,
               onprogress: options.onProgress
-                ? (notification) => {
+                ? (notification: {
+                    readonly progress: number;
+                    readonly total?: number;
+                    readonly message?: string;
+                  }): void => {
                     // Design §9.2: units are collected records, not
                     // elapsed-time percentage. `total` is omitted by
                     // servers that cannot know it (unknown stays null — a
@@ -1200,16 +1277,11 @@ export class MCPToolService {
 
     this.assertStdioTrusted(server);
 
-    const client = await this.createClientForServer(server);
-
     try {
-      await client.connect();
-      await client.disconnect();
+      const session = await this.openSession(server);
+      await session.close();
       return true;
-    } catch (error) {
-      await client.disconnect().catch(() => {
-        /* best-effort disconnect */
-      });
+    } catch {
       return false;
     }
   }

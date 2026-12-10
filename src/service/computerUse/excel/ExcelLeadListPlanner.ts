@@ -10,6 +10,7 @@
  *
  * Cell values are untrusted text (CU-PERM-07): they never expand authority.
  */
+import { ComputerUseError } from "@/entityTypes/computerUseTypes";
 
 /** Lead fields W-1 knows how to place (PRD W1-3). */
 export const LEAD_FIELD_NAMES = [
@@ -197,17 +198,128 @@ export function detectTextFormatColumns(
 }
 
 /**
- * Build the tab-separated rows placed on the clipboard (W1-5). Cells are
- * formula-guarded; the paste itself selects the first empty cell.
+ * One contiguous run of mapped columns (audit B10). A paste is a rectangle,
+ * so each range is pasted separately into its start cell; columns between
+ * ranges are never touched, which preserves unmapped cells and formulas.
+ */
+export interface WriteRange {
+  /** 0-based first column of the range. */
+  readonly startColumn: number;
+  readonly columnCount: number;
+}
+
+/**
+ * Audit R10: a mapping is exact and non-overlapping. Every destination lies
+ * inside the sheet and no two lead fields share a column — a duplicate would
+ * otherwise collapse to one destination and an out-of-sheet column would be
+ * silently dropped from every range and read-back.
+ */
+export function assertValidColumnMapping(
+  mapping: ReadonlyMap<LeadField, number>,
+  columnCount: number
+): void {
+  if (!Number.isInteger(columnCount) || columnCount < 0) {
+    throw new ComputerUseError(
+      "coordinates_invalid",
+      `sheet column count must be a non-negative integer (got ${columnCount})`
+    );
+  }
+  const fieldByColumn = new Map<number, LeadField>();
+  for (const [field, index] of mapping) {
+    if (!Number.isInteger(index) || index < 0 || index >= columnCount) {
+      throw new ComputerUseError(
+        "coordinates_invalid",
+        `column mapping for "${field}" (column ${index}) lies outside the sheet's ${columnCount} columns`
+      );
+    }
+    const existing = fieldByColumn.get(index);
+    if (existing !== undefined) {
+      throw new ComputerUseError(
+        "coordinates_invalid",
+        `duplicate column mapping: "${existing}" and "${field}" both target column ${index}`
+      );
+    }
+    fieldByColumn.set(index, field);
+  }
+}
+
+/** Maximal runs of consecutive mapped columns, in sheet order. */
+export function planWriteRanges(
+  mapping: ReadonlyMap<LeadField, number>,
+  columnCount: number
+): WriteRange[] {
+  assertValidColumnMapping(mapping, columnCount);
+  const mapped = new Set<number>();
+  for (const index of mapping.values()) {
+    mapped.add(index);
+  }
+  const ranges: WriteRange[] = [];
+  let start: number | null = null;
+  for (let column = 0; column <= columnCount; column++) {
+    const inRange = column < columnCount && mapped.has(column);
+    if (inRange && start === null) {
+      start = column;
+    } else if (!inRange && start !== null) {
+      ranges.push({ startColumn: start, columnCount: column - start });
+      start = null;
+    }
+  }
+  return ranges;
+}
+
+/**
+ * Build the tab-separated rows placed on the clipboard (W1-5) for ONE write
+ * range. Cells are formula-guarded; the paste itself selects the first empty
+ * cell of the range. Only the range's columns are emitted — an unmapped
+ * column never receives a blank field (audit B10). A non-contiguous mapping
+ * needs one call per range and fails closed without an explicit `range`.
  */
 export function buildTsvRows(
   leads: readonly LeadRow[],
   mapping: ReadonlyMap<LeadField, number>,
-  columnCount: number
+  columnCount: number,
+  options: { readonly range?: WriteRange } = {}
 ): string {
-  const columnFields: (LeadField | null)[] = new Array(columnCount).fill(null);
+  const ranges = planWriteRanges(mapping, columnCount);
+  if (ranges.length === 0) {
+    throw new ComputerUseError(
+      "coordinates_invalid",
+      "no mapped column lies within the sheet; nothing to paste"
+    );
+  }
+  const range = options.range ?? (ranges.length === 1 ? ranges[0] : undefined);
+  if (!range) {
+    throw new ComputerUseError(
+      "coordinates_invalid",
+      "non-contiguous column mapping requires one paste per write range so gap columns are not blanked"
+    );
+  }
+  // Audit R10: an explicit rectangle is only accepted when it is EXACTLY one
+  // computed run — a wider or partial rectangle would paste a blank into an
+  // unmapped column or silently skip an authorized one.
+  if (
+    !ranges.some(
+      (run) => run.startColumn === range.startColumn && run.columnCount === range.columnCount
+    )
+  ) {
+    throw new ComputerUseError(
+      "coordinates_invalid",
+      `write range (column ${range.startColumn}, width ${range.columnCount}) is not one of the planned mapped ranges ` +
+        ranges.map((run) => `(column ${run.startColumn}, width ${run.columnCount})`).join(", ")
+    );
+  }
+  const columnFields: (LeadField | null)[] = new Array(range.columnCount).fill(null);
   for (const [field, index] of mapping) {
-    if (index < columnCount) columnFields[index] = field;
+    const offset = index - range.startColumn;
+    if (offset >= 0 && offset < range.columnCount) columnFields[offset] = field;
+  }
+  if (columnFields.some((field) => field === null)) {
+    // Unreachable for a validated range; kept as a fail-closed invariant so an
+    // unmapped column can never receive a blank field.
+    throw new ComputerUseError(
+      "coordinates_invalid",
+      "write range contains a column no lead field is mapped to; nothing was pasted"
+    );
   }
   return leads
     .map((lead) =>
@@ -224,6 +336,13 @@ export function buildTsvRows(
 
 /** One read-back mismatch, reported by row and column (design §6.3). */
 export interface ReadbackMismatch {
+  /**
+   * `inserted`: a written cell differs; `preserved`: an untouched cell changed;
+   * `row_count`: the row count differs; `unobserved` (R10): a cell that should
+   * have been read back was missing from the observation — never accepted as a
+   * blank; `unverified` (R10): a preservation column could not be checked.
+   */
+  readonly kind: "inserted" | "preserved" | "row_count" | "unobserved" | "unverified";
   readonly rowIndex: number;
   readonly columnIndex: number;
   readonly header: string;
@@ -231,57 +350,193 @@ export interface ReadbackMismatch {
   readonly actual: string;
 }
 
-/** Normalize a cell for comparison: trim and collapse internal whitespace. */
+export interface ReadbackOptions {
+  /**
+   * Cell values observed BEFORE the paste for the same rows (the
+   * preservation snapshot). When given, every unmapped column is compared
+   * against it; when absent, unmapped columns are listed as unverified.
+   */
+  readonly preservedCells?: readonly (readonly string[])[];
+}
+
+export interface ReadbackResult {
+  /** True only when nothing differs AND preservation was verified (audit R10). */
+  readonly ok: boolean;
+  readonly mismatches: readonly ReadbackMismatch[];
+  /** Unmapped columns that could not be checked because no snapshot was given. */
+  readonly unverifiedColumns: readonly number[];
+}
+
+/**
+ * Display helper only: collapse whitespace for a human-readable summary. The
+ * read-back oracle deliberately does NOT use this — collapsing whitespace
+ * hid real cell differences (audit B10).
+ */
 export function normalizeCell(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
 /**
- * Compare pasted rows against the source after normalization. Verification
- * detects every injected cell mismatch (PRD hard gate): any mismatch is
- * reported; the run never reports success with a known mismatch.
+ * Excel's literal-text rule for comparison: a leading apostrophe only marks
+ * "treat as text" and is not part of the cell's value. Applied to BOTH the
+ * expected and the actual text so the oracle accepts either reading of an
+ * escaped cell while still catching any content difference. No whitespace
+ * normalization: the paste writes exact text, so the read-back must match it
+ * exactly. (Whether a given adapter reports the prefix needs native Excel
+ * qualification; this rule is correct for both readings.)
+ */
+export function excelCellText(value: string): string {
+  return value.startsWith("'") ? value.slice(1) : value;
+}
+
+/**
+ * Independent full-cell oracle (audit B10): compare every cell of the write
+ * range — including mapped fields the lead left empty, which must come back
+ * empty — plus the preservation snapshot for unmapped columns when given.
+ * Any mismatch is reported; the run never reports success with a known one.
  */
 export function verifyReadback(
   expectedLeads: readonly LeadRow[],
   mapping: ReadonlyMap<LeadField, number>,
   headers: readonly string[],
-  actualCells: readonly (readonly string[])[]
-): { ok: boolean; mismatches: readonly ReadbackMismatch[] } {
+  actualCells: readonly (readonly string[])[],
+  options: ReadbackOptions = {}
+): ReadbackResult {
   const mismatches: ReadbackMismatch[] = [];
+  const report = (
+    kind: ReadbackMismatch["kind"],
+    rowIndex: number,
+    columnIndex: number,
+    expected: string,
+    actual: string,
+    header: string = headers[columnIndex] ?? `column ${columnIndex + 1}`
+  ): void => {
+    mismatches.push({ kind, rowIndex, columnIndex, header, expected, actual });
+  };
   // Row-count integrity (audit A20): extra or missing rows are reported,
   // never silently accepted.
   if (actualCells.length !== expectedLeads.length) {
-    mismatches.push({
-      rowIndex: expectedLeads.length,
-      columnIndex: 0,
-      header: "(row count)",
-      expected: `${expectedLeads.length} rows`,
-      actual: `${actualCells.length} rows`,
+    report("row_count", expectedLeads.length, 0, `${expectedLeads.length} rows`, `${actualCells.length} rows`, "(row count)");
+  }
+  // Audit R10: the mapping itself must be exact (no duplicate destinations,
+  // nothing outside the sheet) before any cell is compared.
+  assertValidColumnMapping(mapping, headers.length);
+  const fieldByColumn = mappedColumns(mapping, headers);
+  const preservationSnapshotGiven = options.preservedCells !== undefined;
+  const unverifiedColumns = unmappedColumns(fieldByColumn, headers, !preservationSnapshotGiven);
+  for (let rowIndex = 0; rowIndex < expectedLeads.length; rowIndex++) {
+    compareReadbackRow(expectedLeads[rowIndex], actualCells[rowIndex] ?? [], {
+      headers,
+      fieldByColumn,
+      preservedCells: options.preservedCells,
+      rowIndex,
+      report,
     });
   }
-  const columnFields: (LeadField | null)[] = new Array(headers.length).fill(null);
-  for (const [field, index] of mapping) {
-    if (index < headers.length) columnFields[index] = field;
+  // Audit R10: unverified preservation FAILS acceptance instead of being
+  // reported beside an `ok: true`. Cell-level findings come first; one
+  // per-column entry follows for every preservation column left unchecked.
+  for (const column of unverifiedColumns) {
+    mismatches.push({
+      kind: "unverified",
+      rowIndex: -1,
+      columnIndex: column,
+      header: headers[column] ?? `column ${column + 1}`,
+      expected: "(preservation snapshot)",
+      actual: "(not captured)",
+    });
   }
-  for (let rowIndex = 0; rowIndex < expectedLeads.length; rowIndex++) {
-    const lead = expectedLeads[rowIndex];
-    const actualRow = actualCells[rowIndex] ?? [];
-    for (let columnIndex = 0; columnIndex < columnFields.length; columnIndex++) {
-      const field = columnFields[columnIndex];
+  return { ok: mismatches.length === 0, mismatches, unverifiedColumns };
+}
+
+function mappedColumns(mapping: ReadonlyMap<LeadField, number>, _headers: readonly string[]): Map<number, LeadField> {
+  const fieldByColumn = new Map<number, LeadField>();
+  for (const [field, index] of mapping) {
+    fieldByColumn.set(index, field);
+  }
+  return fieldByColumn;
+}
+
+function unmappedColumns(fieldByColumn: ReadonlyMap<number, LeadField>, headers: readonly string[], preservationUnchecked: boolean): number[] {
+  const unverified: number[] = [];
+  for (let column = 0; column < headers.length; column++) {
+    if (!fieldByColumn.has(column) && preservationUnchecked) unverified.push(column);
+  }
+  return unverified;
+}
+
+interface ReadbackRowContext {
+  readonly headers: readonly string[];
+  readonly fieldByColumn: ReadonlyMap<number, LeadField>;
+  readonly preservedCells: readonly (readonly string[])[] | undefined;
+  readonly rowIndex: number;
+  readonly report: (kind: ReadbackMismatch["kind"], rowIndex: number, columnIndex: number, expected: string, actual: string, header?: string) => void;
+}
+
+function compareReadbackRow(lead: LeadRow, actualRow: readonly string[], ctx: ReadbackRowContext): void {
+  for (let column = 0; column < ctx.headers.length; column++) {
+    const observed = actualRow[column];
+    // Audit R10: a cell missing from the observation is NOT a known blank.
+    if (observed === undefined) {
+      const field = ctx.fieldByColumn.get(column);
       const expectedRaw = field ? lead[field] : undefined;
-      if (expectedRaw === undefined) continue;
-      const expected = normalizeCell(guardFormulaInjection(String(expectedRaw)));
-      const actual = normalizeCell(String(actualRow[columnIndex] ?? ""));
-      if (expected !== actual) {
-        mismatches.push({
-          rowIndex,
-          columnIndex,
-          header: headers[columnIndex] ?? `column ${columnIndex + 1}`,
-          expected: String(expectedRaw),
-          actual: String(actualRow[columnIndex] ?? ""),
-        });
-      }
+      ctx.report(
+        "unobserved",
+        ctx.rowIndex,
+        column,
+        field
+          ? expectedRaw === undefined
+            ? ""
+            : String(expectedRaw)
+          : "(preserved cell)",
+        "(not observed)",
+        ctx.headers[column] ?? `column ${column + 1}`
+      );
+      continue;
+    }
+    const actualRaw = String(observed);
+    const actual = excelCellText(actualRaw);
+    const field = ctx.fieldByColumn.get(column);
+    if (field) {
+      compareInsertedCell(lead, field, actual, actualRaw, column, ctx);
+    } else if (ctx.preservedCells !== undefined) {
+      comparePreservedCell(actual, actualRaw, column, ctx);
     }
   }
-  return { ok: mismatches.length === 0, mismatches };
+}
+
+function compareInsertedCell(
+  lead: LeadRow,
+  field: LeadField,
+  actual: string,
+  actualRaw: string,
+  column: number,
+  ctx: ReadbackRowContext
+): void {
+  const expectedRaw = lead[field];
+  const expected = excelCellText(expectedRaw === undefined ? "" : prepareLeadCell(String(expectedRaw)));
+  if (expected !== actual) {
+    ctx.report("inserted", ctx.rowIndex, column, expectedRaw === undefined ? "" : String(expectedRaw), actualRaw);
+  }
+}
+
+function comparePreservedCell(actual: string, actualRaw: string, column: number, ctx: ReadbackRowContext): void {
+  const preserved = ctx.preservedCells?.[ctx.rowIndex]?.[column];
+  // Audit R10: a snapshot cell that was never captured cannot prove the
+  // untouched cell was preserved.
+  if (preserved === undefined) {
+    ctx.report(
+      "unverified",
+      ctx.rowIndex,
+      column,
+      "(preservation snapshot)",
+      "(not captured)",
+      ctx.headers[column] ?? `column ${column + 1}`
+    );
+    return;
+  }
+  const preservedRaw = String(preserved);
+  if (excelCellText(preservedRaw) !== actual) {
+    ctx.report("preserved", ctx.rowIndex, column, preservedRaw, actualRaw);
+  }
 }

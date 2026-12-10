@@ -16,6 +16,10 @@ import type {
   GroundingOutcome,
   GroundingTransform,
 } from "@/entityTypes/computerUseTypes";
+import type { TensorGeometry } from "@/childprocess/computer-use/GuiActorPreprocessor";
+import type { OnnxSessionLike } from "@/childprocess/computer-use/OnnxRuntimeLoader";
+
+export type { OnnxSessionLike };
 
 /** Request bound to an image, description, crop, observation, generation. */
 export interface AdapterGroundRequest {
@@ -57,6 +61,24 @@ export interface AdapterLoadContext {
     readonly ambiguityRatio: number;
     readonly absenceThreshold: number;
   };
+  /**
+   * Audit R06: the validated identity tuple of the canonical manifest
+   * (adapter, contract version, architecture, processing + calibration
+   * revisions). When present, the on-disk manifest and the calibration in
+   * this request are bound to it; a disagreement fails closed.
+   */
+  readonly modelIdentity?: GroundingModelIdentityBinding;
+}
+
+/** Field-for-field identity a host validated before asking for a load. */
+export interface GroundingModelIdentityBinding {
+  readonly groundingContractVersion: number;
+  readonly groundingAdapterId: string;
+  readonly groundingAdapterVersion: string;
+  readonly modelArchitecture: string;
+  readonly preprocessingRevision: string;
+  readonly decodingRevision: string;
+  readonly calibrationRevision: string;
 }
 
 export interface AdapterLoadResult {
@@ -78,12 +100,31 @@ export type AdapterError =
 
 export class GroundingAdapterError extends Error {
   readonly adapterError: AdapterError;
-  constructor(adapterError: AdapterError) {
+  /** Pipeline stage that failed (B08 evidence for traces, CU-VISION-15). */
+  readonly stage?: GroundingPipelineStage;
+  /** Actual tensor geometry computed before the failure, when one was reached. */
+  readonly tensorGeometry?: TensorGeometry;
+  constructor(
+    adapterError: AdapterError,
+    detail: { readonly stage?: GroundingPipelineStage; readonly tensorGeometry?: TensorGeometry } = {}
+  ) {
     super(adapterError.message);
     this.name = "GroundingAdapterError";
     this.adapterError = adapterError;
+    this.stage = detail.stage;
+    this.tensorGeometry = detail.tensorGeometry;
   }
 }
+
+/** Ordered GUI-Actor inference stages (design §5.2–§5.6). */
+export type GroundingPipelineStage =
+  | "image_decode"
+  | "preprocess"
+  | "tokenize"
+  | "vision_encoder"
+  | "decoder"
+  | "pointer_head"
+  | "postprocess";
 
 /** The versioned contract every adapter implements. */
 export interface GroundingModelAdapter {
@@ -174,6 +215,52 @@ export function validateGroundRequest(
   }
 }
 
+/** Validate one candidate's geometry/score (extracted for complexity). */
+function validateGroundCandidate(
+  candidate: AdapterGroundResult["candidates"][number],
+  fail: (message: string) => never
+): void {
+  if (
+    !Number.isFinite(candidate.nx) ||
+    !Number.isFinite(candidate.ny) ||
+    !Number.isFinite(candidate.score)
+  ) {
+    fail("candidate geometry/score must be finite");
+  }
+  if (
+    candidate.regionWidthNormalized !== undefined &&
+    (!Number.isFinite(candidate.regionWidthNormalized) ||
+      candidate.regionWidthNormalized < 0) ||
+    candidate.regionHeightNormalized !== undefined &&
+    (!Number.isFinite(candidate.regionHeightNormalized) ||
+      candidate.regionHeightNormalized < 0)
+  ) {
+    fail("candidate region extents must be finite and non-negative");
+  }
+  if (candidate.nx < 0 || candidate.nx > 1 || candidate.ny < 0 || candidate.ny > 1) {
+    fail("candidate normalized coordinates must lie in [0,1]");
+  }
+}
+
+/** Validate the transform geometry (extracted for complexity). */
+function validateGroundTransform(
+  transform: AdapterGroundResult["transform"],
+  fail: (message: string) => never
+): void {
+  if (
+    !Number.isFinite(transform.modelWidth) ||
+    !Number.isFinite(transform.modelHeight) ||
+    transform.modelWidth <= 0 ||
+    transform.modelHeight <= 0 ||
+    !Number.isFinite(transform.scaleX) ||
+    transform.scaleX <= 0 ||
+    !Number.isFinite(transform.scaleY) ||
+    transform.scaleY <= 0
+  ) {
+    fail("transform geometry invalid");
+  }
+}
+
 /** Result-side validation before the worker replies to the host. */
 export function validateGroundResult(result: AdapterGroundResult): void {
   const fail = (message: string): never => {
@@ -183,41 +270,17 @@ export function validateGroundResult(result: AdapterGroundResult): void {
     fail("candidate count exceeds the contract maximum");
   }
   for (const candidate of result.candidates) {
-    if (
-      !Number.isFinite(candidate.nx) ||
-      !Number.isFinite(candidate.ny) ||
-      !Number.isFinite(candidate.score)
-    ) {
-      fail("candidate geometry/score must be finite");
-    }
-    if (
-      candidate.regionWidthNormalized !== undefined &&
-      (!Number.isFinite(candidate.regionWidthNormalized) ||
-        candidate.regionWidthNormalized < 0) ||
-      candidate.regionHeightNormalized !== undefined &&
-      (!Number.isFinite(candidate.regionHeightNormalized) ||
-        candidate.regionHeightNormalized < 0)
-    ) {
-      fail("candidate region extents must be finite and non-negative");
-    }
-    if (candidate.nx < 0 || candidate.nx > 1 || candidate.ny < 0 || candidate.ny > 1) {
-      fail("candidate normalized coordinates must lie in [0,1]");
-    }
+    validateGroundCandidate(candidate, fail);
   }
-  const t = result.transform;
-  if (
-    !Number.isFinite(t.modelWidth) ||
-    !Number.isFinite(t.modelHeight) ||
-    t.modelWidth <= 0 ||
-    t.modelHeight <= 0 ||
-    !Number.isFinite(t.scaleX) ||
-    t.scaleX <= 0 ||
-    !Number.isFinite(t.scaleY) ||
-    t.scaleY <= 0
-  ) {
-    fail("transform geometry invalid");
-  }
+  validateGroundTransform(result.transform, fail);
   if (result.outcome === "resolved" && result.candidates.length === 0) {
     fail("resolved outcome requires at least one candidate");
+  }
+  if (result.outcome === "target_ambiguous" && result.candidates.length < 2) {
+    fail("target_ambiguous outcome requires at least two candidates");
+  }
+  // Audit R06: a typed absence never carries candidates.
+  if (result.outcome === "target_not_found" && result.candidates.length > 0) {
+    fail("target_not_found outcome must not carry candidates");
   }
 }

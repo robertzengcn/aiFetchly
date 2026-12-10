@@ -13,6 +13,8 @@
 //   extra readback row accepted: true           (ExcelLeadListPlanner suite)
 import { describe, it, expect } from "vitest";
 import { ComputerUseSupervisor } from "@/service/computerUse/ComputerUseSupervisor";
+import { hashActionRequest } from "@/service/computerUse/ComputerUseActionAuthorization";
+import { classifyActionClass } from "@/service/computerUse/ComputerUseActionClassifier";
 import {
   ComputerUseError,
   COMPUTER_USE_SESSION_ID_PATTERN,
@@ -32,6 +34,27 @@ const WINDOW: ComputerUseWindowInfo = {
   processId: 4321,
   bounds: { x: 0, y: 0, width: 1920, height: 1080 },
 };
+
+/**
+ * Audit B03: a pointer activation labelled within_task needs an exact
+ * scoped approval before it is bound to the task. These regressions are about
+ * other invariants, so a within_task dispatch here carries that approval;
+ * every other label keeps its explicit approval handling.
+ */
+async function approvedDispatch(
+  supervisor: ComputerUseSupervisor,
+  sessionId: string,
+  request: Parameters<ComputerUseSupervisor["dispatch"]>[1],
+  label: Parameters<ComputerUseSupervisor["dispatch"]>[2]
+) {
+  // Only a gesture that an exact approval CAN bind to the task gets one; a
+  // Ctrl+S under a within_task label classifies consequential regardless and
+  // must still be denied.
+  if (label === "within_task" && classifyActionClass(request, { exactApproval: true }) === "within_task") {
+    await supervisor.approveTask({ sessionId, requestHash: hashActionRequest(request) });
+  }
+  return supervisor.dispatch(sessionId, request, label);
+}
 
 function observation(generation: number): ComputerUseObservation {
   return {
@@ -149,7 +172,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcomePromise = supervisor.dispatch(
+    const outcomePromise = approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs.metadata.observationId, target.handle),
       "within_task"
@@ -182,7 +205,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcomePromise = supervisor.dispatch(
+    const outcomePromise = approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs.metadata.observationId, target.handle),
       "within_task"
@@ -192,7 +215,10 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
     gate.release?.();
     const outcome = await outcomePromise;
     // The dispatch was cancelled; the session stays STOPPED, never READY.
-    expect(outcome.outcome).toBe("cancelled");
+    // Audit B01: the input was already dispatched, so the late outcome keeps
+    // possible-dispatch evidence as uncertain rather than a bare cancel.
+    expect(outcome.outcome).toBe("uncertain");
+    expect(outcome.dispatchedAt).toBeGreaterThan(0);
     expect(supervisor.getSummary(session.sessionId).state).toBe("STOPPED");
   });
 
@@ -213,7 +239,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcomePromise = supervisor.dispatch(
+    const outcomePromise = approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs.metadata.observationId, target.handle),
       "within_task"
@@ -224,7 +250,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
     gate.release?.();
     const outcome = await outcomePromise;
     // Dispatch finished but must not resurrect READY over the pause.
-    expect(outcome.outcome).toBe("cancelled");
+    expect(outcome.outcome).toBe("uncertain"); // audit B01: dispatched before the pause
     expect(supervisor.getSummary(session.sessionId).state).toBe("PAUSED");
     await supervisor.stopSession(session.sessionId);
   });
@@ -238,7 +264,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs.metadata.observationId, target.handle),
       "consequential"
@@ -260,7 +286,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const approved = await supervisor.dispatch(
+    const approved = await approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs2.metadata.observationId, target2.handle),
       "consequential"
@@ -289,7 +315,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 90, y: 190, width: 20, height: 20 }
     );
     // Point override: a request point far from the host target is rejected.
-    const override = await supervisor.dispatch(
+    const override = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "click",
@@ -312,14 +338,14 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const first = await supervisor.dispatch(
+    const first = await approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs2.metadata.observationId, target2.handle),
       "within_task"
     );
     expect(first.outcome).toBe("succeeded");
     expect(a.counters.dispatchCalls).toBe(1);
-    const second = await supervisor.dispatch(
+    const second = await approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs2.metadata.observationId, target2.handle),
       "within_task"
@@ -350,7 +376,7 @@ describe("audit regressions: supervisor authority and lifecycle", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       clickRequest(obs.metadata.observationId, target.handle),
       "within_task"
@@ -399,7 +425,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcomePromise = supervisor.dispatch(
+    const outcomePromise = approvedDispatch(supervisor, 
       session.sessionId,
       click(target.handle, obs.metadata.observationId),
       "within_task"
@@ -415,7 +441,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
     expect(supervisor.getSummary(session.sessionId).state).toBe("PAUSED");
   });
 
-  it("F03: target/grant expiry during safety causes zero input", async () => {
+  it("F03: target/grant expiry during safety causes zero input", async () : Promise<void> => {
     const a = adapter();
     let nowMs = 1_000_000;
     const { controller, resolveVerdict } = deferredSafety();
@@ -423,7 +449,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       adapter: a,
       stopController: stop,
       safety: controller,
-      now: () => nowMs,
+      now: (): number => nowMs,
     });
     const session = await supervisor.startSession({
       targetWindowId: "win-1",
@@ -437,7 +463,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcomePromise = supervisor.dispatch(
+    const outcomePromise = approvedDispatch(supervisor, 
       session.sessionId,
       click(target.handle, obs.metadata.observationId),
       "within_task"
@@ -463,7 +489,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const first = await supervisor.dispatch(
+    const first = await approvedDispatch(supervisor, 
       session.sessionId,
       click(target.handle, obs.metadata.observationId),
       "within_task"
@@ -497,7 +523,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       click(target.handle, obs.metadata.observationId),
       "within_task"
@@ -524,7 +550,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       click(target.handle, obs.metadata.observationId),
       "within_task"
@@ -541,7 +567,7 @@ describe("audit F01-F07 regressions (2026-10-13)", () => {
       { x: 100, y: 200 },
       { x: 90, y: 190, width: 20, height: 20 }
     );
-    const outcome = await supervisor.dispatch(
+    const outcome = await approvedDispatch(supervisor, 
       session.sessionId,
       {
         actionKind: "hotkey",

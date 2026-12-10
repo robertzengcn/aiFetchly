@@ -6,7 +6,7 @@
  * adapter. It performs no inference; deterministic fixtures are selected by
  * the target description:
  *
- *   "absent: <anything>"   → target_not_found
+ *   "absent: <anything>"   → target_not_found (no candidates — a typed absence)
  *   "ambiguous: <anything>" → target_ambiguous
  *   "slow: <anything>"      → resolves after an artificial delay (cancel tests)
  *   anything else           → a resolved candidate at a deterministic point
@@ -137,7 +137,9 @@ export class TestGroundingAdapter implements GroundingModelAdapter {
         : undefined
     );
     const result: AdapterGroundResult = {
-      candidates: ranked,
+      // Audit R06: a typed absence carries NO candidates on the wire contract
+      // (candidates XOR failure); the sub-threshold peak stays a fixture detail.
+      candidates: outcome === "target_not_found" ? [] : ranked,
       transform,
       outcome,
       timings: { preprocessMs: 0, inferenceMs: 0, postprocessMs: 0 },

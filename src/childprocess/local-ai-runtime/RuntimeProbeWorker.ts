@@ -15,6 +15,7 @@ import { installWorkerShutdownResponder } from "@/childprocess/lib/workerShutdow
  * Model / Module imports; validate every inbound message.
  */
 import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   runtimeProbeRequestSchema,
@@ -40,6 +41,12 @@ export interface RuntimeProbeExportOutcome {
   present: boolean;
 }
 
+/** Audit R06: per-provider initialization outcome on the health graph. */
+export interface RuntimeProbeProviderOutcome {
+  name: string;
+  initialized: boolean;
+}
+
 /** Sink the dispatcher uses to post results + exit. Abstracted for testing. */
 export interface ProbeSink {
   post(message: RuntimeProbeResult): void;
@@ -50,7 +57,8 @@ function buildResult(
   requestId: string,
   ok: boolean,
   exports: readonly RuntimeProbeExportOutcome[],
-  errorMessage?: string
+  errorMessage?: string,
+  providers?: readonly RuntimeProbeProviderOutcome[]
 ): RuntimeProbeResult {
   return {
     type: "result",
@@ -58,12 +66,71 @@ function buildResult(
     ok,
     exports: exports.map((e) => ({ name: e.name, present: e.present })),
     ...(errorMessage !== undefined ? { errorMessage } : {}),
+    ...(providers !== undefined ? { providers: providers.map((p) => ({ name: p.name, initialized: p.initialized })) } : {}),
+  };
+}
+
+/** The narrow onnxruntime-node surface the health check needs. */
+interface InferenceSessionFactory {
+  create(
+    model: string | Uint8Array,
+    options?: Record<string, unknown>
+  ): Promise<{ release?(): Promise<void> }>;
+}
+
+/**
+ * Audit R06: initialize every declared execution provider (CPU always) on the
+ * packaged health graph. An export symbol alone proves nothing about whether
+ * the native engine can actually run a model with that provider.
+ */
+export async function checkProvidersOnHealthGraph(input: {
+  readonly runtimeRoot: string;
+  readonly healthGraphPath: string;
+  readonly executionProviders: readonly string[];
+  readonly createSession: InferenceSessionFactory["create"] | undefined;
+}): Promise<{ readonly ok: boolean; readonly outcomes: RuntimeProbeProviderOutcome[]; readonly errorMessage?: string }> {
+  const graphPath = path.join(input.runtimeRoot, input.healthGraphPath);
+  if (!existsSync(graphPath)) {
+    return {
+      ok: false,
+      outcomes: [],
+      errorMessage: `Health graph not found in the runtime package: ${input.healthGraphPath}`,
+    };
+  }
+  if (!input.createSession) {
+    return {
+      ok: false,
+      outcomes: [],
+      errorMessage: "Runtime exposes no InferenceSession.create to initialize providers with",
+    };
+  }
+  const providers = [...new Set([...input.executionProviders, "cpu"])];
+  const outcomes: RuntimeProbeProviderOutcome[] = [];
+  let firstFailure: string | undefined;
+  for (const provider of providers) {
+    try {
+      const session = await input.createSession(graphPath, { executionProviders: [provider] });
+      await session?.release?.();
+      outcomes.push({ name: provider, initialized: true });
+    } catch (error) {
+      outcomes.push({ name: provider, initialized: false });
+      if (firstFailure === undefined) {
+        firstFailure = `${provider}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+  }
+  const ok = outcomes.every((outcome) => outcome.initialized);
+  return {
+    ok,
+    outcomes,
+    ...(ok ? {} : { errorMessage: `Execution provider check failed on the health graph (${firstFailure})` }),
   };
 }
 
 /**
- * Load `entryModule` from the staged runtime root and verify every name in
- * `requiredExports` is a function. Pure + sink-injected for unit tests.
+ * Load `entryModule` from the staged runtime root, verify every name in
+ * `requiredExports` is a function, and — when a health graph is declared —
+ * initialize every declared execution provider on it. Sink-injected for tests.
  */
 export async function dispatchProbeMessage(
   raw: unknown,
@@ -81,7 +148,8 @@ export async function dispatchProbeMessage(
     );
     return;
   }
-  const { requestId, runtimeRoot, entryModule, requiredExports } = parsed.data;
+  const { requestId, runtimeRoot, entryModule, requiredExports, executionProviders, healthGraphPath } =
+    parsed.data;
 
   try {
     if (!process.env.PWD) {
@@ -101,19 +169,30 @@ export async function dispatchProbeMessage(
         present: typeof mod[name] === "function",
       })
     );
-    const ok = outcomes.every((o) => o.present);
+    let ok = outcomes.every((o) => o.present);
     const missing = outcomes
       .filter((o) => !o.present)
       .map((o) => o.name)
       .join(", ");
-    sink.post(
-      buildResult(
-        requestId,
-        ok,
-        outcomes,
-        ok ? undefined : `Missing required exports: ${missing}`
-      )
-    );
+    let errorMessage = ok ? undefined : `Missing required exports: ${missing}`;
+    let providers: RuntimeProbeProviderOutcome[] | undefined;
+    if (ok && healthGraphPath !== undefined) {
+      const inferenceSession = mod.InferenceSession as
+        | { create?: InferenceSessionFactory["create"] }
+        | undefined;
+      const health = await checkProvidersOnHealthGraph({
+        runtimeRoot,
+        healthGraphPath,
+        executionProviders: executionProviders ?? [],
+        createSession: inferenceSession?.create?.bind(inferenceSession),
+      });
+      providers = [...health.outcomes];
+      if (!health.ok) {
+        ok = false;
+        errorMessage = health.errorMessage;
+      }
+    }
+    sink.post(buildResult(requestId, ok, outcomes, errorMessage, providers));
   } catch (error) {
     const errorMessage =
       error instanceof Error ? error.message : String(error);

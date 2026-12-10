@@ -372,6 +372,19 @@ describe("GroundingWorkerServer", () => {
 
 /* ------------------------------- host client ------------------------------- */
 
+/** Identity the fake worker promises on load and repeats on every result (B09). */
+const FAKE_IDENTITY = {
+  adapterId: "test-fixture",
+  adapterVersion: "1",
+  modelArchitecture: "a",
+  runtimeId: "r",
+  runtimeVersion: "1",
+  preprocessingRevision: "p",
+  decodingRevision: "d",
+  calibrationRevision: "c",
+  executionProvider: "cpu",
+};
+
 function makeFakeWorkerPair() {
   const listeners: Array<(message: unknown) => void> = [];
   const exitListeners: Array<(code: number) => void> = [];
@@ -430,6 +443,7 @@ describe("ComputerUseGroundingClient", () => {
         availableProviders: ["cpu"],
         loadMs: 5,
         memoryEstimateBytes: 0,
+        identity: FAKE_IDENTITY,
       },
     });
     await loadPromise;
@@ -501,6 +515,7 @@ describe("ComputerUseGroundingClient", () => {
       payload: {
         adapterId: "x", provider: "cpu", availableProviders: ["cpu"],
         loadMs: 0, memoryEstimateBytes: 0,
+        identity: { ...FAKE_IDENTITY, adapterId: "x" },
       },
     });
     await loadPromise;
@@ -562,6 +577,7 @@ describe("ComputerUseGroundingClient", () => {
       payload: {
         adapterId: "x", provider: "cpu", availableProviders: ["cpu"],
         loadMs: 0, memoryEstimateBytes: 0,
+        identity: { ...FAKE_IDENTITY, adapterId: "x" },
       },
     });
     await loadPromise;
@@ -601,6 +617,7 @@ describe("ComputerUseGroundingClient", () => {
       payload: {
         adapterId: "x", provider: "cpu", availableProviders: ["cpu"],
         loadMs: 0, memoryEstimateBytes: 0,
+        identity: { ...FAKE_IDENTITY, adapterId: "x" },
       },
     });
     await loadPromise;
@@ -758,6 +775,7 @@ const FAKE_LOADED_MSG = {
     availableProviders: ["cpu"],
     loadMs: 0,
     memoryEstimateBytes: 0,
+    identity: FAKE_IDENTITY,
   },
 };
 

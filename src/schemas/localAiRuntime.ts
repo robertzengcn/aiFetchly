@@ -18,10 +18,10 @@ import {
   type LocalAiRuntimeCatalogV2,
   type LocalAiRuntimeId,
   type ModelCatalogEntryV2,
-  type NativeRuntimeCatalogEntryV2,
 } from "@/entityTypes/localAiRuntimeTypes";
 
 const runtimeIdSchema = z.enum(LOCAL_AI_RUNTIME_IDS);
+const runtimeIdV2Schema = z.enum(LOCAL_AI_RUNTIME_IDS_V2);
 
 const runtimePlatformSchema = z.enum(["win32", "darwin", "linux"]);
 const runtimeArchSchema = z.enum(["x64", "arm64"]);
@@ -144,8 +144,6 @@ export const localAiRuntimeCatalogEntrySchema = z
   .object(runtimeCatalogEntryBase)
   .strict()
   .superRefine((entry, ctx) => {
-    const prefix = LOCAL_AI_RUNTIME_ARTIFACT_PREFIX[entry.runtimeId];
-
     if (entry.runtimeId === "embedding-xenova" && !entry.entryPoint) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -235,12 +233,27 @@ export const localAiRuntimeCatalogSchema = z
 export const localAiRuntimePackageManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
-    runtimeId: runtimeIdSchema,
+    // Audit R07: grounding native runtimes persist package manifests too;
+    // validating against the v1 id list made every grounding manifest
+    // unreadable (same defect class as audit B05 on the active pointer).
+    runtimeId: runtimeIdV2Schema,
     runtimeVersion: semverSchema,
     platform: runtimePlatformSchema,
     arch: runtimeArchSchema,
     electronVersion: semverSchema,
     nodeModuleAbi: z.string().regex(/^\d+$/),
+    // Audit R06: native ML runtimes declare the execution providers they ship
+    // and the packaged health graph; both are optional for plain native
+    // runtimes (voice/embedding) so the same manifest shape serves every kind.
+    executionProviders: z
+      .array(z.enum(["dml", "coreml", "cpu"]))
+      .min(1)
+      .max(8)
+      .optional(),
+    healthGraph: z
+      .object({ path: relativeRuntimePathSchema })
+      .strict()
+      .optional(),
     entryPoint: relativeRuntimePathSchema.optional(),
     entryModule: z.string().min(1).max(120).optional(),
     requiredFiles: z.array(relativeRuntimePathSchema).min(1).max(5000),
@@ -258,7 +271,9 @@ export const localAiRuntimePackageManifestSchema = z
 export const localAiRuntimeActiveStateSchema = z
   .object({
     schemaVersion: z.literal(1),
-    runtimeId: runtimeIdSchema,
+    // Audit B05: the active pointer is written for grounding model ids too;
+    // validating it against the v1 id list made every model pointer unreadable.
+    runtimeId: runtimeIdV2Schema,
     runtimeVersion: semverSchema,
     activatedAt: z.string().min(1),
     packageSha256: sha256Schema,
@@ -286,7 +301,6 @@ export {
 /* release compatibility test (CU-INST-15).                                   */
 /* ------------------------------------------------------------------------- */
 
-const runtimeIdV2Schema = z.enum(LOCAL_AI_RUNTIME_IDS_V2);
 
 const executionProviderSchema = z.enum(["dml", "coreml", "cpu"]);
 
@@ -531,6 +545,8 @@ const catalogV2EnvelopeSchema = z
   })
   .strict();
 
+type CatalogV2Envelope = z.infer<typeof catalogV2EnvelopeSchema>;
+
 export interface CatalogV2ParseResult {
   readonly catalog: LocalAiRuntimeCatalogV2;
   /** runtimeIds (or packageKind labels) skipped as unknown to this app. */
@@ -547,90 +563,95 @@ export interface CatalogV2ParseResult {
 export function parseLocalAiRuntimeCatalogV2(
   input: unknown
 ): CatalogV2ParseResult {
-  const envelope = catalogV2EnvelopeSchema.safeParse(input);
-  if (!envelope.success) {
-    const isV1 =
-      typeof input === "object" &&
-      input !== null &&
-      (input as { schemaVersion?: unknown }).schemaVersion === 1;
-    throw new LocalAiRuntimeError(
-      "runtime_catalog_invalid",
-      isV1
-        ? "Runtime catalog is a v1 document; a v2 catalog is required."
-        : `Runtime catalog v2 envelope invalid: ${envelope.error.issues
-            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-            .join("; ")}`
-    );
-  }
+  const envelope = parseCatalogV2Envelope(input);
   const skipped: string[] = [];
   const entries: LocalAiRuntimeCatalogV2["runtimes"][number][] = [];
   const seenKeys = new Set<string>();
-
-  for (let i = 0; i < envelope.data.runtimes.length; i++) {
-    const raw = envelope.data.runtimes[i];
-    const record =
-      typeof raw === "object" && raw !== null
-        ? (raw as Record<string, unknown>)
-        : null;
-    const runtimeId =
-      record?.runtimeId !== undefined ? String(record.runtimeId) : "(missing)";
-    const packageKind =
-      record?.packageKind !== undefined
-        ? String(record.packageKind)
-        : "(missing)";
-
-    if (!LOCAL_AI_RUNTIME_IDS_V2.includes(runtimeId as never)) {
-      // Unknown to this app: skip, never reject (forward compatibility).
-      skipped.push(runtimeId);
+  for (const raw of envelope.runtimes) {
+    const outcome = parseCatalogV2Entry(raw);
+    if ("skipped" in outcome) {
+      skipped.push(outcome.skipped);
       continue;
     }
-    if (packageKind === "model") {
-      const parsed = modelCatalogEntryV2Schema.safeParse(raw);
-      if (!parsed.success) {
-        throw new LocalAiRuntimeError(
-          "runtime_catalog_invalid",
-          `Known model entry ${runtimeId} is malformed: ${parsed.error.issues
-            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-            .join("; ")}`
-        );
-      }
-      entries.push(parsed.data as ModelCatalogEntryV2);
-    } else if (packageKind === "native_runtime") {
-      const parsed = nativeRuntimeCatalogEntryV2Schema.safeParse(raw);
-      if (!parsed.success) {
-        throw new LocalAiRuntimeError(
-          "runtime_catalog_invalid",
-          `Known runtime entry ${runtimeId} is malformed: ${parsed.error.issues
-            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-            .join("; ")}`
-        );
-      }
-      entries.push(parsed.data as NativeRuntimeCatalogEntryV2);
-    } else {
-      // Known id with a package kind this app does not implement: skip.
-      skipped.push(`${runtimeId}:${packageKind}`);
-    }
-
-    const key = `${runtimeId}|${packageKind}`;
+    // Audit B06: uniqueness is runtime × kind × target × version. Builds of
+    // one runtime for different targets and several versions of one runtime
+    // are distinct entries; only a true duplicate is rejected.
+    const key = catalogEntryKey(outcome.entry);
     if (seenKeys.has(key)) {
-      throw new LocalAiRuntimeError(
-        "runtime_catalog_invalid",
-        `Duplicate catalog entry for ${key}.`
-      );
+      throw new LocalAiRuntimeError("runtime_catalog_invalid", `Duplicate catalog entry for ${key}.`);
     }
     seenKeys.add(key);
+    entries.push(outcome.entry);
   }
-
   return {
     catalog: {
       schemaVersion: 2,
-      catalogVersion: envelope.data.catalogVersion,
-      releaseTag: envelope.data.releaseTag,
-      publishedAt: envelope.data.publishedAt,
+      catalogVersion: envelope.catalogVersion,
+      releaseTag: envelope.releaseTag,
+      publishedAt: envelope.publishedAt,
       runtimes: entries,
     },
     skipped,
   };
+}
+
+function parseCatalogV2Envelope(input: unknown): CatalogV2Envelope {
+  const envelope = catalogV2EnvelopeSchema.safeParse(input);
+  if (envelope.success) {
+    return envelope.data;
+  }
+  const isV1 = typeof input === "object" && input !== null && (input as { schemaVersion?: unknown }).schemaVersion === 1;
+  throw new LocalAiRuntimeError(
+    "runtime_catalog_invalid",
+    isV1
+      ? "Runtime catalog is a v1 document; a v2 catalog is required."
+      : `Runtime catalog v2 envelope invalid: ${envelope.error.issues
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+          .join("; ")}`
+  );
+}
+
+type CatalogV2Entry = LocalAiRuntimeCatalogV2["runtimes"][number];
+
+/** One raw entry: parsed when known and implemented, otherwise skipped (forward compatibility). */
+function parseCatalogV2Entry(raw: unknown): { readonly entry: CatalogV2Entry } | { readonly skipped: string } {
+  const record = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
+  const runtimeId = record?.runtimeId !== undefined ? String(record.runtimeId) : "(missing)";
+  const packageKind = record?.packageKind !== undefined ? String(record.packageKind) : "(missing)";
+  if (!LOCAL_AI_RUNTIME_IDS_V2.includes(runtimeId as never)) {
+    return { skipped: runtimeId }; // unknown to this app: skip, never reject
+  }
+  if (packageKind === "model") {
+    return { entry: parseKnownEntry(modelCatalogEntryV2Schema, raw, "model", runtimeId) };
+  }
+  if (packageKind === "native_runtime") {
+    return { entry: parseKnownEntry(nativeRuntimeCatalogEntryV2Schema, raw, "runtime", runtimeId) };
+  }
+  // Known id with a package kind this app does not implement: skip.
+  return { skipped: `${runtimeId}:${packageKind}` };
+}
+
+function parseKnownEntry(
+  schema: z.ZodType<CatalogV2Entry>,
+  raw: unknown,
+  kind: string,
+  runtimeId: string
+): CatalogV2Entry {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new LocalAiRuntimeError(
+      "runtime_catalog_invalid",
+      `Known ${kind} entry ${runtimeId} is malformed: ${parsed.error.issues
+        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; ")}`
+    );
+  }
+  return parsed.data;
+}
+
+/** Uniqueness identity of a v2 entry (audit B06). */
+function catalogEntryKey(entry: CatalogV2Entry): string {
+  return `${entry.runtimeId}|${entry.packageKind}|${entry.platform}|${entry.arch}|${entry.runtimeVersion}`;
 }
 
 /** Producer-side model manifest (manifest.json inside a model package). */

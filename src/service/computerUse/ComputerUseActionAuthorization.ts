@@ -34,11 +34,15 @@ export function canonicalizeActionRequest(
   return JSON.stringify({
     actionKind: request.actionKind,
     targetHandle: request.targetHandle,
+    toHandle: request.toHandle ?? null,
     observationId: request.observationId,
     point: request.point ? [request.point.x, request.point.y] : null,
     text: request.text ?? null,
     key: request.key ?? null,
     modifiers: request.modifiers ? [...request.modifiers].sort() : null,
+    button: request.button ?? null,
+    direction: request.direction ?? null,
+    amount: request.amount ?? null,
   });
 }
 

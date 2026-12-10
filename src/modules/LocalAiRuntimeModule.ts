@@ -6,7 +6,7 @@
  * through the path service + state store; this module never constructs raw
  * runtime paths.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +14,9 @@ import semver from "semver";
 import {
   LOCAL_AI_MODEL_RUNTIME_IDS,
   LOCAL_AI_RUNTIME_GROUPS,
+  LOCAL_AI_RUNTIME_IDS_V2,
 } from "@/entityTypes/localAiRuntimeTypes";
+import { localAiRuntimePackageManifestSchema } from "@/schemas/localAiRuntime";
 import type {
   LocalAiRuntimeCatalogEntry,
   LocalAiRuntimeDownloadPhase,
@@ -33,12 +35,18 @@ import type {
   LocalAiRuntimeUpdateOffer,
   ModelCatalogEntryV2,
   NativeRuntimeCatalogEntryV2,
+  InstalledGroundingModelManifest,
   ResolvedLocalAiRuntime,
+  RuntimeOperationLease,
+  GroundingExecutionProviderId,
 } from "@/entityTypes/localAiRuntimeTypes";
+import type { PendingActivationRecord } from "@/service/localAiRuntime/LocalAiRuntimeStateStore";
+import type { RuntimeDiagnosis } from "@/service/localAiRuntime/LocalAiRuntimeResolver";
 import { LocalAiRuntimeError } from "@/entityTypes/localAiRuntimeTypes";
 import type { LocalAiRuntimePathService } from "@/service/localAiRuntime/LocalAiRuntimePathService";
-import { groundingModelManifestSchema } from "@/schemas/localAiRuntime";
-import { isRegisteredAdapter } from "@/childprocess/computer-use/grounding/GroundingAdapterRegistry";
+import { parseInstalledGroundingModelManifest } from "@/service/localAiRuntime/LocalAiRuntimeModelManifestAdapter";
+import { selectCompatibleModelV2 } from "@/service/localAiRuntime/LocalAiRuntimeModelSelection";
+import { validateVisionPair } from "@/service/localAiRuntime/LocalAiRuntimeVisionPair";
 import type { LocalAiRuntimeStateStore } from "@/service/localAiRuntime/LocalAiRuntimeStateStore";
 import type { LocalAiRuntimeCatalogService } from "@/service/localAiRuntime/LocalAiRuntimeCatalogService";
 import type { LocalAiRuntimeCompatibilityService } from "@/service/localAiRuntime/LocalAiRuntimeCompatibilityService";
@@ -97,6 +105,24 @@ export interface LocalAiRuntimeModuleDeps {
   fileSetDownload?: LocalAiRuntimeFileSetDownloadServiceLike;
   /** Total system memory probe (§7.8); defaults to os.totalmem. */
   totalMemoryBytes?: () => number;
+  /**
+   * Audit B07: load the installed model before it becomes active. Absent =
+   * every file of the set must exist (weaker); a probe that throws or returns
+   * false fails the activation and restores the previous bytes.
+   */
+  probeModel?: (input: {
+    runtimeId: LocalAiRuntimeId;
+    runtimeVersion: string;
+    versionRoot: string;
+    manifestSha256: string;
+    /** Audit D05: the validated candidate record; the probe must not re-read disk. */
+    manifest: InstalledGroundingModelManifest;
+    /**
+     * Audit R07: the resolved native runtime the model depends on. The probe
+     * runs while this version is leased so an upgrade cannot swap under it.
+     */
+    runtime?: { runtimeId: LocalAiRuntimeId; runtimeVersion: string };
+  }) => Promise<boolean>;
 }
 
 /** Structural seam over LocalAiRuntimeFileSetDownloadService. */
@@ -112,6 +138,10 @@ export interface LocalAiRuntimeFileSetDownloadServiceLike {
 
 function grantKeyOf(operationId: string, runtimeId: LocalAiRuntimeId): string {
   return `${operationId}|${runtimeId}`;
+}
+
+function isModelRuntimeId(runtimeId: LocalAiRuntimeId): boolean {
+  return (LOCAL_AI_MODEL_RUNTIME_IDS as readonly string[]).includes(runtimeId);
 }
 
 export class LocalAiRuntimeModule {
@@ -138,48 +168,74 @@ export class LocalAiRuntimeModule {
       platform: this.deps.target.platform,
       arch: this.deps.target.arch,
     };
-    if (diagnosis.state === "ready" && diagnosis.manifest) {
+    if (diagnosis.state === "ready" && (diagnosis.manifest || diagnosis.modelManifest)) {
       base.lastVerifiedAt = new Date().toISOString();
+    }
+    // Audit R07: grounding model ids are described by the v2 catalog only; the
+    // v1 catalog has no model entries and must never be consulted for them.
+    if (isModelRuntimeId(runtimeId)) {
+      return this.decorateModelStatus(base, diagnosis);
     }
     // For not-installed runtimes, report an available version if the catalog
     // has one (best-effort; catalog failure is non-fatal for status).
     if (diagnosis.state === "not_installed") {
-      try {
-        const catalog = await this.deps.catalog.getCatalog();
-        const entry = this.deps.compatibility.findCompatibleEntry(
-          catalog,
-          runtimeId,
-          this.deps.target
-        );
-        if (entry) {
-          base.state = "download_required";
-          base.availableVersion = entry.runtimeVersion;
-          base.archiveSizeBytes = entry.archiveSizeBytes;
-        }
-      } catch {
-        // catalog unavailable: stay not_installed; remote features still work
+      const v1 = await this.findV1Entry(runtimeId);
+      if (v1) {
+        base.state = "download_required";
+        base.availableVersion = v1.runtimeVersion;
+        base.archiveSizeBytes = v1.archiveSizeBytes;
       }
     }
     if (diagnosis.state === "ready") {
       // Check for a newer compatible version (non-blocking best-effort).
-      try {
-        const catalog = await this.deps.catalog.getCatalog();
-        const entry = this.deps.compatibility.findCompatibleEntry(
-          catalog,
-          runtimeId,
-          this.deps.target
-        );
-        if (
-          entry &&
-          semver.gt(entry.runtimeVersion, diagnosis.installedVersion ?? "0.0.0")
-        ) {
-          base.state = "update_available";
-          base.availableVersion = entry.runtimeVersion;
-          base.archiveSizeBytes = entry.archiveSizeBytes;
-        }
-      } catch {
-        // ignore
+      const v1 = await this.findV1Entry(runtimeId);
+      if (v1 && semver.gt(v1.runtimeVersion, diagnosis.installedVersion ?? "0.0.0")) {
+        base.state = "update_available";
+        base.availableVersion = v1.runtimeVersion;
+        base.archiveSizeBytes = v1.archiveSizeBytes;
       }
+    }
+    return base;
+  }
+
+  /** Best-effort compatible v1 catalog entry; null when the catalog is unavailable. */
+  private async findV1Entry(
+    runtimeId: LocalAiRuntimeId
+  ): Promise<{ runtimeVersion: string; archiveSizeBytes: number } | null> {
+    try {
+      const catalog = await this.deps.catalog.getCatalog();
+      return this.deps.compatibility.findCompatibleEntry(
+        catalog,
+        runtimeId,
+        this.deps.target
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Audit R07: describe a grounding model id from the v2 catalog —
+   * `download_required` when nothing is installed, `update_available` when a
+   * newer entry exists; every other diagnosis state passes through unchanged.
+   */
+  private async decorateModelStatus(
+    base: LocalAiRuntimeStatus,
+    diagnosis: RuntimeDiagnosis
+  ): Promise<LocalAiRuntimeStatus> {
+    const entry = await this.selectAvailableModelV2(base.runtimeId);
+    if (!entry) return base;
+    if (diagnosis.state === "not_installed") {
+      base.state = "download_required";
+      base.availableVersion = entry.runtimeVersion;
+      base.archiveSizeBytes = entry.downloadSizeBytes;
+    } else if (
+      diagnosis.state === "ready" &&
+      semver.gt(entry.runtimeVersion, diagnosis.installedVersion ?? "0.0.0")
+    ) {
+      base.state = "update_available";
+      base.availableVersion = entry.runtimeVersion;
+      base.archiveSizeBytes = entry.downloadSizeBytes;
     }
     return base;
   }
@@ -189,6 +245,30 @@ export class LocalAiRuntimeModule {
   async prepareInstall(
     runtimeId: LocalAiRuntimeId
   ): Promise<LocalAiRuntimeInstallOffer> {
+    // Audit R07: grounding model installs are offered from the v2 catalog.
+    if (isModelRuntimeId(runtimeId)) {
+      const entry = await this.requireAvailableModelV2(runtimeId);
+      const operationId = randomUUID();
+      const consentToken = randomUUID();
+      const expiresAt = Date.now() + RUNTIME_CONSENT_TTL_MS;
+      this.grants.set(operationId, {
+        operationId,
+        runtimeId,
+        runtimeVersion: entry.runtimeVersion,
+        entrySha256: entry.manifestSha256,
+        consentToken,
+        expiresAt,
+      });
+      return {
+        operationId,
+        runtimeId,
+        runtimeVersion: entry.runtimeVersion,
+        archiveSizeBytes: entry.downloadSizeBytes,
+        installedSizeBytes: entry.installedSizeBytes,
+        consentToken,
+        expiresAt: new Date(expiresAt).toISOString(),
+      };
+    }
     const catalog = await this.deps.catalog.getCatalog();
     const entry = this.deps.compatibility.selectEntry(
       catalog,
@@ -228,6 +308,23 @@ export class LocalAiRuntimeModule {
       grant.operationId
     );
     try {
+      // Audit R07: model installs run the manifest-first v2 pipeline.
+      if (isModelRuntimeId(grant.runtimeId)) {
+        await this.runModelPipeline(
+          grant.runtimeId,
+          grant.runtimeVersion,
+          grant.entrySha256,
+          grant.operationId,
+          lease
+        );
+        this.grants.delete(grant.operationId);
+        return {
+          operationId: grant.operationId,
+          runtimeId: grant.runtimeId,
+          runtimeVersion: grant.runtimeVersion,
+          activated: !this.wasActivationDeferred(grant.operationId, grant.runtimeId),
+        };
+      }
       const catalog = await this.deps.catalog.getCatalog();
       const entry = this.deps.compatibility.selectEntry(
         catalog,
@@ -249,7 +346,8 @@ export class LocalAiRuntimeModule {
         operationId: grant.operationId,
         runtimeId: grant.runtimeId,
         runtimeVersion: entry.runtimeVersion,
-        activated: true,
+        // Audit D07: a deferred swap is prepared, not active.
+        activated: !this.wasActivationDeferred(grant.operationId, grant.runtimeId),
       };
     } finally {
       this.deps.coordinator.release(grant.operationId);
@@ -260,6 +358,73 @@ export class LocalAiRuntimeModule {
     return this.deps.coordinator.cancel(operationId);
   }
 
+  // ---- vision resource leases (T06/D07) ----
+
+  private readonly visionLeases = new Map<string, readonly { readonly id: LocalAiRuntimeId; readonly version: string }[]>();
+
+  /**
+   * Lease the grounding model AND its native runtime for one consumer (a
+   * Computer Use session, worker or probe). While held, an upgrade of either
+   * is deferred (D07). Null when either resource is not installed — the
+   * caller must then refuse the consumer.
+   */
+  async acquireVisionLease(input: {
+    readonly sessionId: string;
+    readonly modelRuntimeId: LocalAiRuntimeId;
+  }): Promise<{
+    readonly modelVersion: string;
+    readonly runtimeId: LocalAiRuntimeId;
+    readonly runtimeVersion: string;
+  } | null> {
+    const model = await this.deps.resolver.resolve(input.modelRuntimeId).catch(() => null);
+    if (!model) return null;
+    const runtime = await this.deps.resolver.resolve("grounding-onnxruntime").catch(() => null);
+    if (!runtime) return null;
+    // Audit R07: a lease is only granted for a compatible model + runtime
+    // pair — the required runtime version and a shared execution provider.
+    // The requirements live in the v2 catalog; when it is unavailable the
+    // pair cannot be measured, and the lease degrades to version leasing.
+    const catalog = await this.deps.getCatalogV2?.().catch(() => null);
+    const catalogModel = catalog?.runtimes.find(
+      (entry): entry is ModelCatalogEntryV2 =>
+        entry.packageKind === "model" &&
+        entry.runtimeId === input.modelRuntimeId &&
+        entry.runtimeVersion === model.runtimeVersion
+    );
+    if (catalogModel) {
+      const pair = validateVisionPair({
+        model: model.modelManifest,
+        catalogModel,
+        runtime: {
+          runtimeVersion: runtime.runtimeVersion,
+          executionProviders: (runtime.manifest?.executionProviders ??
+            []) as readonly GroundingExecutionProviderId[],
+        },
+      });
+      if (!pair.ok) return null;
+    }
+    this.releaseVisionLease(input.sessionId);
+    this.deps.coordinator.acquireVersionLease(input.modelRuntimeId, model.runtimeVersion);
+    this.deps.coordinator.acquireVersionLease("grounding-onnxruntime", runtime.runtimeVersion);
+    this.visionLeases.set(input.sessionId, [
+      { id: input.modelRuntimeId, version: model.runtimeVersion },
+      { id: "grounding-onnxruntime", version: runtime.runtimeVersion },
+    ]);
+    return {
+      modelVersion: model.runtimeVersion,
+      runtimeId: "grounding-onnxruntime",
+      runtimeVersion: runtime.runtimeVersion,
+    };
+  }
+
+  /** Release everything a consumer leased. Safe when nothing was leased. */
+  releaseVisionLease(sessionId: string): void {
+    for (const lease of this.visionLeases.get(sessionId) ?? []) {
+      this.deps.coordinator.releaseVersionLease(lease.id, lease.version);
+    }
+    this.visionLeases.delete(sessionId);
+  }
+
   // ---- repair ----
 
   async repair(
@@ -268,6 +433,23 @@ export class LocalAiRuntimeModule {
     const operationId = randomUUID();
     const lease = this.deps.coordinator.acquire(runtimeId, operationId);
     try {
+      // Audit R07: repairing a grounding model reinstalls through the v2 catalog.
+      if (isModelRuntimeId(runtimeId)) {
+        const entry = await this.requireAvailableModelV2(runtimeId);
+        await this.runModelPipeline(
+          runtimeId,
+          entry.runtimeVersion,
+          entry.manifestSha256,
+          operationId,
+          lease
+        );
+        return {
+          operationId,
+          runtimeId,
+          runtimeVersion: entry.runtimeVersion,
+          activated: !this.wasActivationDeferred(operationId, runtimeId),
+        };
+      }
       const catalog = await this.deps.catalog.getCatalog();
       const entry = this.deps.compatibility.selectEntry(
         catalog,
@@ -279,7 +461,7 @@ export class LocalAiRuntimeModule {
         operationId,
         runtimeId,
         runtimeVersion: entry.runtimeVersion,
-        activated: true,
+        activated: !this.wasActivationDeferred(operationId, runtimeId),
       };
     } finally {
       this.deps.coordinator.release(operationId);
@@ -293,6 +475,22 @@ export class LocalAiRuntimeModule {
   ): Promise<LocalAiRuntimeUpdateOffer | null> {
     const diagnosis = await this.deps.resolver.diagnose(runtimeId);
     if (!diagnosis.installedVersion) return null;
+    // Audit R07: model update checks read the v2 catalog, never v1.
+    if (isModelRuntimeId(runtimeId)) {
+      const modelEntry = await this.selectAvailableModelV2(runtimeId);
+      if (
+        !modelEntry ||
+        !semver.gt(modelEntry.runtimeVersion, diagnosis.installedVersion)
+      ) {
+        return null;
+      }
+      return {
+        runtimeId,
+        installedVersion: diagnosis.installedVersion,
+        availableVersion: modelEntry.runtimeVersion,
+        archiveSizeBytes: modelEntry.downloadSizeBytes,
+      };
+    }
     const catalog = await this.deps.catalog.getCatalog();
     const entry = this.deps.compatibility.findCompatibleEntry(
       catalog,
@@ -337,16 +535,13 @@ export class LocalAiRuntimeModule {
         );
       }
       await this.deps.disposeIdleWorker?.(runtimeId);
+      // Audit R07: nothing a deferred activation could bring back survives the
+      // removal — the durable intent, its in-memory callback, staged/backup
+      // bytes and every installed version (not only the active one).
+      this.deps.coordinator.clearPendingActivation(runtimeId);
+      await this.deps.state.clearPendingActivation(runtimeId).catch(() => undefined);
       await this.deps.state.clearActive(runtimeId);
-      if (version) {
-        const { versionRoot } = this.deps.paths.getRuntimePaths(
-          runtimeId,
-          version
-        );
-        if (this.deps.paths.isBeneathRuntimeRoot(versionRoot)) {
-          await fs.rm(versionRoot, { recursive: true, force: true });
-        }
-      }
+      await this.removeRuntimeDirectories(this.deps.paths.getRuntimeDir(runtimeId));
       if (removeModels && this.deps.getModelDirs) {
         for (const dir of this.deps.getModelDirs(runtimeId)) {
           await fs
@@ -360,6 +555,57 @@ export class LocalAiRuntimeModule {
   }
 
   // ---- internals ----
+
+  /**
+   * Remove every version directory plus any `.pending-<v>` / `.backup-<v>`
+   * directories beneath a runtime dir. State files (`active.json`,
+   * `pending-activation.json`) live beside them and are handled separately.
+   */
+  private async removeRuntimeDirectories(runtimeDir: string): Promise<void> {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(runtimeDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const name = entry.name;
+      const removable =
+        name.startsWith(".pending-") ||
+        name.startsWith(".backup-") ||
+        semver.valid(name) !== null;
+      if (!removable) continue;
+      await fs
+        .rm(path.join(runtimeDir, name), { recursive: true, force: true })
+        .catch(() => undefined);
+    }
+  }
+
+  private async selectAvailableModelV2(
+    runtimeId: LocalAiRuntimeId
+  ): Promise<ModelCatalogEntryV2 | null> {
+    if (!this.deps.getCatalogV2) return null;
+    try {
+      const catalog = await this.deps.getCatalogV2();
+      return this.selectModelV2(catalog, runtimeId);
+    } catch {
+      return null;
+    }
+  }
+
+  private async requireAvailableModelV2(
+    runtimeId: LocalAiRuntimeId
+  ): Promise<ModelCatalogEntryV2> {
+    const entry = await this.selectAvailableModelV2(runtimeId);
+    if (!entry) {
+      throw new LocalAiRuntimeError(
+        "runtime_catalog_target_missing",
+        `No v2 catalog entry for ${runtimeId} compatible with this target.`
+      );
+    }
+    return entry;
+  }
 
   private validateGrant(input: LocalAiRuntimeInstallRequest): ConsentGrant {
     const grant = this.grants.get(input.operationId);
@@ -482,7 +728,7 @@ export class LocalAiRuntimeModule {
       }
 
       this.emit(operationId, entry, "activating");
-      await this.activate(entry, stagingRoot, validation);
+      await this.activate(entry, stagingRoot, validation, operationId);
 
       this.emit(operationId, entry, "done");
     } catch (error) {
@@ -505,7 +751,8 @@ export class LocalAiRuntimeModule {
   private async activate(
     entry: LocalAiRuntimeCatalogEntry,
     stagingRoot: string,
-    validation: { manifest: ResolvedLocalAiRuntime["manifest"] }
+    validation: { manifest: ResolvedLocalAiRuntime["manifest"] },
+    operationId: string
   ): Promise<void> {
     const { versionRoot, runtimeDir } = this.deps.paths.getRuntimePaths(
       entry.runtimeId,
@@ -526,30 +773,68 @@ export class LocalAiRuntimeModule {
         true
       );
     }
-    await fs.rm(versionRoot, { recursive: true, force: true });
-    // Atomic on the same filesystem (both beneath runtimeRoot). The voice
-    // runtime's native addon is loaded in a disposable probe WORKER (never this
-    // main process), so no in-process file lock blocks the rename; the bounded
-    // retry handles transient AV/indexer locks on freshly extracted files.
-    await renameWithRetry(stagingRoot, versionRoot);
-
-    // Persist the manifest inside the version dir (extraction already wrote it,
-    // but ensure the state store index matches) and flip the active pointer.
-    await this.deps.state.writePackageManifest(
-      entry.runtimeId,
+    // Audit D07: a live session, worker or probe on the CURRENT active
+    // version must never see an upgrade become active underneath it. The
+    // swap waits beside it (durable intent) until the last lease releases —
+    // the same rule the model path applies.
+    const current = await this.deps.state.readActive(entry.runtimeId).catch(() => null);
+    if (
+      current?.runtimeVersion &&
+      current.runtimeVersion !== entry.runtimeVersion &&
+      this.deps.coordinator.isVersionLeased(entry.runtimeId, current.runtimeVersion)
+    ) {
+      const pendingRoot = path.join(runtimeDir, `.pending-${entry.runtimeVersion}`);
+      await fs.rm(pendingRoot, { recursive: true, force: true });
+      await renameWithRetry(stagingRoot, pendingRoot);
+      await this.deps.state.writePendingActivation(entry.runtimeId, {
+        schemaVersion: 1,
+        runtimeVersion: entry.runtimeVersion,
+        packageSha256: entry.sha256,
+        operationId,
+        deferredAt: new Date().toISOString(),
+      });
+      this.deps.coordinator.deferActivation(
+        entry.runtimeId,
+        entry.runtimeVersion,
+        () => this.commitDeferredNativeActivation(entry, validation.manifest, pendingRoot, versionRoot, runtimeDir)
+      );
+      this.deferredActivations.add(grantKeyOf(operationId, entry.runtimeId));
+      return;
+    }
+    // Audit B07: the swap and the manifest/pointer commit are one recoverable
+    // step — the previous version root is backed up, not deleted, and restored
+    // if anything before the pointer flip fails.
+    await this.activateRecoverably(
+      runtimeDir,
+      versionRoot,
       entry.runtimeVersion,
-      validation.manifest
+      // Atomic on the same filesystem (both beneath runtimeRoot). The voice
+      // runtime's native addon is loaded in a disposable probe WORKER (never
+      // this main process), so no in-process file lock blocks the rename.
+      () => renameWithRetry(stagingRoot, versionRoot),
+      async () => {
+        if (!validation.manifest) {
+          throw new LocalAiRuntimeError(
+            "runtime_manifest_invalid",
+            "Extracted native package has no manifest."
+          );
+        }
+        await this.deps.state.writePackageManifest(
+          entry.runtimeId,
+          entry.runtimeVersion,
+          validation.manifest
+        );
+        const previous = await this.deps.state.readActive(entry.runtimeId);
+        await this.deps.state.writeActive({
+          schemaVersion: 1,
+          runtimeId: entry.runtimeId,
+          runtimeVersion: entry.runtimeVersion,
+          activatedAt: new Date().toISOString(),
+          packageSha256: entry.sha256,
+          previousVersion: previous?.runtimeVersion,
+        });
+      }
     );
-
-    const previous = await this.deps.state.readActive(entry.runtimeId);
-    await this.deps.state.writeActive({
-      schemaVersion: 1,
-      runtimeId: entry.runtimeId,
-      runtimeVersion: entry.runtimeVersion,
-      activatedAt: new Date().toISOString(),
-      packageSha256: entry.sha256,
-      previousVersion: previous?.runtimeVersion,
-    });
 
     // Dispose an idle worker so the next start resolves the new version.
     await this.deps.disposeIdleWorker?.(entry.runtimeId).catch(() => undefined);
@@ -669,101 +954,90 @@ export class LocalAiRuntimeModule {
     input: LocalAiRuntimeInstallSetRequest
   ): Promise<LocalAiRuntimeInstallSetResult> {
     const grant = this.validateSetGrant(input);
-    const installed: Array<{
-      runtimeId: LocalAiRuntimeId;
-      runtimeVersion: string;
-      activated: boolean;
-    }> = [];
+    const installed: Array<{ runtimeId: LocalAiRuntimeId; runtimeVersion: string; activated: boolean }> = [];
     for (const entryGrant of grant.entries) {
-      const lease = this.deps.coordinator.acquire(
-        entryGrant.runtimeId,
-        grant.operationId
-      );
       try {
-        if ((LOCAL_AI_MODEL_RUNTIME_IDS as readonly string[]).includes(entryGrant.runtimeId)) {
-          await this.runModelPipeline(
-            entryGrant.runtimeId,
-            entryGrant.runtimeVersion,
-            entryGrant.identityHash,
-            grant.operationId,
-            lease
-          );
-          // Audit F12: a deferred activation is PREPARED, not active —
-          // report the truth so readiness/UI can distinguish them.
-        } else if (this.deps.getCatalogV2) {
-          // Audit A14: install-set natives install from the SAME v2 catalog
-          // the consent was prepared from, with identity binding (A13).
-          const catalogV2 = await this.deps.getCatalogV2();
-          const entry = this.selectNativeV2(catalogV2, entryGrant.runtimeId);
-          this.assertEntryIdentity(
-            entryGrant.runtimeId,
-            entryGrant.runtimeVersion,
-            entryGrant.identityHash,
-            entry.runtimeVersion,
-            entry.sha256
-          );
-          // Audit F12: an identical ALREADY-ACTIVE runtime is skipped — a
-          // code-only set reinstall must not redownload unchanged bytes.
-          const active = await this.deps.state
-            .readActive(entryGrant.runtimeId)
-            .catch(() => null);
-          if (active?.runtimeVersion === entry.runtimeVersion) {
-            const diagnosis = await this.deps.resolver
-              .diagnose(entryGrant.runtimeId)
-              .catch(() => null);
-            if (!diagnosis || diagnosis.state === "ready") {
-              installed.push({
-                runtimeId: entryGrant.runtimeId,
-                runtimeVersion: entry.runtimeVersion,
-                activated: true, // already active and healthy
-              });
-              continue;
-            }
-          }
-          // v2 native entries extend the v1 shape; the proven pipeline
-          // consumes them directly.
-          await this.runPipeline(entry, grant.operationId, lease);
-        } else {
-          // No v2 catalog configured (legacy composition): v1 path with
-          // version-only binding.
-          const catalog = await this.deps.catalog.getCatalog();
-          const entry = this.deps.compatibility.selectEntry(
-            catalog,
-            entryGrant.runtimeId,
-            this.deps.target
-          );
-          if (entry.runtimeVersion !== entryGrant.runtimeVersion) {
-            throw new LocalAiRuntimeError(
-              "runtime_manifest_invalid",
-              "Catalog changed between consent and install."
-            );
-          }
-          await this.runPipeline(entry, grant.operationId, lease);
+        const lease = this.deps.coordinator.acquire(entryGrant.runtimeId, grant.operationId);
+        const reused = await this.installSetEntry(entryGrant, grant.operationId, lease);
+        if (reused) {
+          // Audit F12/B07: measured healthy and byte-identical to consent.
+          installed.push({ runtimeId: entryGrant.runtimeId, runtimeVersion: entryGrant.runtimeVersion, activated: true });
+          continue;
         }
-        installed.push({
-          runtimeId: entryGrant.runtimeId,
-          runtimeVersion: entryGrant.runtimeVersion,
-          activated: !this.wasActivationDeferred(
-            grant.operationId,
-            entryGrant.runtimeId
-          ),
-        });
       } catch (error) {
+        // Audit R07: a later entry that is busy reports typed partial progress
+        // instead of throwing away the entries already installed.
         return {
           operationId: grant.operationId,
           installed,
           failedRuntimeId: entryGrant.runtimeId,
-          errorCode:
-            error instanceof LocalAiRuntimeError
-              ? error.code
-              : "runtime_unknown_error",
+          errorCode: error instanceof LocalAiRuntimeError ? error.code : "runtime_unknown_error",
         };
       } finally {
         this.deps.coordinator.release(grant.operationId);
       }
+      installed.push({
+        runtimeId: entryGrant.runtimeId,
+        runtimeVersion: entryGrant.runtimeVersion,
+        // Audit F12: a deferred activation is PREPARED, not active.
+        activated: !this.wasActivationDeferred(grant.operationId, entryGrant.runtimeId),
+      });
     }
     this.setGrants.delete(grant.operationId);
     return { operationId: grant.operationId, installed };
+  }
+
+  /** Returns true when an already-active healthy runtime was reused (nothing installed). */
+  private async installSetEntry(
+    entryGrant: SetConsentGrant["entries"][number],
+    operationId: string,
+    lease: RuntimeOperationLease
+  ): Promise<boolean> {
+    if (isModelRuntimeId(entryGrant.runtimeId)) {
+      await this.runModelPipeline(entryGrant.runtimeId, entryGrant.runtimeVersion, entryGrant.identityHash, operationId, lease);
+      return false;
+    }
+    if (this.deps.getCatalogV2) {
+      return this.installNativeV2(entryGrant, operationId, lease);
+    }
+    // No v2 catalog configured (legacy composition): v1 path with version-only binding.
+    const catalog = await this.deps.catalog.getCatalog();
+    const entry = this.deps.compatibility.selectEntry(catalog, entryGrant.runtimeId, this.deps.target);
+    if (entry.runtimeVersion !== entryGrant.runtimeVersion) {
+      throw new LocalAiRuntimeError("runtime_manifest_invalid", "Catalog changed between consent and install.");
+    }
+    await this.runPipeline(entry, operationId, lease);
+    return false;
+  }
+
+  /** Audit A14: install-set natives install from the SAME v2 catalog the consent was prepared from. */
+  private async installNativeV2(
+    entryGrant: SetConsentGrant["entries"][number],
+    operationId: string,
+    lease: RuntimeOperationLease
+  ): Promise<boolean> {
+    const catalogV2 = await this.deps.getCatalogV2?.();
+    if (!catalogV2) {
+      throw new LocalAiRuntimeError("runtime_catalog_unavailable", "The v2 runtime catalog is not configured in this build.");
+    }
+    const entry = this.selectNativeV2(catalogV2, entryGrant.runtimeId);
+    this.assertEntryIdentity(entryGrant.runtimeId, entryGrant.runtimeVersion, entryGrant.identityHash, entry.runtimeVersion, entry.sha256);
+    if (await this.reuseHealthyActiveNative(entryGrant, entry.sha256)) {
+      return true;
+    }
+    // v2 native entries extend the v1 shape; the proven pipeline consumes them directly.
+    await this.runPipeline(entry, operationId, lease);
+    return false;
+  }
+
+  /** Audit F12/B07: an identical ALREADY-ACTIVE runtime is reused, never redownloaded. */
+  private async reuseHealthyActiveNative(entryGrant: { readonly runtimeId: LocalAiRuntimeId; readonly runtimeVersion: string }, sha256: string): Promise<boolean> {
+    const active = await this.deps.state.readActive(entryGrant.runtimeId).catch(() => null);
+    if (active?.runtimeVersion !== entryGrant.runtimeVersion) return false;
+    const diagnosis = await this.deps.resolver.diagnose(entryGrant.runtimeId).catch(() => null);
+    // Reuse requires a MEASURED healthy install whose active pointer carries
+    // exactly the consented hash; a failed diagnosis is never healthy.
+    return diagnosis?.state === "ready" && active.packageSha256 === sha256;
   }
 
   /** Delete every model version that is neither active, leased, nor pending. */
@@ -826,49 +1100,9 @@ export class LocalAiRuntimeModule {
     catalog: import("@/entityTypes/localAiRuntimeTypes").LocalAiRuntimeCatalogV2,
     runtimeId: LocalAiRuntimeId
   ): ModelCatalogEntryV2 {
-    const candidates = catalog.runtimes.filter(
-      (e): e is ModelCatalogEntryV2 =>
-        e.runtimeId === runtimeId && e.packageKind === "model"
-    );
-    if (candidates.length === 0) {
-      throw new LocalAiRuntimeError(
-        "runtime_catalog_target_missing",
-        `No ${runtimeId} model entry in the v2 catalog.`
-      );
-    }
-    // Audit F12: full compatibility — app-version window, built-in adapter
-    // registration, architecture/contract/processing revisions, and an
-    // execution provider supported by the runtime requirement.
-    const target = this.deps.target;
-    const compatible = candidates.filter((entry) => {
-      const appOk =
-        semver.satisfies(target.appVersion, `>=${entry.minAppVersion}`) &&
-        (!entry.maxAppVersion ||
-          semver.satisfies(target.appVersion, `<=${entry.maxAppVersion}`));
-      const adapterOk = isRegisteredAdapter(entry.groundingAdapterId);
-      const runtimeEntry = catalog.runtimes.find(
-        (r) =>
-          r.runtimeId === entry.requiresRuntime.runtimeId &&
-          r.packageKind === "native_runtime" &&
-          semver.gte(r.runtimeVersion, entry.requiresRuntime.minVersion)
-      );
-      const providerOk =
-        !!runtimeEntry &&
-        runtimeEntry.packageKind === "native_runtime" &&
-        entry.supportedExecutionProviders.some((p) =>
-          (runtimeEntry.executionProviders ?? ["cpu"]).includes(p)
-        );
-      return appOk && adapterOk && providerOk;
-    });
-    if (compatible.length === 0) {
-      throw new LocalAiRuntimeError(
-        "runtime_catalog_target_missing",
-        `No ${runtimeId} model entry compatible with app ${target.appVersion} ` +
-          `and this build's adapters/execution providers.`
-      );
-    }
-    compatible.sort((a, b) => semver.rcompare(a.runtimeVersion, b.runtimeVersion));
-    return compatible[0];
+    // Audit B06: the complete tuple is validated against the runtime that
+    // resolves for THIS target and ABI (see LocalAiRuntimeModelSelection).
+    return selectCompatibleModelV2(catalog, runtimeId, this.deps.target);
   }
 
   private validateSetGrant(
@@ -949,6 +1183,16 @@ export class LocalAiRuntimeModule {
       entry.runtimeVersion,
       entry.manifestSha256
     );
+    // Audit R07: never install a model on a native dependency whose activation
+    // was deferred — the runtime it needs is not active yet.
+    const requiredRuntimeId: LocalAiRuntimeId = entry.requiresRuntime.runtimeId;
+    if (this.deps.coordinator.hasPendingActivation(requiredRuntimeId)) {
+      throw new LocalAiRuntimeError(
+        "runtime_busy",
+        `The ${requiredRuntimeId} runtime activation is deferred; the model cannot use it yet.`,
+        true
+      );
+    }
     await this.deps.paths.ensureOperationDirectories();
     const { stagingRoot } = this.deps.paths.createOperationPaths(operationId);
     try {
@@ -970,7 +1214,9 @@ export class LocalAiRuntimeModule {
       const manifestRaw = JSON.parse(
         await fs.readFile(manifestPath, "utf8")
       ) as unknown;
-      const manifest = groundingModelManifestSchema.parse(manifestRaw);
+      // Audit B05: accept the host shape or the producer's canonical document
+      // through validated conversion.
+      const manifest = parseInstalledGroundingModelManifest(manifestRaw);
       if (
         manifest.runtimeId !== entry.runtimeId ||
         manifest.runtimeVersion !== entry.runtimeVersion ||
@@ -1008,45 +1254,42 @@ export class LocalAiRuntimeModule {
         const pendingRoot = path.join(runtimeDir, `.pending-${entry.runtimeVersion}`);
         await fs.rm(pendingRoot, { recursive: true, force: true });
         await renameWithRetry(stagingRoot, pendingRoot);
+        // Audit B07: the intent is durable BEFORE the deferral so a restart
+        // can reconcile a swap that never ran or half ran.
+        await this.deps.state.writePendingActivation(entry.runtimeId, {
+          schemaVersion: 1,
+          runtimeVersion: entry.runtimeVersion,
+          packageSha256: entry.manifestSha256,
+          operationId,
+          deferredAt: new Date().toISOString(),
+        });
         this.deps.coordinator.deferActivation(
           entry.runtimeId,
           entry.runtimeVersion,
-          async () => {
-            await fs.rm(versionRoot, { recursive: true, force: true });
-            await renameWithRetry(pendingRoot, versionRoot);
-            await this.activateModelPointer(entry, manifest);
-          }
+          () => this.commitDeferredActivation(entry, manifest, pendingRoot, versionRoot, runtimeDir)
         );
         this.deferredActivations.add(grantKeyOf(operationId, entry.runtimeId));
         return; // activated later, when leases drop (CU-INST-16)
       }
-      // Audit A15: preserve the working bytes if the swap fails — back up
-      // the existing version, restore on any error.
-      let backupRoot: string | null = null;
-      const existing = await fs.stat(versionRoot).then(
-        () => true,
-        () => false
-      );
-      if (existing) {
-        backupRoot = path.join(runtimeDir, `.backup-${entry.runtimeVersion}`);
-        await fs.rm(backupRoot, { recursive: true, force: true });
-        await renameWithRetry(versionRoot, backupRoot);
-      }
-      try {
-        await renameWithRetry(stagingRoot, versionRoot);
-      } catch (error) {
-        if (backupRoot) await renameWithRetry(backupRoot, versionRoot).catch(() => undefined);
-        throw error;
-      }
-      if (backupRoot) {
-        await fs.rm(backupRoot, { recursive: true, force: true }).catch(() => undefined);
-      }
-      await this.deps.state.writePackageManifest(
-        entry.runtimeId,
+      // Audit B07: probe, manifest and pointer commit as ONE recoverable step;
+      // the previous bytes stay in the backup until the pointer has flipped.
+      await this.activateRecoverably(
+        runtimeDir,
+        versionRoot,
         entry.runtimeVersion,
-        manifest as unknown as ResolvedLocalAiRuntime["manifest"]
+        () => renameWithRetry(stagingRoot, versionRoot),
+        async () => {
+          await this.probeModelBeforeActivation(entry, versionRoot, manifest);
+          // Audit B05: a model record is persisted with the model schema,
+          // never cast into the native package-manifest type.
+          await this.deps.state.writeModelManifest(
+            entry.runtimeId,
+            entry.runtimeVersion,
+            manifest
+          );
+          await this.activateModelPointer(entry, manifest);
+        }
       );
-      await this.activateModelPointer(entry, manifest);
       // Audit F13: activation succeeded — the installed staging bytes are
       // authoritative, so drop the crash-durable cache names for them.
       if (this.deps.fileSetDownload && "dropVerifiedCache" in this.deps.fileSetDownload) {
@@ -1080,14 +1323,492 @@ export class LocalAiRuntimeModule {
   }
 
   /** active.json flip + manifest index write for a model version. */
+  /**
+   * Audit B07: recoverable activation. `swap` moves the new bytes into the
+   * version root (the existing root is backed up first, never deleted);
+   * `commit` persists the manifest and flips the pointer. The backup is
+   * removed only after commit succeeds and restored on ANY failure, so
+   * working bytes survive a probe, manifest or pointer failure.
+   */
+  private async activateRecoverably(
+    runtimeDir: string,
+    versionRoot: string,
+    version: string,
+    swap: () => Promise<void>,
+    commit: () => Promise<void>
+  ): Promise<void> {
+    const backupRoot = path.join(runtimeDir, `.backup-${version}`);
+    const existing = await fs.stat(versionRoot).then(
+      () => true,
+      () => false
+    );
+    if (existing) {
+      await fs.rm(backupRoot, { recursive: true, force: true });
+      await renameWithRetry(versionRoot, backupRoot);
+    }
+    try {
+      await swap();
+      await commit();
+    } catch (error) {
+      await fs.rm(versionRoot, { recursive: true, force: true }).catch(() => undefined);
+      if (existing) {
+        await renameWithRetry(backupRoot, versionRoot).catch(() => undefined);
+      }
+      throw error;
+    }
+    if (existing) {
+      await fs.rm(backupRoot, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /** Audit B07: the model must load before it becomes active. */
+  private async probeModelBeforeActivation(
+    entry: ModelCatalogEntryV2,
+    versionRoot: string,
+    manifest: InstalledGroundingModelManifest
+  ): Promise<void> {
+    const probe = this.deps.probeModel;
+    if (probe) {
+      // Audit R07: the probe is bound to a healthy model + runtime pair: the
+      // required native runtime must resolve, and its version is leased for
+      // the duration of the probe so an upgrade cannot swap underneath it.
+      const requiredRuntimeId: LocalAiRuntimeId =
+        entry.requiresRuntime?.runtimeId ?? "grounding-onnxruntime";
+      const runtime = await this.resolveRequiredRuntime(requiredRuntimeId);
+      if (!runtime) {
+        throw new LocalAiRuntimeError(
+          "runtime_dependency_missing",
+          `The ${requiredRuntimeId} runtime required by ${entry.runtimeId} is not resolvable.`
+        );
+      }
+      this.deps.coordinator.acquireVersionLease(
+        requiredRuntimeId,
+        runtime.runtimeVersion
+      );
+      try {
+        // Audit D05: at this point the version directory still holds the
+        // PRODUCER manifest.json; the probe gets the validated candidate record.
+        const ok = await probe({
+          runtimeId: entry.runtimeId,
+          runtimeVersion: entry.runtimeVersion,
+          versionRoot,
+          manifestSha256: entry.manifestSha256,
+          manifest,
+          runtime: {
+            runtimeId: requiredRuntimeId,
+            runtimeVersion: runtime.runtimeVersion,
+          },
+        });
+        if (!ok) {
+          throw new LocalAiRuntimeError(
+            "runtime_health_check_failed",
+            "Installed model failed its activation probe."
+          );
+        }
+      } finally {
+        this.deps.coordinator.releaseVersionLease(
+          requiredRuntimeId,
+          runtime.runtimeVersion
+        );
+      }
+      return;
+    }
+    if (!(await this.modelFilesMatch(versionRoot, entry.files))) {
+      throw new LocalAiRuntimeError(
+        "runtime_manifest_invalid",
+        "Installed model file set is incomplete or truncated before activation."
+      );
+    }
+  }
+
+  /**
+   * Resolve the native runtime a model depends on. A real resolver measures
+   * the install; a composition without one (legacy/test stub) falls back to
+   * the active pointer so the probe still knows which version it is bound to.
+   */
+  private async resolveRequiredRuntime(
+    runtimeId: LocalAiRuntimeId
+  ): Promise<{ runtimeId: LocalAiRuntimeId; runtimeVersion: string } | null> {
+    const resolver = this.deps.resolver as unknown as {
+      resolve?: (
+        id: LocalAiRuntimeId
+      ) => Promise<ResolvedLocalAiRuntime | null>;
+    };
+    if (typeof resolver.resolve === "function") {
+      const resolved = await resolver.resolve(runtimeId).catch(() => null);
+      return resolved
+        ? { runtimeId, runtimeVersion: resolved.runtimeVersion }
+        : null;
+    }
+    const active = await this.deps.state.readActive(runtimeId).catch(() => null);
+    return active
+      ? { runtimeId, runtimeVersion: active.runtimeVersion }
+      : null;
+  }
+
+  /** Byte-length (and presence) check for every file of a model set. */
+  private async modelFilesMatch(
+    root: string,
+    files: readonly { path: string; sizeBytes: number }[]
+  ): Promise<boolean> {
+    for (const file of files) {
+      const size = await fs.stat(path.join(root, file.path)).then(
+        (stat) => stat.size,
+        () => null
+      );
+      if (size === null || size !== file.sizeBytes) return false;
+    }
+    return true;
+  }
+
+  /** Audit B07: the deferred swap — recoverable, probe-gated, then the record clears. */
+  private async commitDeferredActivation(
+    entry: ModelCatalogEntryV2,
+    manifest: InstalledGroundingModelManifest,
+    pendingRoot: string,
+    versionRoot: string,
+    runtimeDir: string
+  ): Promise<void> {
+    try {
+      await this.activateRecoverably(
+        runtimeDir,
+        versionRoot,
+        entry.runtimeVersion,
+        () => renameWithRetry(pendingRoot, versionRoot),
+        async () => {
+          await this.probeModelBeforeActivation(entry, versionRoot, manifest);
+          await this.deps.state.writeModelManifest(
+            entry.runtimeId,
+            entry.runtimeVersion,
+            manifest
+          );
+          await this.activateModelPointer(entry, manifest);
+        }
+      );
+    } catch (error) {
+      // The staged bytes failed or were rolled back; nothing is left to
+      // reconcile, so the durable intent must not survive.
+      await this.deps.state.clearPendingActivation(entry.runtimeId).catch(() => undefined);
+      throw error;
+    }
+    await this.deps.state.clearPendingActivation(entry.runtimeId);
+  }
+
+  /**
+   * Audit B07: complete deferred activations a restart interrupted. A record
+   * whose pending bytes are gone is stale and cleared; a record whose versions
+   * are still leased waits; otherwise the pending bytes are committed.
+   */
+  async reconcilePendingActivations(): Promise<void> {
+    const readPending = this.deps.state.readPendingActivation;
+    if (typeof readPending !== "function") return;
+    for (const runtimeId of LOCAL_AI_RUNTIME_IDS_V2) {
+      // Audit F09: one runtime's invalid manifest or failed commit must never
+      // prevent the later recoveries.
+      try {
+        await this.reconcilePendingActivation(runtimeId, readPending);
+      } catch (error) {
+        console.warn(`[local-ai-runtime] pending activation reconcile failed for ${runtimeId}:`, error instanceof Error ? error.message : error);
+      }
+    }
+  }
+
+  private async reconcilePendingActivation(
+    runtimeId: LocalAiRuntimeId,
+    readPending: (runtimeId: LocalAiRuntimeId) => Promise<PendingActivationRecord | null>
+  ): Promise<void> {
+    const coordinator = this.deps.coordinator;
+    // Audit R07: never race an in-flight deferred commit, and never bypass the
+    // per-runtime operation lock.
+    await coordinator.waitForPendingActivation(runtimeId);
+    const operationId = `reconcile-${randomUUID()}`;
+    try {
+      coordinator.acquire(runtimeId, operationId);
+    } catch {
+      return; // busy: leave the durable intent for later
+    }
+    try {
+      const record = await readPending.call(this.deps.state, runtimeId).catch(() => null);
+      if (!record) {
+        // Audit R07: a crash after the backup rename but before the swap left
+        // no record; the old bytes are restored from their `.backup-<v>` slot.
+        await this.recoverOrphanBackups(runtimeId);
+        coordinator.clearPendingActivation(runtimeId);
+        return;
+      }
+      const { runtimeDir, versionRoot } = this.deps.paths.getRuntimePaths(runtimeId, record.runtimeVersion);
+      const pendingRoot = path.join(runtimeDir, `.pending-${record.runtimeVersion}`);
+      const swapped = record.phase === "swapped";
+      const sourceRoot = swapped ? versionRoot : pendingRoot;
+      const sourceExists = await fs.stat(sourceRoot).then(() => true, () => false);
+      if (!sourceExists) {
+        await this.clearPendingIntent(runtimeId);
+        return;
+      }
+      if (await this.activationBlockedByLease(runtimeId, record.runtimeVersion)) return;
+      const manifestRaw = await fs.readFile(path.join(sourceRoot, "manifest.json"), "utf8");
+      // Audit D07: native runtimes defer too; each kind commits with its own
+      // manifest schema.
+      if (!isModelRuntimeId(runtimeId)) {
+        await this.commitPendingNative(runtimeId, record, manifestRaw, sourceRoot, versionRoot, runtimeDir, swapped);
+        coordinator.clearPendingActivation(runtimeId);
+        return;
+      }
+      const manifest = parseInstalledGroundingModelManifest(JSON.parse(manifestRaw) as unknown);
+      // Audit R07: staged bytes are re-verified against the durable record
+      // before they may become active — a tampered set is never activated.
+      if (!(await this.verifyStagedModel(record, sourceRoot, manifestRaw, manifest))) {
+        await fs.rm(pendingRoot, { recursive: true, force: true }).catch(() => undefined);
+        if (swapped) {
+          await fs.rm(versionRoot, { recursive: true, force: true }).catch(() => undefined);
+        }
+        await this.clearPendingIntent(runtimeId);
+        return;
+      }
+      const entry = {
+        runtimeId,
+        runtimeVersion: record.runtimeVersion,
+        manifestSha256: record.packageSha256,
+        files: manifest.files.map((file) => ({ path: file.path, sizeBytes: file.sizeBytes, sha256: file.sha256 })),
+      } as unknown as ModelCatalogEntryV2;
+      if (swapped) {
+        await this.commitSwappedModel(runtimeId, entry, manifest, versionRoot);
+      } else {
+        await this.commitDeferredActivation(entry, manifest, pendingRoot, versionRoot, runtimeDir);
+      }
+      coordinator.clearPendingActivation(runtimeId);
+    } finally {
+      coordinator.release(operationId);
+    }
+  }
+
+  /** Clear a durable + in-memory pending intent (success or unrecoverable). */
+  private async clearPendingIntent(runtimeId: LocalAiRuntimeId): Promise<void> {
+    this.deps.coordinator.clearPendingActivation(runtimeId);
+    await this.deps.state.clearPendingActivation(runtimeId).catch(() => undefined);
+  }
+
+  /**
+   * Audit R07: restore an old version whose bytes were moved aside by a swap
+   * that never completed. A backup is only restored when no bytes occupy the
+   * version root; otherwise it is stale and removed.
+   */
+  private async recoverOrphanBackups(runtimeId: LocalAiRuntimeId): Promise<void> {
+    const runtimeDir = this.deps.paths.getRuntimeDir(runtimeId);
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(runtimeDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(".backup-")) continue;
+      const version = entry.name.slice(".backup-".length);
+      if (semver.valid(version) === null) continue;
+      const backupRoot = path.join(runtimeDir, entry.name);
+      const { versionRoot } = this.deps.paths.getRuntimePaths(runtimeId, version);
+      const occupied = await fs.stat(versionRoot).then(() => true, () => false);
+      if (occupied) {
+        await fs.rm(backupRoot, { recursive: true, force: true }).catch(() => undefined);
+        continue;
+      }
+      await renameWithRetry(backupRoot, versionRoot).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Audit R07: a swapped record only has manifest/pointer left to commit. The
+   * bytes are already in the version root and were verified by the caller.
+   */
+  private async commitSwappedModel(
+    runtimeId: LocalAiRuntimeId,
+    entry: ModelCatalogEntryV2,
+    manifest: InstalledGroundingModelManifest,
+    versionRoot: string
+  ): Promise<void> {
+    try {
+      await this.probeModelBeforeActivation(entry, versionRoot, manifest);
+      await this.deps.state.writeModelManifest(runtimeId, entry.runtimeVersion, manifest);
+      await this.activateModelPointer(entry, manifest);
+    } catch (error) {
+      await this.clearPendingIntent(runtimeId);
+      throw error;
+    }
+    await this.clearPendingIntent(runtimeId);
+  }
+
+  /** Verify the staged manifest and every file match the durable record. */
+  private async verifyStagedModel(
+    record: PendingActivationRecord,
+    sourceRoot: string,
+    manifestRaw: string,
+    manifest: InstalledGroundingModelManifest
+  ): Promise<boolean> {
+    const manifestSha = createHash("sha256")
+      .update(Buffer.from(manifestRaw, "utf8"))
+      .digest("hex");
+    if (manifestSha !== record.packageSha256) return false;
+    for (const file of manifest.files) {
+      const filePath = path.join(sourceRoot, file.path);
+      const size = await fs.stat(filePath).then((stat) => stat.size, () => null);
+      if (size === null || size !== file.sizeBytes) return false;
+      const bytes = await fs.readFile(filePath).catch(() => null);
+      if (!bytes) return false;
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      if (hash !== file.sha256) return false;
+    }
+    return true;
+  }
+
+
+  /** A pending or active version still leased by a worker blocks its commit. */
+  private async activationBlockedByLease(runtimeId: LocalAiRuntimeId, pendingVersion: string): Promise<boolean> {
+    if (this.deps.coordinator.isVersionLeased(runtimeId, pendingVersion)) return true;
+    const active = await this.deps.state.readActive(runtimeId).catch(() => null);
+    return !!active?.runtimeVersion && this.deps.coordinator.isVersionLeased(runtimeId, active.runtimeVersion);
+  }
+
+  private async commitPendingNative(
+    runtimeId: LocalAiRuntimeId,
+    record: PendingActivationRecord,
+    manifestRaw: string,
+    sourceRoot: string,
+    versionRoot: string,
+    runtimeDir: string,
+    swapped = false
+  ): Promise<void> {
+    const nativeManifest = localAiRuntimePackageManifestSchema.safeParse(JSON.parse(manifestRaw) as unknown);
+    if (!nativeManifest.success || nativeManifest.data.runtimeVersion !== record.runtimeVersion) {
+      await this.clearPendingIntent(runtimeId);
+      return;
+    }
+    if (swapped) {
+      await this.commitSwappedNative(runtimeId, record, nativeManifest.data, versionRoot);
+      return;
+    }
+    await this.commitDeferredNativeActivation(
+      { runtimeId, runtimeVersion: record.runtimeVersion, sha256: record.packageSha256 } as LocalAiRuntimeCatalogEntry,
+      nativeManifest.data,
+      sourceRoot,
+      versionRoot,
+      runtimeDir
+    );
+  }
+
+  /** A native swap that already landed only needs its manifest/pointer commit. */
+  private async commitSwappedNative(
+    runtimeId: LocalAiRuntimeId,
+    record: PendingActivationRecord,
+    manifest: ResolvedLocalAiRuntime["manifest"],
+    versionRoot: string
+  ): Promise<void> {
+    try {
+      if (!manifest) {
+        throw new LocalAiRuntimeError("runtime_manifest_invalid", "Swapped native package has no manifest.");
+      }
+      const health = await this.deps.health.check({
+        runtime: {
+          runtimeId,
+          runtimeVersion: record.runtimeVersion,
+          runtimeRoot: versionRoot,
+          manifest,
+          entryPath: manifest.entryPoint ? path.join(versionRoot, manifest.entryPoint) : undefined,
+          moduleRequirePath: manifest.entryModule ? path.join(versionRoot, "package.json") : undefined,
+        },
+        mode: "runtime_only",
+        timeoutMs: this.deps.healthCheckTimeoutMs ?? 30_000,
+      });
+      if (!health.ok) {
+        throw new LocalAiRuntimeError(
+          "runtime_health_check_failed",
+          health.errorMessage ?? "Health check failed."
+        );
+      }
+      await this.deps.state.writePackageManifest(runtimeId, record.runtimeVersion, manifest);
+      const previous = await this.deps.state.readActive(runtimeId);
+      await this.deps.state.writeActive({
+        schemaVersion: 1,
+        runtimeId,
+        runtimeVersion: record.runtimeVersion,
+        activatedAt: new Date().toISOString(),
+        packageSha256: record.packageSha256,
+        previousVersion: previous?.runtimeVersion,
+      });
+    } catch (error) {
+      await this.clearPendingIntent(runtimeId);
+      throw error;
+    }
+    await this.clearPendingIntent(runtimeId);
+  }
+
+
+  /**
+   * Audit D07: the deferred native swap. The pending bytes are re-checked by
+   * the runtime health probe BEFORE the pointer flips; a failed probe (or any
+   * other failure) restores the previous version and clears the intent.
+   */
+  private async commitDeferredNativeActivation(
+    entry: LocalAiRuntimeCatalogEntry,
+    manifest: ResolvedLocalAiRuntime["manifest"],
+    pendingRoot: string,
+    versionRoot: string,
+    runtimeDir: string
+  ): Promise<void> {
+    try {
+      await this.activateRecoverably(
+        runtimeDir,
+        versionRoot,
+        entry.runtimeVersion,
+        () => renameWithRetry(pendingRoot, versionRoot),
+        async () => {
+          if (!manifest) {
+            throw new LocalAiRuntimeError("runtime_manifest_invalid", "Pending native package has no manifest.");
+          }
+          const health = await this.deps.health.check({
+            runtime: {
+              runtimeId: entry.runtimeId,
+              runtimeVersion: entry.runtimeVersion,
+              runtimeRoot: versionRoot,
+              manifest,
+              entryPath: manifest.entryPoint ? path.join(versionRoot, manifest.entryPoint) : undefined,
+              moduleRequirePath: manifest.entryModule ? path.join(versionRoot, "package.json") : undefined,
+            },
+            mode: "runtime_only",
+            timeoutMs: this.deps.healthCheckTimeoutMs ?? 30_000,
+          });
+          if (!health.ok) {
+            throw new LocalAiRuntimeError(
+              "runtime_health_check_failed",
+              health.errorMessage ?? "Health check failed."
+            );
+          }
+          await this.deps.state.writePackageManifest(entry.runtimeId, entry.runtimeVersion, manifest);
+          const previous = await this.deps.state.readActive(entry.runtimeId);
+          await this.deps.state.writeActive({
+            schemaVersion: 1,
+            runtimeId: entry.runtimeId,
+            runtimeVersion: entry.runtimeVersion,
+            activatedAt: new Date().toISOString(),
+            packageSha256: entry.sha256,
+            previousVersion: previous?.runtimeVersion,
+          });
+        }
+      );
+    } catch (error) {
+      await this.deps.state.clearPendingActivation(entry.runtimeId).catch(() => undefined);
+      throw error;
+    }
+    await this.deps.state.clearPendingActivation(entry.runtimeId);
+  }
+
   private async activateModelPointer(
     entry: ModelCatalogEntryV2,
-    manifest: unknown
+    manifest: InstalledGroundingModelManifest
   ): Promise<void> {
-    await this.deps.state.writePackageManifest(
+    await this.deps.state.writeModelManifest(
       entry.runtimeId,
       entry.runtimeVersion,
-      manifest as ResolvedLocalAiRuntime["manifest"]
+      manifest
     );
     const previous = await this.deps.state.readActive(entry.runtimeId);
     await this.deps.state.writeActive({
