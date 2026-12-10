@@ -85,14 +85,24 @@ export default ({ mode }) => {
             // Plugin Hub (community catalog) base URL — first-party constant
             // consumed by src/config/pluginHubUrl.ts (see that file for why
             // process.env is used instead of import.meta.env).
-            'process.env.VITE_PLUGIN_HUB_URL': JSON.stringify(
-                process.env.VITE_PLUGIN_HUB_URL || ''
-            ),
-            'process.env.AIFETCHLY_ALLOW_HTTP_HUB': JSON.stringify(
-                process.env.AIFETCHLY_ALLOW_HTTP_HUB ||
-                process.env.VITE_ALLOW_HTTP_HUB ||
-                (String(process.env.VITE_PLUGIN_HUB_URL || '').startsWith('http://') ? '1' : '')
-            ),
+            // Baked for PRODUCTION builds only (same rationale as
+            // AIFETCHLY_SEND_MAIN_LOG_TAIL below): in dev/test the bundle
+            // keeps a live process.env read so tests can stub the value per
+            // case (vi.stubEnv) and dev uses forge's dotenv-loaded env.
+            // Baking it unconditionally embedded the developer's local .env
+            // value into every test bundle, silently overriding stubs.
+            ...(mode === 'production'
+                ? {
+                      'process.env.VITE_PLUGIN_HUB_URL': JSON.stringify(
+                          process.env.VITE_PLUGIN_HUB_URL || ''
+                      ),
+                      'process.env.AIFETCHLY_ALLOW_HTTP_HUB': JSON.stringify(
+                          process.env.AIFETCHLY_ALLOW_HTTP_HUB ||
+                          process.env.VITE_ALLOW_HTTP_HUB ||
+                          (String(process.env.VITE_PLUGIN_HUB_URL || '').startsWith('http://') ? '1' : '')
+                      ),
+                  }
+                : {}),
             // Bake the crash-upload mainLogTail rollout flag for PRODUCTION
             // builds only: packaged apps launched from Finder/Start Menu have
             // no shell env, so the value must come from the build environment
@@ -121,6 +131,15 @@ export default ({ mode }) => {
             //   test/vitest/main/components/vitest.config.mjs
             include: ['test/vitest/main/**/*.test.ts', '!test/vitest/main/components/**'],
             exclude: ['**/.claude/**', '**/.worktrees/**', '**/node_modules/**'],
+            // Full-suite budget (10422 tests over ~940 files on a forks pool):
+            // DB-heavy integration tests (EmailReply upgrade, ToolResult epoch
+            // fence, AIChatTurnQueue) exceed the 5s default only when many
+            // workers contend for I/O, and HookDispatcher's module-warming
+            // beforeAll exceeded the 10s hook budget the same way. Generous
+            // ceilings keep the full suite deterministic without masking real
+            // hangs (30s is still an obvious stall).
+            testTimeout: 20000,
+            hookTimeout: 30000,
             // NOTE: Do NOT set `environment: 'happy-dom'` globally here.
             // Doing so breaks non-component tests (e.g. AIChatQueryLoopAsyncPoll)
             // because happy-dom interferes with resolution of Node builtins
