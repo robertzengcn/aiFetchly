@@ -125,6 +125,15 @@ vi.mock("@/views/api/managedBrowser", () => ({
   onManagedBrowserChatNotice: vi.fn((): (() => void) => (): void => undefined),
   onManagedBrowserProgress: vi.fn((): (() => void) => (): void => undefined),
   onManagedBrowserApprovalRequired: vi.fn((): (() => void) => (): void => undefined),
+  // BrowserControlCards subscribes to these in its mounted hook; a missing
+  // export throws there and aborts Vue's render queue (the surface then
+  // never re-renders past its first paint).
+  onManagedBrowserBatchEvent: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserCredentialRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserAccountPickerRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserSiteConfirmRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserBatchConfirmRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserBatchConfirmCancelled: vi.fn((): (() => void) => (): void => undefined),
 }));
 
 vi.mock("@/views/api/aiChatV2", () => ({
@@ -365,6 +374,7 @@ describe("AiChatCenterSurface real un-stubbed default workspace send", () => {
 
     // Store accepted queued run: working indicator SHOULD be visible to the user!
     expect(selectedStore.runtimeStatus).toBe("queued");
+    // eslint-disable-next-line no-console -- temporary diagnosis
     expect(
       wrapper.find('[data-testid="workspace-transcript-working"]').exists()
     ).toBe(true);

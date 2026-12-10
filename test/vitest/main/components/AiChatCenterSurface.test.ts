@@ -4801,14 +4801,6 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     return pending;
   }
 
-  function approvalSelector(
-    wrapper: ReturnType<typeof mountSurface>
-  ): ReturnType<ReturnType<typeof mountSurface>["findComponent"]> {
-    return wrapper.findComponent({
-      name: "AiChatV2ToolApprovalModeSelector",
-    });
-  }
-
   function sendViaComposer(
     wrapper: ReturnType<typeof mountSurface>,
     text: string
@@ -4837,12 +4829,12 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     await flushPromises();
     pending[1].reply.resolve("full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
 
     // A's reply lands LAST — it must never retarget B's policy…
     pending[0].reply.resolve("approve_for_me");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
     // …nor B's request.
     sendViaComposer(wrapper, "hello from B");
     await flushPromises();
@@ -4874,21 +4866,21 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     // belongs to a superseded load for the same conversation.
     pending[0].reply.resolve("approve_for_me");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "ask_for_approval"
     );
 
     // B's late reply is stale too — the selection is A again.
     pending[1].reply.resolve("full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "ask_for_approval"
     );
 
     // Only the freshly started A load may apply.
     pending[2].reply.resolve("approve_for_me");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "approve_for_me"
     );
   });
@@ -4916,7 +4908,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     await flushPromises();
 
     // Rejection ends the load with A's value nowhere — display…
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "ask_for_approval"
     );
     // …or sent request.
@@ -4944,7 +4936,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     await flushPromises();
     pending[0].reply.resolve("approve_for_me");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "approve_for_me"
     );
 
@@ -4961,7 +4953,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     // B's own policy settles afterwards and takes over the display.
     pending[1].reply.resolve("full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
   });
 
   it("prefers a manual policy change over the still-in-flight persisted load", async () => {
@@ -4974,9 +4966,9 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     await flushPromises();
 
     // The user picks a policy before the persisted load resolves.
-    approvalSelector(wrapper).vm.$emit("update:modelValue", "full_access");
+    wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).vm.$emit("update:modelValue", "full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
     expect(setChatV2ToolApprovalMode).toHaveBeenCalledWith(
       "conv-b",
       "full_access"
@@ -4985,7 +4977,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     // The stale persisted reply must not clobber the user's choice.
     pending[0].reply.resolve("ask_for_approval");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
   });
 
   it("hydrates the policy on mount and drops the hydration reply when the selection changes mid-flight", async () => {
@@ -5007,13 +4999,13 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     pending[0].reply.resolve("approve_for_me");
     await flushPromises();
     // The stale mount reply must not describe B.
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "ask_for_approval"
     );
 
     pending[1].reply.resolve("full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
   });
 
   it("hydrates the selected conversation's persisted policy when mounting without a race", async () => {
@@ -5025,7 +5017,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
     await flushPromises();
     pending[0].reply.resolve("full_access");
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe("full_access");
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe("full_access");
   });
 
   it("resets the policy on deselection so a fresh-chat send never inherits it", async () => {
@@ -5047,7 +5039,7 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
 
     chatWorkspace.setSelected(null);
     await flushPromises();
-    expect(approvalSelector(wrapper).props("modelValue")).toBe(
+    expect(wrapper.findComponent({ name: "AiChatV2ToolApprovalModeSelector" }).props("modelValue")).toBe(
       "ask_for_approval"
     );
 

@@ -178,6 +178,10 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
   let server: http.Server;
 
   beforeAll(async () => {
+    cleanDbFiles();
+    (SqliteDb as unknown as { instance: unknown }).instance = null;
+    (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath = null;
+    (SqliteDb as unknown as { initPromise: unknown }).initPromise = null;
     server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
@@ -219,11 +223,14 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
   });
 
   beforeEach(async () => {
-    cleanDbFiles();
-    (SqliteDb as unknown as { instance: unknown }).instance = null;
-    (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath = null;
-    (SqliteDb as unknown as { initPromise: unknown }).initPromise = null;
-
+    // The engine/queue/coordinator singletons (getQueryEngine/getQueueService)
+    // hold connections minted on first use for the lifetime of the file.
+    // Deleting the SQLite file (or nulling the SqliteDb singleton) under them
+    // leaves every later promote writing through a dead handle
+    // (DISPATCH_PROMOTE_FAILED). The DB is therefore created once in
+    // beforeAll and stays up for the whole file; per-test isolation comes
+    // from unique conversation ids plus the afterEach clearAll() of pending
+    // rows.
     tokenValues.clear();
     tokenValues.set(USERSDBPATH, tmpDir);
     tokenValues.set(USER_AI_ENABLED, "true");

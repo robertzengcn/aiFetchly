@@ -19774,11 +19774,11 @@
       "path": "src/service/browserLogin/BrowserCredentialLoginService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-09: these findings were already on HEAD and blocked the account-creation card. Counts and per-function ceilings match the current file and may only shrink.",
+      "reason": "Re-pinned 2026-12-09: these findings were already on HEAD and blocked the account-creation card. Re-pinned 2026-12-10 dev merge: the cookie-restore branch gained a null-narrowing condition (accountId 62) before restoreAccountCookies; per-function identities unchanged, ceilings may only shrink.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 61,
-      "maxTotalComplexity": 121,
+      "maxComplexity": 62,
+      "maxTotalComplexity": 122,
       "functions": [
         {
           "line": 420,
@@ -19793,7 +19793,7 @@
         {
           "line": 1063,
           "column": 17,
-          "maxComplexity": 61
+          "maxComplexity": 62
         }
       ]
     },

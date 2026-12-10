@@ -1084,11 +1084,12 @@ export class BrowserCredentialLoginService {
       // re-observe FIRST — a still-valid cookie session reaches
       // authenticated WITHOUT typing the password (saving the 15-minute
       // attempt budget). An expired snapshot still fills the form once.
-      if (this.shouldRestoreCookies(credential, input)) {
+      if (this.shouldRestoreCookies(credential, input) && credential.accountId !== null) {
+        const restoreAccountId: number = credential.accountId;
         try {
           const restored = await browserModule.restoreAccountCookies?.(
             input.sessionId,
-            credential.accountId
+            restoreAccountId
           );
           if (restored?.applied) {
             const postStatus = browserModule.getStatus(input.sessionId);
@@ -1113,7 +1114,7 @@ export class BrowserCredentialLoginService {
       }
       // A credential card is the user choosing automated fill. A session
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
-      await this.resumeHandoffBeforeFill(browserModule, input.sessionId);
+      await this.resumeHandoffBeforeFill(input.sessionId);
       const result = await browserModule.fillLoginForm(input.sessionId, {
         mode: input.intent,
         allowedDomainSuffixes: [...site.allowedDomainSuffixes],
