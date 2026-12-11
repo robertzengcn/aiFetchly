@@ -832,8 +832,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Subscription entitlement snapshot broadcast (main -> renderer)
       USER_INFO_UPDATED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)
@@ -936,8 +943,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)
       OUTBOUND_EMAIL_BATCH_PROGRESS,
       // Application lifecycle events (main -> renderer, design §10)
@@ -993,8 +1007,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Subscription entitlement snapshot broadcast (main -> renderer)
       USER_INFO_UPDATED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)

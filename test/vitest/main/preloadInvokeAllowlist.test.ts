@@ -82,4 +82,43 @@ describe("preload invoke allowlist", () => {
     const receiveSrc = PRELOAD_SRC.slice(idx, PRELOAD_SRC.indexOf("invoke:"));
     expect(receiveSrc).toContain("USER_INFO_UPDATED");
   });
+
+  it("forwards managed-browser card pushes on receive, remove, and removeAll", () => {
+    // These are webContents.send channels. The invoke allowlist does not
+    // deliver them. Each of receive / removeListener / removeAllListeners
+    // keeps its own list, and a missing entry drops the chat card.
+    const cardChannels = [
+      "MANAGED_BROWSER_CREDENTIAL_REQUEST",
+      "MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST",
+      "MANAGED_BROWSER_SITE_CONFIRM_REQUEST",
+      "MANAGED_BROWSER_BATCH_CONFIRM_REQUEST",
+      "MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED",
+    ];
+    const receiveStart = PRELOAD_SRC.indexOf(
+      "receive: (channel: string, func:"
+    );
+    const removeStart = PRELOAD_SRC.indexOf(
+      "removeListener: (channel: string, func:"
+    );
+    const removeAllStart = PRELOAD_SRC.indexOf(
+      "removeAllListeners: (channel: string)"
+    );
+    const invokeStart = PRELOAD_SRC.indexOf(
+      "invoke: (channel: string, data?: unknown)"
+    );
+    expect(receiveStart).toBeGreaterThan(-1);
+    expect(removeStart).toBeGreaterThan(receiveStart);
+    expect(removeAllStart).toBeGreaterThan(removeStart);
+    expect(invokeStart).toBeGreaterThan(removeAllStart);
+    const slices = [
+      PRELOAD_SRC.slice(receiveStart, removeStart),
+      PRELOAD_SRC.slice(removeStart, removeAllStart),
+      PRELOAD_SRC.slice(removeAllStart, invokeStart),
+    ];
+    for (const source of slices) {
+      for (const channel of cardChannels) {
+        expect(source).toContain(channel);
+      }
+    }
+  });
 });

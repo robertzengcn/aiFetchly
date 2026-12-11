@@ -734,6 +734,34 @@ describe("TODO-MSB-003 screenshot surface", () => {
       wrapper.find("[data-testid='mb-session-screenshot']").exists()
     ).toBe(false);
   });
+
+  it("a non-base64 screenshot payload does not throw and shows no image", async (): Promise<void> => {
+    apiMocks.listActiveSessions.mockImplementation(
+      async (): Promise<SafeManagedBrowserStatus[]> => [status()]
+    );
+    // Uint8Array.toString("base64") ignores the encoding and joins bytes
+    // with commas. atob throws InvalidCharacterError on that string.
+    apiMocks.captureSessionScreenshot.mockResolvedValueOnce({
+      mimeType: "image/jpeg",
+      base64: "137,80,78,71",
+    });
+    const wrapper = mountCard();
+    await vi.waitFor((): void => {
+      expect(wrapper.find("[data-testid='mb-btn-screenshot']").exists()).toBe(
+        true
+      );
+    });
+    await wrapper.find("[data-testid='mb-btn-screenshot']").trigger("click");
+    await vi.waitFor((): void => {
+      expect(
+        (wrapper.find("[data-testid='mb-btn-screenshot']").element as HTMLButtonElement)
+          .disabled
+      ).toBe(true);
+    });
+    expect(
+      wrapper.find("[data-testid='mb-session-screenshot']").exists()
+    ).toBe(false);
+  });
 });
 
 

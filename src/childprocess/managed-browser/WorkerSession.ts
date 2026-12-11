@@ -126,7 +126,7 @@ export interface PuppeteerPageLike
   screenshot(options?: {
     type?: "jpeg" | "png";
     quality?: number;
-  }): Promise<Buffer>;
+  }): Promise<Uint8Array>;
   authenticate?(credentials: {
     username: string;
     password: string;
@@ -758,7 +758,9 @@ export class WorkerSession {
         ...this.base(requestId),
         type: "SCREENSHOT_RESULT",
         mimeType: `image/${MANAGED_BROWSER_SCREENSHOT_POLICY.format}`,
-        base64: buffer.toString("base64").slice(0, 12_000_000),
+        // Puppeteer returns a Uint8Array. Calling toString("base64") on
+        // that uses the array's comma-separated toString, which atob rejects.
+        base64: Buffer.from(buffer).toString("base64").slice(0, 12_000_000),
       });
     } catch (error) {
       this.emitError(requestId, "internal_error", toSafeErrorMessage(error));

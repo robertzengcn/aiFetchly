@@ -384,6 +384,27 @@ function clearScreenshot(): void {
   screenshotUrl.value = null;
 }
 
+/** Decode a raw or data-URL base64 payload. Invalid input returns null. */
+function bytesFromBase64(value: string): Uint8Array | null {
+  const payload = value.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+  if (payload.length === 0 || payload.length % 4 !== 0) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) {
+    return null;
+  }
+  try {
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  } catch (_error: unknown) {
+    return null;
+  }
+}
+
 async function onCaptureScreenshot(): Promise<void> {
   const current = status.value;
   if (!current) {
@@ -396,17 +417,21 @@ async function onCaptureScreenshot(): Promise<void> {
     const shot = await captureSessionScreenshot({
       session_id: current.sessionId,
     });
+    const bytes = bytesFromBase64(shot.base64);
+    if (bytes === null) {
+      clearScreenshot();
+      screenshotDenied.value = true;
+      return;
+    }
     clearScreenshot();
-    const blob = new Blob(
-      [Uint8Array.from(atob(shot.base64), (c) => c.charCodeAt(0))],
-      { type: shot.mimeType }
-    );
+    const blob = new Blob([bytes], { type: shot.mimeType });
     screenshotObjectUrl = URL.createObjectURL(blob);
     screenshotUrl.value = screenshotObjectUrl;
     screenshotDenied.value = false;
   }).catch(() => {
     // Sensitive states (handoff/login/challenge) deny capture — hide the
-    // control until the session leaves them.
+    // control until the session leaves them. run() already swallowed the
+    // error, so this only covers a rejection from run itself.
     screenshotDenied.value = true;
   });
 }
@@ -453,72 +478,78 @@ const stateIcon = computed(() => {
   }
 });
 
-function applyStatus(next: SafeManagedBrowserStatus | null): void {
-  if (!next || TERMINAL_STATES.has(next.state)) {
-    if (next?.sessionId) {
-      stoppedSessionIds.add(next.sessionId);
-      // R06/C-FR-10: the terminal status releases the handoff dialog slot
-      // (a dismissed-but-still-claimed session must not block the next
-      // task's dialog).
-      if (claimedSessionId.value === next.sessionId) {
-        releaseHandoffDialog(next.sessionId);
-        claimedSessionId.value = null;
-      }
-      // C04/C-FR-10: a sibling session's terminal event must NOT clear
-      // THIS card's displayed session — only a terminal status for the
-      // DISPLAYED session (or a null reset) tears the card down.
-      if (
-        status.value !== null &&
-        status.value.sessionId !== next.sessionId
-      ) {
-        return;
-      }
+function releaseClaimedHandoff(sessionId: string): void {
+  if (claimedSessionId.value !== sessionId) {
+    return;
+  }
+  releaseHandoffDialog(sessionId);
+  claimedSessionId.value = null;
+}
+
+function clearDisplayedSession(): void {
+  status.value = null;
+  handoffDialogOpen.value = false;
+  handoffDismissed.value = false;
+  approvalRequest.value = null;
+  progressLine.value = null;
+  firstSeenAt.value = null;
+  clearScreenshot();
+}
+
+function retireDisplayedSession(next: SafeManagedBrowserStatus | null): void {
+  if (next?.sessionId) {
+    stoppedSessionIds.add(next.sessionId);
+    // A terminal status releases the handoff dialog slot so the next
+    // task's dialog is not blocked by a dismissed claim.
+    releaseClaimedHandoff(next.sessionId);
+    // A sibling session's terminal event must not clear this card.
+    if (
+      status.value !== null &&
+      status.value.sessionId !== next.sessionId
+    ) {
+      return;
     }
-    status.value = null;
-    handoffDialogOpen.value = false;
-    handoffDismissed.value = false;
-    approvalRequest.value = null;
-    progressLine.value = null;
-    firstSeenAt.value = null;
-    clearScreenshot();
-    return;
   }
-  // R8 P2-6: ignore events that are not about the card's current session
-  // (this includes any session that was already stopped), and drop results
-  // for a session other than the one displayed when one is up.
+  clearDisplayedSession();
+}
+
+function isEventForDisplayedSession(next: SafeManagedBrowserStatus): boolean {
   if (stoppedSessionIds.has(next.sessionId)) {
-    return;
+    return false;
   }
-  if (status.value && status.value.sessionId !== next.sessionId) {
-    return;
-  }
-  status.value = next;
-  // The handoff dialog auto-opens in handoff/login states (FR-P0-013) unless
-  // the user already dismissed it for this handoff (sticky dismiss, reset
-  // once the session leaves the handoff states).
+  return status.value === null || status.value.sessionId === next.sessionId;
+}
+
+function syncHandoffDialog(next: SafeManagedBrowserStatus): void {
   if (!stateIsHandoffLike.value) {
     handoffDismissed.value = false;
     handoffDialogOpen.value = false;
-    // R06: the slot frees for the next waiting session.
     if (claimedSessionId.value !== null) {
-      releaseHandoffDialog(claimedSessionId.value);
-      claimedSessionId.value = null;
+      releaseClaimedHandoff(claimedSessionId.value);
     }
-  } else {
-    // R06/C-FR-10: only ONE dialog app-wide — a card that cannot claim
-    // the slot keeps its receipt controls and shows the waiting badge.
-    const canOpen =
-      !handoffDismissed.value && claimHandoffDialog(next.sessionId);
-    claimedSessionId.value = canOpen ? next.sessionId : claimedSessionId.value;
-    handoffDialogOpen.value = canOpen;
-    // Nothing identifiable stays visible while the user handles a login
-    // or challenge — the thumbnail is cleared entering sensitive states.
-    clearScreenshot();
-    screenshotDenied.value = true;
+    return;
   }
+  // Only one dialog app-wide. A card that cannot claim the slot keeps
+  // its receipt controls and shows the waiting badge.
+  const canOpen =
+    !handoffDismissed.value && claimHandoffDialog(next.sessionId);
+  claimedSessionId.value = canOpen ? next.sessionId : claimedSessionId.value;
+  handoffDialogOpen.value = canOpen;
+  clearScreenshot();
+  screenshotDenied.value = true;
+}
+
+function applyStatus(next: SafeManagedBrowserStatus | null): void {
+  if (!next || TERMINAL_STATES.has(next.state)) {
+    retireDisplayedSession(next);
+    return;
+  }
+  if (!isEventForDisplayedSession(next)) {
+    return;
+  }
+  status.value = next;
+  syncHandoffDialog(next);
   if (!SENSITIVE_STATES.has(next.state)) {
-    // Review fix: re-arm the capture control once the session returns to a
-    // safe state (screenshotDenied was never reset before).
     screenshotDenied.value = false;
   }
 }
