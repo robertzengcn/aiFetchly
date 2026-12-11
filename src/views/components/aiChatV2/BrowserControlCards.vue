@@ -13,14 +13,21 @@
   />
 
   <!-- B02/A-FR-03: account-picker card (multi-account sign-in).
-       Renders the pending picker of THIS conversation only. -->
-  <BrowserAccountPickerCard
-    v-if="activePickerRequest !== null"
-    :site-domain="activePickerRequest.siteDomain"
-    :accounts="activePickerRequest.candidates"
-    @selected="onAccountPicked"
-    @other="onAccountPickerOther"
-  />
+       A dialog so the handoff overlay cannot cover the choice. -->
+  <v-dialog
+    :model-value="activePickerRequest !== null"
+    persistent
+    max-width="480"
+    :z-index="4000"
+  >
+    <BrowserAccountPickerCard
+      v-if="activePickerRequest !== null"
+      :site-domain="activePickerRequest.siteDomain"
+      :accounts="activePickerRequest.candidates"
+      @selected="onAccountPicked"
+      @other="onAccountPickerOther"
+    />
+  </v-dialog>
 
   <!-- B03/S-FR-04: extra-domain confirmation card (post sign-in).
        Renders the pending proposal of THIS conversation only. -->
@@ -43,21 +50,29 @@
   />
 
   <!-- N07/B01: live credential card (no-account / username-only sign-in).
-       Renders the pending request of THIS conversation only — a request
-       opened in another chat never renders here (A-FR-05). -->
-  <BrowserCredentialCard
-    v-if="activeCredentialRequest !== null"
-    :key="activeCredentialRequest.requestId"
-    :request-id="activeCredentialRequest.requestId"
-    :conversation-id="activeCredentialRequest.conversationId"
-    :site-domain="activeCredentialRequest.siteDomain"
-    :mode="activeCredentialRequest.mode"
-    :prefill-username="activeCredentialRequest.prefillUsername"
-    :password-only="activeCredentialRequest.passwordOnly"
-    @submitted="clearCredentialRequest"
-    @handoff="clearCredentialRequest"
-    @cancelled="clearCredentialRequest"
-  />
+       Dialog (z-index above the handoff overlay) so the password form is
+       on screen for the whole wait. Another chat's request never renders
+       here (A-FR-05). -->
+  <v-dialog
+    :model-value="activeCredentialRequest !== null"
+    persistent
+    max-width="480"
+    :z-index="4000"
+  >
+    <BrowserCredentialCard
+      v-if="activeCredentialRequest !== null"
+      :key="activeCredentialRequest.requestId"
+      :request-id="activeCredentialRequest.requestId"
+      :conversation-id="activeCredentialRequest.conversationId"
+      :site-domain="activeCredentialRequest.siteDomain"
+      :mode="activeCredentialRequest.mode"
+      :prefill-username="activeCredentialRequest.prefillUsername"
+      :password-only="activeCredentialRequest.passwordOnly"
+      @submitted="clearCredentialRequest"
+      @handoff="clearCredentialRequest"
+      @cancelled="clearCredentialRequest"
+    />
+  </v-dialog>
 </template>
 
 <script setup lang="ts">
@@ -343,6 +358,54 @@ async function onBatchDenied(): Promise<void> {
 
 const LABEL_FALLBACK = "Browser task";
 
+function upsertBatchTask(event: BrowserBatchEvent): void {
+  const batch = batches.value.get(event.batchId);
+  if (!batch || !event.taskId) {
+    return;
+  }
+  const tasks = batch.tasks;
+  const existing = tasks.find((task) => task.taskId === event.taskId);
+  const row = batchTaskRow(event);
+  if (existing) {
+    applySparseTaskUpdate(existing, event, row);
+    return;
+  }
+  tasks.push(row);
+}
+
+function batchTaskRow(event: BrowserBatchEvent): BrowserBatchTaskRow {
+  return {
+    taskId: event.taskId ?? "",
+    sessionId: event.sessionId,
+    label:
+      event.label ??
+      `${t("browserTasks.taskRunning") || LABEL_FALLBACK} ${event.taskId ?? ""}`,
+    state: event.state ?? "running",
+    summary: event.summary,
+  };
+}
+
+function applySparseTaskUpdate(
+  existing: BrowserBatchTaskRow,
+  event: BrowserBatchEvent,
+  row: BrowserBatchTaskRow
+): void {
+  // R04/M-FR-08: a SPARSE update (a wait-state transition, a queued
+  // retry) carries only the changed fields — assigning the whole row
+  // cleared the live session and the real label on every partial
+  // event that omitted them.
+  if (event.sessionId !== undefined) {
+    existing.sessionId = event.sessionId;
+  }
+  if (event.label !== undefined) {
+    existing.label = row.label;
+  }
+  existing.state = row.state;
+  if (event.summary !== undefined) {
+    existing.summary = event.summary;
+  }
+}
+
 function applyEvent(event: BrowserBatchEvent): void {
   if (event.phase === "started") {
     finishedBatches.delete(event.batchId);
@@ -355,39 +418,7 @@ function applyEvent(event: BrowserBatchEvent): void {
     return;
   }
   if (event.phase === "task") {
-    const batch = batches.value.get(event.batchId);
-    if (!batch || !event.taskId) {
-      return;
-    }
-    const tasks = batch.tasks;
-    const existing = tasks.find((task) => task.taskId === event.taskId);
-    const row: BrowserBatchTaskRow = {
-      taskId: event.taskId,
-      sessionId: event.sessionId,
-      label:
-        event.label ??
-        `${t("browserTasks.taskRunning") || LABEL_FALLBACK} ${event.taskId}`,
-      state: event.state ?? "running",
-      summary: event.summary,
-    };
-    if (existing) {
-      // R04/M-FR-08: a SPARSE update (a wait-state transition, a queued
-      // retry) carries only the changed fields — assigning the whole row
-      // cleared the live session and the real label on every partial
-      // event that omitted them.
-      if (event.sessionId !== undefined) {
-        existing.sessionId = event.sessionId;
-      }
-      if (event.label !== undefined) {
-        existing.label = row.label;
-      }
-      existing.state = row.state;
-      if (event.summary !== undefined) {
-        existing.summary = event.summary;
-      }
-    } else {
-      tasks.push(row);
-    }
+    upsertBatchTask(event);
     return;
   }
   if (event.phase === "finished" && batches.value.has(event.batchId)) {

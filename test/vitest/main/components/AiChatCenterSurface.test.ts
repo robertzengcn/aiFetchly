@@ -3975,6 +3975,15 @@ describe("AiChatCenterSurface generated-image reference drafts (legacy parity)",
     });
     expect(credentialCards.exists()).toBe(true);
     expect(credentialCards.props("conversationId")).toBe("conv-1");
+    // The password card sits above the composer. The session region does
+    // not scroll, so a card left there is clipped for the whole sign-in wait.
+    expect(region.findComponent({ name: "BrowserControlCards" }).exists()).toBe(
+      false
+    );
+    const cardHost = wrapper.get('[data-testid="workspace-browser-cards"]');
+    expect(
+      cardHost.findComponent({ name: "BrowserControlCards" }).exists()
+    ).toBe(true);
     // The region sits in the center column — reachable while the inspector
     // is closed (the store defaults to closed).
     const inspector = useAppInspectorStore();

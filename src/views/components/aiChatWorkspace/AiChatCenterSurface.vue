@@ -61,10 +61,6 @@
       data-testid="workspace-browser-region"
     >
       <ManagedBrowserSessionCard />
-      <!-- Password / account cards for browser_sign_in. The session card
-           only shows the "a chat card will ask" notice; the card itself
-           is rendered here so the workspace chat can collect it. -->
-      <BrowserControlCards :conversation-id="conversationId" />
     </div>
 
     <div class="chat-center__messages">
@@ -216,6 +212,17 @@
       @remove="removeSelectedContext"
       @clear="clearSelectedContext"
     />
+
+    <!-- Sign-in / confirm cards sit on the composer, not under the session
+         card. The top browser region does not scroll, so a card placed
+         there is clipped while browser_sign_in waits. -->
+    <div
+      v-if="conversationId"
+      class="chat-center__browser-cards"
+      data-testid="workspace-browser-cards"
+    >
+      <BrowserControlCards :conversation-id="conversationId" />
+    </div>
 
     <!-- Queued follow-ups stay pinned above the input, outside the transcript. -->
     <AiChatV2QueuedMessages
@@ -4057,6 +4064,11 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding: 0 12px 4px;
+}
+
+.chat-center__browser-cards {
+  flex-shrink: 0;
   padding: 0 12px 4px;
 }
 
