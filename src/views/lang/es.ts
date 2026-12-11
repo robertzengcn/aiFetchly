@@ -4777,6 +4777,7 @@ export default {
     openCard: "Iniciar sesión",
     openCardHint: "Usuario, correo y contraseña",
     saved: "Guardado",
+    clickToReview: "Clic para revisar",
     popHint: "Después de enviar, el asistente escribe el usuario y la contraseña en el navegador.",
     createAccountTitle: "Crear una cuenta",
     disclosure: "La app verifica el dominio del sitio. Los nombres de usuario son visibles para tu proveedor de IA; las contraseñas nunca.",

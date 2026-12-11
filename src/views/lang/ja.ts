@@ -4672,6 +4672,7 @@ export default {
     openCard: "ログイン",
     openCardHint: "ユーザー名、メール、パスワード",
     saved: "保存済み",
+    clickToReview: "クリックして確認",
     popHint: "送信後、アシスタントがユーザー名とパスワードをブラウザに入力します。",
     createAccountTitle: "アカウントを作成",
     disclosure: "サイトのドメインはアプリが検証します。ユーザー名は AI プロバイダーに表示されますが、パスワードは決して送られません。",

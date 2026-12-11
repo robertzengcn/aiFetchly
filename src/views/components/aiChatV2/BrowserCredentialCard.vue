@@ -146,15 +146,8 @@ async function signSelf(): Promise<void> {
   emit("handoff");
 }
 
-async function cancel(): Promise<void> {
-  await submitBrowserLoginCredential({
-    requestId: props.requestId,
-    conversationId: props.conversationId,
-    username: "-",
-    password: "-",
-    save: false,
-    cancelled: true,
-  });
+function cancel(): void {
+  // Closing the form leaves the card in the chat so it can be opened again.
   emit("cancelled");
 }
 </script>

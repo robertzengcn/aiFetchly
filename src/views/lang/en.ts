@@ -4755,6 +4755,7 @@ export default {
     openCard: "Sign in",
     openCardHint: "Username, email, and password",
     saved: "Saved",
+    clickToReview: "Click to review",
     popHint: "After you submit, the assistant types the username and password into the browser.",
     createAccountTitle: "Create an account",
     disclosure: "The site domain is verified by the app. Usernames are visible to your AI provider; passwords never are.",

@@ -4507,6 +4507,7 @@ export default {
     openCard: "登录",
     openCardHint: "用户名、邮箱和密码",
     saved: "已保存",
+    clickToReview: "点击查看",
     popHint: "提交后，助手会把用户名和密码填进浏览器。",
     createAccountTitle: "创建账户",
     disclosure: "站点域名由应用校验。用户名对您的 AI 服务商可见；密码绝不会。",

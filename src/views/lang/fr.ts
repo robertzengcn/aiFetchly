@@ -4763,6 +4763,7 @@ export default {
     openCard: "Se connecter",
     openCardHint: "Nom d'utilisateur, e-mail et mot de passe",
     saved: "Enregistré",
+    clickToReview: "Cliquer pour revoir",
     popHint: "Après l'envoi, l'assistant saisit le nom d'utilisateur et le mot de passe dans le navigateur.",
     createAccountTitle: "Créer un compte",
     disclosure: "Le domaine du site est vérifié par l'application. Les noms d'utilisateur sont visibles par votre fournisseur d'IA ; jamais les mots de passe.",

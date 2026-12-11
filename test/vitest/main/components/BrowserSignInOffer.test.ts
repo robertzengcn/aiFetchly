@@ -1,11 +1,11 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
 
 /**
- * The chat sign-in row stays one line. Clicking it opens the account form
- * in a popover. Submitting leaves a checked row.
+ * The chat sign-in card is a rectangle. Cancel only closes the form.
+ * The card stays so it can be opened again, including after it is saved.
  */
 
 const harness = vi.hoisted(() => {
@@ -59,6 +59,7 @@ const i18n = createI18n({
         openCard: "Sign in",
         openCardHint: "Username, email, and password",
         saved: "Saved",
+        clickToReview: "Click to review",
         popHint: "The assistant types the username and password into the browser.",
         username: "Username",
         email: "Email",
@@ -119,13 +120,20 @@ async function mountOffer(): Promise<ReturnType<typeof mount>> {
 }
 
 describe("chat sign-in offer", () => {
-  it("opens a small popover and shows a check after submit", async (): Promise<void> => {
+  beforeEach((): void => {
+    sessionStorage.clear();
+    harness.submit.mockClear();
+    harness.listeners.clear();
+  });
+
+  it("keeps a rectangular card after cancel and a review after submit", async (): Promise<void> => {
     const wrapper = await mountOffer();
     emitRequest();
     await flushPromises();
 
     const offer = wrapper.find("[data-testid='browser-sign-in-offer']");
     expect(offer.exists()).toBe(true);
+    expect(offer.text()).toContain("Sign in required");
     expect(offer.text()).toContain("dev.to");
     expect(wrapper.find(".browser-sign-in-pop--open").exists()).toBe(false);
 
@@ -133,6 +141,13 @@ describe("chat sign-in offer", () => {
     expect(wrapper.find(".browser-sign-in-pop--open").exists()).toBe(true);
     expect(wrapper.find("[data-testid='credential-email']").exists()).toBe(true);
 
+    await wrapper.find("[data-testid='credential-cancel']").trigger("click");
+    await flushPromises();
+    expect(harness.submit).not.toHaveBeenCalled();
+    expect(wrapper.find("[data-testid='browser-sign-in-offer']").exists()).toBe(true);
+    expect(wrapper.find(".browser-sign-in-pop--open").exists()).toBe(false);
+
+    await wrapper.find("[data-testid='browser-sign-in-offer']").trigger("click");
     await wrapper.find("[data-testid='credential-username']").setValue("ada");
     await wrapper.find("[data-testid='credential-email']").setValue("ada@dev.to");
     await wrapper.find("[data-testid='credential-password']").setValue("secret-pass");
@@ -146,13 +161,19 @@ describe("chat sign-in offer", () => {
         password: "secret-pass",
       })
     );
-    expect(wrapper.find("[data-testid='browser-credential-pop']").exists()).toBe(
-      false
-    );
+    expect(wrapper.find(".browser-sign-in-pop--open").exists()).toBe(false);
     const checked = wrapper.find("[data-testid='browser-sign-in-checked']");
     expect(checked.exists()).toBe(true);
     expect(checked.text()).toContain("✓");
     expect(checked.text()).toContain("dev.to");
     expect(checked.text()).toContain("Saved");
+
+    await checked.trigger("click");
+    const review = wrapper.find("[data-testid='browser-sign-in-review']");
+    expect(review.exists()).toBe(true);
+    expect(review.text()).toContain("dev.to");
+    expect(review.text()).toContain("ada");
+    expect(review.text()).toContain("Saved");
+    expect(review.text()).not.toContain("secret-pass");
   });
 });

@@ -43,54 +43,55 @@
     @denied="onBatchDenied"
   />
 
-  <!-- Compact sign-in row. The form opens in a popover above the row. -->
-  <div v-if="activeCredentialRequest !== null" class="browser-sign-in-slot">
+  <!-- Rectangular sign-in cards stay in the chat. Cancel only closes the
+       form. A saved card can be opened again to review the site. -->
+  <div
+    v-for="record in visibleSignInRecords"
+    :key="record.requestId"
+    class="browser-sign-in-slot"
+  >
     <button
-      ref="offerButton"
       type="button"
-      class="browser-sign-in-offer"
-      data-testid="browser-sign-in-offer"
-      :aria-expanded="formOpen"
-      :title="t('browserSignIn.openCardHint') || 'Username, email, and password'"
-      @click="toggleCredentialForm"
+      class="browser-sign-in-card"
+      :class="{ 'browser-sign-in-card--checked': record.status === 'saved' }"
+      :data-testid="record.status === 'saved' ? 'browser-sign-in-checked' : 'browser-sign-in-offer'"
+      :aria-expanded="formOpenId === record.requestId"
+      @click="toggleSignInRecord(record, $event)"
     >
-      <span class="browser-sign-in-offer__domain">{{ activeCredentialRequest.siteDomain }}</span>
-      <span class="browser-sign-in-offer__action">
-        {{ t("browserSignIn.openCard") || "Sign in" }}
-      </span>
+      <span v-if="record.status === 'saved'" class="browser-sign-in-card__mark" aria-hidden="true">✓</span>
+      <span class="browser-sign-in-card__title">{{ signInFaceTitle(record) }}</span>
+      <span class="browser-sign-in-card__domain">{{ record.siteDomain }}</span>
+      <span class="browser-sign-in-card__hint">{{ signInFaceHint(record) }}</span>
     </button>
     <div
-      v-show="formOpen"
+      v-show="formOpenId === record.requestId"
       class="browser-sign-in-pop"
-      :class="{ 'browser-sign-in-pop--open': formOpen }"
+      :class="{ 'browser-sign-in-pop--open': formOpenId === record.requestId }"
       data-testid="browser-credential-pop"
       :style="popStyle"
       @click.stop
     >
       <BrowserCredentialCard
-        :key="activeCredentialRequest.requestId"
-        :request-id="activeCredentialRequest.requestId"
-        :conversation-id="activeCredentialRequest.conversationId"
-        :site-domain="activeCredentialRequest.siteDomain"
-        :mode="activeCredentialRequest.mode"
-        :prefill-username="activeCredentialRequest.prefillUsername"
-        :password-only="activeCredentialRequest.passwordOnly"
+        v-if="record.status === 'open'"
+        :key="record.requestId"
+        :request-id="record.requestId"
+        :conversation-id="record.conversationId"
+        :site-domain="record.siteDomain"
+        :mode="record.mode"
+        :prefill-username="record.prefillUsername"
+        :password-only="record.passwordOnly"
         @submitted="onCredentialSubmitted"
-        @handoff="clearCredentialRequest"
-        @cancelled="clearCredentialRequest"
+        @handoff="onCredentialHandoff"
+        @cancelled="closeCredentialForm"
       />
+      <div v-else class="browser-sign-in-review" data-testid="browser-sign-in-review">
+        <p class="browser-sign-in-review__domain">{{ record.siteDomain }}</p>
+        <p v-if="record.prefillUsername" class="browser-sign-in-review__user">
+          {{ record.prefillUsername }}
+        </p>
+        <p>{{ signInReviewLabel(record) }}</p>
+      </div>
     </div>
-  </div>
-  <div
-    v-else-if="showCheckedSignIn && checkedSignIn !== null"
-    class="browser-sign-in-offer browser-sign-in-offer--checked"
-    data-testid="browser-sign-in-checked"
-  >
-    <span class="browser-sign-in-offer__mark" aria-hidden="true">✓</span>
-    <span class="browser-sign-in-offer__domain">{{ checkedSignIn.siteDomain }}</span>
-    <span class="browser-sign-in-offer__action">
-      {{ t("browserSignIn.saved") || "Saved" }}
-    </span>
   </div>
 </template>
 
@@ -193,27 +194,135 @@ const activeCredentialRequest = computed<BrowserCredentialRequestEvent | null>((
   return newest;
 });
 
-interface CheckedSignIn {
+interface SignInRecord {
   requestId: string;
   conversationId: string;
   siteDomain: string;
+  mode: "login" | "register";
+  prefillUsername: string | null;
+  passwordOnly: boolean;
+  status: "open" | "saved" | "self";
 }
 
-const formOpen = ref(false);
-const offerButton = ref<HTMLButtonElement | null>(null);
+const SIGN_IN_HISTORY_KEY = "aifetchly.signInCards.v1";
+const formOpenId = ref<string | null>(null);
 const popStyle = ref<Record<string, string>>({});
-const checkedSignIn = ref<CheckedSignIn | null>(null);
+const signInHistory = ref<SignInRecord[]>([]);
 
-const showCheckedSignIn = computed((): boolean => {
-  const checked = checkedSignIn.value;
-  if (checked === null || activeCredentialRequest.value !== null) {
+const visibleSignInRecords = computed((): SignInRecord[] =>
+  signInHistory.value.filter(
+    (row: SignInRecord): boolean =>
+      props.conversationId == null || row.conversationId === props.conversationId
+  )
+);
+
+function isSignInStatus(value: unknown): value is SignInRecord["status"] {
+  return value === "open" || value === "saved" || value === "self";
+}
+
+function isSignInMode(value: unknown): value is SignInRecord["mode"] {
+  return value === "login" || value === "register";
+}
+
+function isSignInRecord(value: unknown): value is SignInRecord {
+  if (typeof value !== "object" || value === null) {
     return false;
   }
-  return props.conversationId == null || checked.conversationId === props.conversationId;
-});
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.requestId === "string" &&
+    typeof row.conversationId === "string" &&
+    typeof row.siteDomain === "string" &&
+    isSignInMode(row.mode) &&
+    (row.prefillUsername === null || typeof row.prefillUsername === "string") &&
+    typeof row.passwordOnly === "boolean" &&
+    isSignInStatus(row.status)
+  );
+}
+
+function loadSignInHistory(): void {
+  try {
+    const raw = sessionStorage.getItem(SIGN_IN_HISTORY_KEY);
+    if (raw === null) {
+      return;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return;
+    }
+    const rows: SignInRecord[] = [];
+    for (const item of parsed) {
+      if (isSignInRecord(item) && item.status !== "open") {
+        rows.push(item);
+      }
+    }
+    signInHistory.value = rows.slice(-20);
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.name : "unknown";
+    console.log(`[browser-sign-in-card] history skipped reason=${reason}`);
+  }
+}
+
+function saveSignInHistory(): void {
+  const durable = signInHistory.value
+    .filter((row: SignInRecord): boolean => row.status !== "open")
+    .slice(-20);
+  try {
+    sessionStorage.setItem(SIGN_IN_HISTORY_KEY, JSON.stringify(durable));
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.name : "unknown";
+    console.log(`[browser-sign-in-card] history not stored reason=${reason}`);
+  }
+}
+
+function upsertSignInRecord(
+  request: BrowserCredentialRequestEvent,
+  status: SignInRecord["status"]
+): void {
+  const next = signInHistory.value.filter(
+    (row: SignInRecord): boolean => row.requestId !== request.requestId
+  );
+  next.push({
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    siteDomain: request.siteDomain,
+    mode: request.mode,
+    prefillUsername: request.prefillUsername,
+    passwordOnly: request.passwordOnly,
+    status,
+  });
+  signInHistory.value = next.slice(-20);
+  saveSignInHistory();
+}
+
+function signInFaceTitle(record: SignInRecord): string {
+  if (record.mode === "register") {
+    return t("browserSignIn.createAccountTitle") || "Create an account";
+  }
+  return t("browserSignIn.cardTitle") || "Sign in required";
+}
+
+function signInFaceHint(record: SignInRecord): string {
+  if (record.status === "open") {
+    return t("browserSignIn.openCardHint") || "Username, email, and password";
+  }
+  const status =
+    record.status === "saved"
+      ? t("browserSignIn.saved") || "Saved"
+      : t("browserSignIn.signMyself") || "I'll sign in myself";
+  const review = t("browserSignIn.clickToReview") || "Click to review";
+  return `${status}. ${review}`;
+}
+
+function signInReviewLabel(record: SignInRecord): string {
+  if (record.status === "saved") {
+    return t("browserSignIn.saved") || "Saved";
+  }
+  return t("browserSignIn.signMyself") || "I'll sign in myself";
+}
 
 function clearCredentialRequest(): void {
-  formOpen.value = false;
+  formOpenId.value = null;
   const active = activeCredentialRequest.value;
   if (active !== null) {
     credentialRevision++;
@@ -223,13 +332,13 @@ function clearCredentialRequest(): void {
   }
 }
 
-function placeCredentialPop(): void {
-  const anchor = offerButton.value;
-  if (anchor === null) {
-    return;
-  }
+function closeCredentialForm(): void {
+  formOpenId.value = null;
+}
+
+function placeCredentialPop(anchor: HTMLElement): void {
   const rect = anchor.getBoundingClientRect();
-  const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
+  const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 16);
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
   popStyle.value = {
     left: `${Math.round(left)}px`,
@@ -238,17 +347,28 @@ function placeCredentialPop(): void {
   };
 }
 
-function toggleCredentialForm(): void {
-  formOpen.value = !formOpen.value;
-  if (!formOpen.value) {
+function focusCredentialUsername(): void {
+  const field = document.querySelector("[data-testid=credential-username] input");
+  const target = field ?? document.querySelector("[data-testid=credential-username]");
+  if (target instanceof HTMLElement) {
+    target.focus();
+  }
+}
+
+function toggleSignInRecord(record: SignInRecord, event: MouseEvent): void {
+  const opening = formOpenId.value !== record.requestId;
+  formOpenId.value = opening ? record.requestId : null;
+  if (!opening) {
+    return;
+  }
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement)) {
     return;
   }
   void nextTick((): void => {
-    placeCredentialPop();
-    const field = document.querySelector("[data-testid=credential-username] input");
-    const target = field ?? document.querySelector("[data-testid=credential-username]");
-    if (target instanceof HTMLElement) {
-      target.focus();
+    placeCredentialPop(target);
+    if (record.status === "open") {
+      focusCredentialUsername();
     }
   });
 }
@@ -256,19 +376,21 @@ function toggleCredentialForm(): void {
 function onCredentialSubmitted(): void {
   const active = activeCredentialRequest.value;
   if (active !== null) {
-    checkedSignIn.value = {
-      requestId: active.requestId,
-      conversationId: active.conversationId,
-      siteDomain: active.siteDomain,
-    };
+    upsertSignInRecord(active, "saved");
+  }
+  clearCredentialRequest();
+}
+
+function onCredentialHandoff(): void {
+  const active = activeCredentialRequest.value;
+  if (active !== null) {
+    upsertSignInRecord(active, "self");
   }
   clearCredentialRequest();
 }
 
 function rememberCredential(request: BrowserCredentialRequestEvent): void {
-  if (checkedSignIn.value?.conversationId === request.conversationId) {
-    checkedSignIn.value = null;
-  }
+  upsertSignInRecord(request, "open");
   const next = new Map(credentialRequests.value);
   next.set(request.requestId, request);
   credentialRequests.value = next;
@@ -535,6 +657,7 @@ let unsubscribeBatchConfirmCancelled: (() => void) | null = null;
 let pruneTimer: number | null = null;
 
 onMounted(() => {
+  loadSignInHistory();
   unsubscribe = onManagedBrowserBatchEvent(applyEvent);
   unsubscribeCredential = onManagedBrowserCredentialRequest(
     (request) => {
@@ -589,6 +712,7 @@ onMounted(() => {
     for (const request of pending) {
       if (request.conversationId === conversationId) {
         next.set(request.requestId, request);
+        upsertSignInRecord(request, "open");
       }
     }
     credentialRequests.value = next;
@@ -724,42 +848,63 @@ async function onStop(payload: { taskId: string; sessionId?: string }): Promise<
   position: relative;
 }
 
-.browser-sign-in-offer {
+.browser-sign-in-card {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: min(100%, 360px);
+  min-height: 84px;
   margin: 0;
-  padding: 4px 10px;
+  padding: 12px 14px;
   border: 1px solid rgba(var(--v-theme-primary), 0.55);
-  border-radius: 8px;
+  border-radius: 12px;
   background: rgba(var(--v-theme-primary), 0.08);
   color: inherit;
   font: inherit;
-  font-size: 13px;
-  line-height: 1.2;
   text-align: left;
   cursor: pointer;
 }
 
-.browser-sign-in-offer__domain {
+.browser-sign-in-card__title {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.browser-sign-in-card__domain {
+  font-size: 13px;
   font-weight: 600;
 }
 
-.browser-sign-in-offer__action {
+.browser-sign-in-card__hint {
+  font-size: 12px;
+  line-height: 1.3;
   opacity: 0.8;
 }
 
-.browser-sign-in-offer--checked {
-  cursor: default;
+.browser-sign-in-card--checked {
   border-color: rgba(var(--v-theme-success), 0.75);
   background: rgba(var(--v-theme-success), 0.14);
 }
 
-.browser-sign-in-offer__mark {
+.browser-sign-in-card__mark {
   color: rgb(var(--v-theme-success));
   font-weight: 700;
+}
+
+.browser-sign-in-review {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.browser-sign-in-review__domain {
+  margin: 0 0 4px;
+  font-weight: 650;
+}
+
+.browser-sign-in-review__user {
+  margin: 0 0 4px;
 }
 
 .browser-sign-in-pop {

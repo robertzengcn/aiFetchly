@@ -4786,6 +4786,7 @@ export default {
     openCard: "Anmelden",
     openCardHint: "Benutzername, E-Mail und Passwort",
     saved: "Gespeichert",
+    clickToReview: "Zum Ansehen klicken",
     popHint: "Nach dem Senden trägt der Assistent Benutzername und Passwort in den Browser ein.",
     createAccountTitle: "Konto erstellen",
     disclosure: "Die Site-Domain wird von der App verifiziert. Benutzernamen sind für Ihren KI-Anbieter sichtbar; Passwörter niemals.",
