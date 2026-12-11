@@ -1,15 +1,28 @@
 <template>
-  <div v-if="status" class="mb-session-card" data-testid="mb-session-card">
-    <div class="mb-session-card__header">
+  <div
+    v-if="status"
+    class="mb-session-card"
+    :class="{ 'mb-session-card--folded': !detailsOpen }"
+    data-testid="mb-session-card"
+  >
+    <button
+      type="button"
+      class="mb-session-card__header"
+      data-testid="mb-session-fold"
+      :aria-expanded="detailsOpen"
+      :title="detailsOpen ? t('managedBrowser.fold') : t('managedBrowser.unfold')"
+      @click="toggleSessionDetails"
+    >
       <v-icon size="small" aria-hidden="true">mdi-monitor</v-icon>
       <span class="mb-session-card__account" data-testid="mb-session-account">
         {{ status.accountLabel }}
       </span>
-      <span class="mb-session-card__platform">{{
+      <span v-show="detailsOpen" class="mb-session-card__platform">{{
         status.platformLabel || t("managedBrowser.platform_fallback")
       }}</span>
       <span
         v-if="status.proxyActive"
+        v-show="detailsOpen"
         class="mb-session-card__proxy"
         data-testid="mb-session-proxy"
       >
@@ -24,6 +37,7 @@
       </span>
       <span
         v-if="!status.proxyActive"
+        v-show="detailsOpen"
         class="mb-session-card__proxy mb-session-card__proxy--direct"
         data-testid="mb-session-direct"
       >
@@ -38,6 +52,7 @@
         {{ t(`managedBrowser.states.${status.state}`) || status.state }}
       </span>
       <span
+        v-show="detailsOpen"
         class="mb-session-card__scope"
         data-testid="mb-session-scope"
         :title="t('managedBrowser.scope_global_hint') || ''"
@@ -47,13 +62,22 @@
       </span>
       <span
         v-if="elapsedLabel"
+        v-show="detailsOpen"
         class="mb-session-card__elapsed"
         data-testid="mb-session-header-elapsed"
       >
         {{ elapsedLabel }}
       </span>
-    </div>
+      <v-icon size="small" class="mb-session-card__fold" aria-hidden="true">
+        {{ detailsOpen ? "mdi-chevron-up" : "mdi-chevron-down" }}
+      </v-icon>
+    </button>
 
+    <div
+      class="mb-session-card__body"
+      data-testid="mb-session-details"
+      :hidden="!detailsOpen"
+    >
     <div v-if="status.currentOrigin" class="mb-session-card__origin">
       <v-icon size="x-small" aria-hidden="true">mdi-web</v-icon>
       <span data-testid="mb-session-origin">{{ status.currentOrigin }}</span>
@@ -208,6 +232,7 @@
         {{ t("managedBrowser.screenshot.capture") }}
       </v-btn>
     </div>
+    </div>
 
     <v-dialog
       :model-value="approvalRequest !== null"
@@ -303,7 +328,12 @@ const SENSITIVE_STATES = new Set([
 const { t } = useI18n();
 
 const status = ref<SafeManagedBrowserStatus | null>(null);
+const detailsOpen = ref(false);
 const busy = ref(false);
+
+function toggleSessionDetails(): void {
+  detailsOpen.value = !detailsOpen.value;
+}
 const handoffDialogOpen = ref(false);
 // R06/C-FR-10: ONE handoff dialog across ALL cards — the others badge.
 const {
@@ -841,11 +871,29 @@ onBeforeUnmount(() => {
   max-width: 100%;
 }
 
+.mb-session-card--folded {
+  padding: 2px 8px;
+  gap: 0;
+}
+
 .mb-session-card__header {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-session-card__fold {
+  flex: none;
 }
 
 .mb-session-card__account {

@@ -4376,6 +4376,8 @@ export default {
     proxy_active: "Proxy",
     direct_traffic: "Direct traffic (no proxy)",
     scope_global: "Shared browser",
+    fold: "Hide browser details",
+    unfold: "Show browser details",
     scope_global_hint:
       "This browser session belongs to the account and stays visible when you switch chats.",
     screenshot: {

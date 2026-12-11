@@ -527,6 +527,30 @@ describe("ManagedBrowserSessionCard", () => {
     expect(account.text()).toContain("A Very Long Channel Name That Keeps");
   });
 
+  it("starts folded and opens the browser details from the header", async (): Promise<void> => {
+    apiMocks.listActiveSessions.mockImplementation(async (): Promise<SafeManagedBrowserStatus[]> => [
+      status(),
+    ]);
+    const wrapper = mountCard();
+    await vi.waitFor((): void => {
+      expect(wrapper.find("[data-testid='mb-session-card']").exists()).toBe(true);
+    });
+    const details = wrapper.find("[data-testid='mb-session-details']");
+    expect(details.attributes("hidden")).toBe("");
+    expect(wrapper.find("[data-testid='mb-session-fold']").attributes("aria-expanded")).toBe(
+      "false"
+    );
+    expect(wrapper.find(".mb-session-card--folded").exists()).toBe(true);
+
+    await wrapper.find("[data-testid='mb-session-fold']").trigger("click");
+    expect(details.attributes("hidden")).toBeUndefined();
+    expect(wrapper.find("[data-testid='mb-session-fold']").attributes("aria-expanded")).toBe(
+      "true"
+    );
+    expect(wrapper.find("[data-testid='mb-session-origin']").exists()).toBe(true);
+    expect(wrapper.find(".mb-session-card--folded").exists()).toBe(false);
+  });
+
   it("unsubscribes from status events on unmount", async () => {
     const unsubscribe = vi.fn();
     apiMocks.onManagedBrowserStatusChanged.mockImplementation(

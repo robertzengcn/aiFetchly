@@ -4300,6 +4300,8 @@ export default {
     proxy_active: "プロキシ",
     direct_traffic: "直接接続（プロキシなし）",
     scope_global: "共有ブラウザ",
+    fold: "ブラウザの詳細を隠す",
+    unfold: "ブラウザの詳細を表示",
     scope_global_hint:
       "このブラウザセッションはアカウントに属し、チャットを切り替えても表示されたままになります。",
     screenshot: {

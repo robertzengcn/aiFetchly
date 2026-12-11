@@ -4393,6 +4393,8 @@ export default {
     proxy_active: "Proxy",
     direct_traffic: "Tráfico directo (sin proxy)",
     scope_global: "Navegador compartido",
+    fold: "Ocultar detalles del navegador",
+    unfold: "Mostrar detalles del navegador",
     scope_global_hint:
       "Esta sesión del navegador pertenece a la cuenta y sigue visible al cambiar de chat.",
     screenshot: {

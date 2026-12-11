@@ -4155,6 +4155,8 @@ export default {
     proxy_active: "代理",
     direct_traffic: "直接连接（无代理）",
     scope_global: "共享浏览器",
+    fold: "收起浏览器详情",
+    unfold: "展开浏览器详情",
     scope_global_hint: "此浏览器会话属于该账号，切换对话时仍保持可见。",
     screenshot: {
       capture: "刷新缩略图",
