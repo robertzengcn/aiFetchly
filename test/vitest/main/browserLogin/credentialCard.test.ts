@@ -120,9 +120,10 @@ describe("credential card wait registry (A-FR-05/06)", () => {
 
     const submit = reg.consume({ requestId: request.requestId, conversationId: "conv-1" });
     expect(submit).not.toBeNull();
-    submit!.resolve({ username: "u", password: "p", save: true, cancelled: false });
+    submit!.resolve({ username: "u", email: "", password: "p", save: true, cancelled: false });
     await expect(promise).resolves.toEqual({
       username: "u",
+      email: "",
       password: "p",
       save: true,
       cancelled: false,
@@ -239,7 +240,7 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
       requestId: pending[0]!.requestId,
       conversationId: "conv-cancel",
     });
-    consumed!.resolve({ username: "", password: "", save: false, cancelled: true });
+    consumed!.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
     const result = await pendingPromise;
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("user_cancelled");

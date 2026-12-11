@@ -29,6 +29,7 @@ const i18n = createI18n({
         createAccount: "Create account",
         createAccountTitle: "Create an account",
         email: "Email",
+        popHint: "The assistant types the username and password into the browser.",
         missingFieldsRegister: "Enter an email and password.",
         signMyself: "I'll sign in myself",
         missingFields: "Enter a username and password.",
@@ -90,17 +91,20 @@ describe("BrowserCredentialCard (A-FR-05)", () => {
     expect(wrapper.html()).toContain("Create account");
   });
 
-  it("submits over the secure channel and clears the password", async () => {
+  it("submits username, email, and password over the secure channel", async (): Promise<void> => {
     const wrapper = mountCard();
-    const inputs = wrapper.findAll("input");
-    await inputs[0]!.setValue("user@example.test");
-    await inputs[1]!.setValue("sentinel-password");
+    await wrapper.find('[data-testid="credential-username"]').setValue("ada");
+    await wrapper.find('[data-testid="credential-email"]').setValue("ada@example.test");
+    await wrapper.find('[data-testid="credential-password"]').setValue("sentinel-password");
     await wrapper.find('[data-testid="credential-submit"]').trigger("click");
     await flushPromises();
     expect(submitBrowserLoginCredential).toHaveBeenCalledWith(
       expect.objectContaining({
         requestId: "cred_req_1",
         conversationId: "conv-1",
+        username: "ada",
+        email: "ada@example.test",
+        password: "sentinel-password",
         save: true,
         cancelled: false,
       })
@@ -147,9 +151,8 @@ describe("BrowserCredentialCard (A-FR-05)", () => {
   it("shows an expiry message when the single-use request was consumed", async () => {
     vi.mocked(submitBrowserLoginCredential).mockResolvedValue({ accepted: false });
     const wrapper = mountCard();
-    const inputs = wrapper.findAll("input");
-    await inputs[0]!.setValue("user@example.test");
-    await inputs[1]!.setValue("sentinel-password");
+    await wrapper.find('[data-testid="credential-username"]').setValue("user@example.test");
+    await wrapper.find('[data-testid="credential-password"]').setValue("sentinel-password");
     await wrapper.find('[data-testid="credential-submit"]').trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("expired");

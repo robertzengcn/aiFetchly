@@ -226,11 +226,16 @@ export class SocialAccountModel extends BaseDb {
    */
   async updateCredentialWithOptIn(
     accountId: number,
-    fields: { encryptedPass: string; aiUseEnabled: boolean }
+    fields: { encryptedPass: string; aiUseEnabled: boolean; email?: string }
   ): Promise<void> {
     await this.repository.update(accountId, {
       pass: fields.encryptedPass,
       ai_use_enabled: fields.aiUseEnabled,
+      ...(fields.email ? { email: fields.email } : {}),
     });
+  }
+
+  async updateEmail(accountId: number, email: string): Promise<void> {
+    await this.repository.update(accountId, { email });
   }
 }

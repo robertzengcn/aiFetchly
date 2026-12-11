@@ -183,7 +183,7 @@ describe("managed-browser-ipc", () => {
         data: [],
       });
     } finally {
-      registry.consume(request)?.resolve({ username: "", password: "", save: false, cancelled: true });
+      registry.consume(request)?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
     }
   });
 

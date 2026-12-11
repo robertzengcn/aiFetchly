@@ -130,6 +130,7 @@ export async function submitBrowserLoginCredential(input: {
   requestId: string;
   conversationId: string;
   username: string;
+  email?: string;
   password: string;
   save: boolean;
   cancelled?: boolean;

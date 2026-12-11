@@ -36,6 +36,7 @@ export const browserCredentialSubmitSchema = lazySchema(() =>
   /** Owner conversation binding (single-use match, A-FR-06). */
   conversationId: z.string().min(1).max(128),
   username: z.string().min(1).max(256),
+  email: z.string().max(256).optional().default(""),
   password: z.string().min(1).max(1024),
     save: z.boolean(),
     cancelled: z.boolean().default(false),

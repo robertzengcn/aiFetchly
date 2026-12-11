@@ -43,38 +43,55 @@
     @denied="onBatchDenied"
   />
 
-  <!-- N07/B01: sign-in card at the bottom of the chat. Clicking the
-       header focuses the account and password fields. Submitting saves
-       the social account and fills the browser. -->
-  <v-card
-    v-if="activeCredentialRequest !== null"
-    class="browser-sign-in-offer"
-    data-testid="browser-sign-in-offer"
-    @click="openCredentialForm"
+  <!-- Compact sign-in row. The form opens in a popover above the row. -->
+  <div v-if="activeCredentialRequest !== null" class="browser-sign-in-slot">
+    <button
+      ref="offerButton"
+      type="button"
+      class="browser-sign-in-offer"
+      data-testid="browser-sign-in-offer"
+      :aria-expanded="formOpen"
+      :title="t('browserSignIn.openCardHint') || 'Username, email, and password'"
+      @click="toggleCredentialForm"
+    >
+      <span class="browser-sign-in-offer__domain">{{ activeCredentialRequest.siteDomain }}</span>
+      <span class="browser-sign-in-offer__action">
+        {{ t("browserSignIn.openCard") || "Sign in" }}
+      </span>
+    </button>
+    <div
+      v-show="formOpen"
+      class="browser-sign-in-pop"
+      :class="{ 'browser-sign-in-pop--open': formOpen }"
+      data-testid="browser-credential-pop"
+      :style="popStyle"
+      @click.stop
+    >
+      <BrowserCredentialCard
+        :key="activeCredentialRequest.requestId"
+        :request-id="activeCredentialRequest.requestId"
+        :conversation-id="activeCredentialRequest.conversationId"
+        :site-domain="activeCredentialRequest.siteDomain"
+        :mode="activeCredentialRequest.mode"
+        :prefill-username="activeCredentialRequest.prefillUsername"
+        :password-only="activeCredentialRequest.passwordOnly"
+        @submitted="onCredentialSubmitted"
+        @handoff="clearCredentialRequest"
+        @cancelled="clearCredentialRequest"
+      />
+    </div>
+  </div>
+  <div
+    v-else-if="showCheckedSignIn && checkedSignIn !== null"
+    class="browser-sign-in-offer browser-sign-in-offer--checked"
+    data-testid="browser-sign-in-checked"
   >
-    <v-card-title class="text-subtitle-1">
-      {{ t("browserSignIn.openCard") || "Enter account and password" }}
-    </v-card-title>
-    <v-card-subtitle>
-      {{
-        t("browserSignIn.openCardHint") ||
-        "Type them below. They are saved to Social Accounts, then filled into the browser."
-      }}
-    </v-card-subtitle>
-  </v-card>
-  <BrowserCredentialCard
-    v-if="activeCredentialRequest !== null"
-    :key="activeCredentialRequest.requestId"
-    :request-id="activeCredentialRequest.requestId"
-    :conversation-id="activeCredentialRequest.conversationId"
-    :site-domain="activeCredentialRequest.siteDomain"
-    :mode="activeCredentialRequest.mode"
-    :prefill-username="activeCredentialRequest.prefillUsername"
-    :password-only="activeCredentialRequest.passwordOnly"
-    @submitted="clearCredentialRequest"
-    @handoff="clearCredentialRequest"
-    @cancelled="clearCredentialRequest"
-  />
+    <span class="browser-sign-in-offer__mark" aria-hidden="true">✓</span>
+    <span class="browser-sign-in-offer__domain">{{ checkedSignIn.siteDomain }}</span>
+    <span class="browser-sign-in-offer__action">
+      {{ t("browserSignIn.saved") || "Saved" }}
+    </span>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -176,7 +193,27 @@ const activeCredentialRequest = computed<BrowserCredentialRequestEvent | null>((
   return newest;
 });
 
+interface CheckedSignIn {
+  requestId: string;
+  conversationId: string;
+  siteDomain: string;
+}
+
+const formOpen = ref(false);
+const offerButton = ref<HTMLButtonElement | null>(null);
+const popStyle = ref<Record<string, string>>({});
+const checkedSignIn = ref<CheckedSignIn | null>(null);
+
+const showCheckedSignIn = computed((): boolean => {
+  const checked = checkedSignIn.value;
+  if (checked === null || activeCredentialRequest.value !== null) {
+    return false;
+  }
+  return props.conversationId == null || checked.conversationId === props.conversationId;
+});
+
 function clearCredentialRequest(): void {
+  formOpen.value = false;
   const active = activeCredentialRequest.value;
   if (active !== null) {
     credentialRevision++;
@@ -186,20 +223,52 @@ function clearCredentialRequest(): void {
   }
 }
 
-function openCredentialForm(): void {
-  void nextTick(() => {
-    const field = document.querySelector(
-      "[data-testid=credential-username] input"
-    );
-    const target =
-      field ?? document.querySelector("[data-testid=credential-username]");
+function placeCredentialPop(): void {
+  const anchor = offerButton.value;
+  if (anchor === null) {
+    return;
+  }
+  const rect = anchor.getBoundingClientRect();
+  const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  popStyle.value = {
+    left: `${Math.round(left)}px`,
+    width: `${Math.round(width)}px`,
+    bottom: `${Math.round(window.innerHeight - rect.top + 8)}px`,
+  };
+}
+
+function toggleCredentialForm(): void {
+  formOpen.value = !formOpen.value;
+  if (!formOpen.value) {
+    return;
+  }
+  void nextTick((): void => {
+    placeCredentialPop();
+    const field = document.querySelector("[data-testid=credential-username] input");
+    const target = field ?? document.querySelector("[data-testid=credential-username]");
     if (target instanceof HTMLElement) {
       target.focus();
     }
   });
 }
 
+function onCredentialSubmitted(): void {
+  const active = activeCredentialRequest.value;
+  if (active !== null) {
+    checkedSignIn.value = {
+      requestId: active.requestId,
+      conversationId: active.conversationId,
+      siteDomain: active.siteDomain,
+    };
+  }
+  clearCredentialRequest();
+}
+
 function rememberCredential(request: BrowserCredentialRequestEvent): void {
+  if (checkedSignIn.value?.conversationId === request.conversationId) {
+    checkedSignIn.value = null;
+  }
   const next = new Map(credentialRequests.value);
   next.set(request.requestId, request);
   credentialRequests.value = next;
@@ -483,7 +552,7 @@ onMounted(() => {
       `[browser-sign-in-card] showing credential card requestId=${request.requestId} requestConversation=${request.conversationId} visible=${visible} domain=${request.siteDomain}`
     );
     void nextTick(() => {
-      const card = document.querySelector("[data-testid=browser-credential-card]");
+      const card = document.querySelector("[data-testid=browser-sign-in-offer]");
       if (card instanceof HTMLElement && typeof card.scrollIntoView === "function") {
         card.scrollIntoView({ block: "nearest" });
       }
@@ -651,9 +720,57 @@ async function onStop(payload: { taskId: string; sessionId?: string }): Promise<
 </script>
 
 <style scoped>
+.browser-sign-in-slot {
+  position: relative;
+}
+
 .browser-sign-in-offer {
-  margin-bottom: 8px;
-  border: 1px solid rgba(var(--v-theme-primary), 0.65);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.55);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-primary), 0.08);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  text-align: left;
   cursor: pointer;
+}
+
+.browser-sign-in-offer__domain {
+  font-weight: 600;
+}
+
+.browser-sign-in-offer__action {
+  opacity: 0.8;
+}
+
+.browser-sign-in-offer--checked {
+  cursor: default;
+  border-color: rgba(var(--v-theme-success), 0.75);
+  background: rgba(var(--v-theme-success), 0.14);
+}
+
+.browser-sign-in-offer__mark {
+  color: rgb(var(--v-theme-success));
+  font-weight: 700;
+}
+
+.browser-sign-in-pop {
+  position: fixed;
+  z-index: 24;
+  max-height: min(420px, 62vh);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.4);
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 </style>

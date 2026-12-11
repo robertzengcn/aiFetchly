@@ -579,6 +579,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
       }
       entry.resolve({
         username: input.username,
+        email: input.email,
         password: input.password,
         save: input.save,
         cancelled: input.cancelled,

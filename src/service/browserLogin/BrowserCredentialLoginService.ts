@@ -121,7 +121,7 @@ export interface PendingCredentialRequest {
    */
   readonly passwordOnly: boolean;
   readonly resolve: (input: {
-    username: string;
+    username: string; email: string;
     password: string;
     save: boolean;
     cancelled: boolean;
@@ -151,7 +151,7 @@ class CredentialCardWaitRegistry {
   }): {
     readonly request: PendingCredentialRequest;
     readonly promise: Promise<{
-      username: string;
+      username: string; email: string;
       password: string;
       save: boolean;
       cancelled: boolean;
@@ -159,7 +159,7 @@ class CredentialCardWaitRegistry {
   } {
     let resolve!: PendingCredentialRequest["resolve"];
     const promise = new Promise<{
-      username: string;
+      username: string; email: string;
       password: string;
       save: boolean;
       cancelled: boolean;
@@ -188,7 +188,7 @@ class CredentialCardWaitRegistry {
       const entry = this.pending.get(requestId);
       if (entry) {
         this.pending.delete(requestId);
-        entry.resolve({ username: "", password: "", save: false, cancelled: true });
+        entry.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       }
     }, PENDING_TTL_MS).unref?.();
     return { request, promise };
@@ -552,11 +552,11 @@ export class BrowserCredentialLoginService {
       beginCardUserWait(input, "credential_card");
       const onAbort = (): void => {
         registry.consume({ requestId: request.requestId, conversationId: displayConversationOf(input) })
-          ?.resolve({ username: "", password: "", save: false, cancelled: true });
+          ?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
       let submitted: {
-        username: string;
+        username: string; email: string;
         password: string;
         save: boolean;
         cancelled: boolean;
@@ -595,7 +595,7 @@ export class BrowserCredentialLoginService {
       const newAccountId = await accountModule.saveSubmittedCredential({
         siteId: site.siteId,
         platformId: site.siteId,
-        username: submitted.username,
+        username: submitted.username, email: submitted.email,
         password: submitted.password,
         save: true,
       });
@@ -814,7 +814,7 @@ export class BrowserCredentialLoginService {
           conversationId: displayConversationOf(input),
         })
         ?.resolve({
-          username: "",
+          username: "", email: "",
           password: "",
           save: false,
           cancelled: true,
@@ -822,7 +822,7 @@ export class BrowserCredentialLoginService {
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
     let submitted: {
-      username: string;
+      username: string; email: string;
       password: string;
       save: boolean;
       cancelled: boolean;
@@ -859,7 +859,7 @@ export class BrowserCredentialLoginService {
     const newAccountId = await accountModule.saveSubmittedCredential({
       siteId: site.siteId,
       platformId: site.siteId,
-      username: submitted.username,
+      username: submitted.username, email: submitted.email,
       password: submitted.password,
       save: true,
     });
@@ -906,7 +906,7 @@ export class BrowserCredentialLoginService {
         accountId = await new SocialAccountModule().saveSubmittedCredential({
           siteId: site.siteId,
           platformId: site.siteId,
-          username: submitted.username.trim(),
+          username: submitted.username.trim(), email: submitted.email,
           password: submitted.password,
           save: true,
         });
@@ -1061,13 +1061,13 @@ export class BrowserCredentialLoginService {
       const onCardAbort = (): void => {
         registry
           .consume({ requestId: request.requestId, conversationId: displayConversationOf(input) })
-          ?.resolve({ username: "", password: "", save: false, cancelled: true });
+          ?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       };
       input.signal?.addEventListener("abort", onCardAbort, { once: true });
       // B02: the wait freezes the lane clock + the parent poll.
       beginCardUserWait(input, "credential_card");
       let submitted: {
-        username: string;
+        username: string; email: string;
         password: string;
         save: boolean;
         cancelled: boolean;
@@ -1143,7 +1143,7 @@ export class BrowserCredentialLoginService {
             // R21: update the EXISTING account's password, not a new row.
             await accountModule.updatePasswordForAccount(
               chosen.id,
-              submitted.password
+              submitted.password, submitted.email
             );
           }
           return this.fillAndAssess(input, site, {
@@ -1165,7 +1165,7 @@ export class BrowserCredentialLoginService {
         // R21: update the EXISTING account's password, not a new row.
         await accountModule.updatePasswordForAccount(
           chosen.id,
-          submitted.password
+          submitted.password, submitted.email
         );
       }
       return this.fillAndAssess(input, site, {
