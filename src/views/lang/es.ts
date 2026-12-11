@@ -4774,6 +4774,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "Inicio de sesión necesario",
+    openCard: "Introduce la cuenta y la contraseña",
+    openCardHint: "Escríbelas abajo. Se guardan en las cuentas sociales y luego se rellenan en el navegador.",
     createAccountTitle: "Crear una cuenta",
     disclosure: "La app verifica el dominio del sitio. Los nombres de usuario son visibles para tu proveedor de IA; las contraseñas nunca.",
     username: "Usuario",

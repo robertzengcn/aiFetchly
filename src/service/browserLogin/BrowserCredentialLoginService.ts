@@ -215,6 +215,15 @@ class CredentialCardWaitRegistry {
       (entry) => entry.conversationId === conversationId
     );
   }
+
+  public hasSession(sessionId: string): boolean {
+    for (const entry of this.pending.values()) {
+      if (entry.sessionId === sessionId) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 const registry = new CredentialCardWaitRegistry();
@@ -421,6 +430,61 @@ export class BrowserCredentialLoginService {
 
   private static sessionAttemptKey(sessionId: string): string {
     return `session:${sessionId}`;
+  }
+
+  private readonly passwordCardInFlight = new Set<string>();
+
+  /**
+   * A visible password field posts a chat card even when the model has
+   * not called browser_sign_in. Submitting the card saves the social
+   * account and fills the browser.
+   */
+  public offerPasswordCard(input: {
+    readonly sessionId: string;
+    readonly conversationId: string;
+    readonly origin: string;
+  }): void {
+    if (!input.conversationId || !input.origin.startsWith("https://")) {
+      console.log(
+        `[browser-sign-in-card] offer skipped session=${input.sessionId} conversation=${input.conversationId || "none"} https=${String(input.origin.startsWith("https://"))}`
+      );
+      return;
+    }
+    if (
+      this.passwordCardInFlight.has(input.sessionId) ||
+      registry.hasSession(input.sessionId)
+    ) {
+      console.log(
+        `[browser-sign-in-card] offer already pending session=${input.sessionId}`
+      );
+      return;
+    }
+    let domain = "";
+    try {
+      domain = new URL(input.origin).hostname;
+    } catch {
+      console.log(
+        `[browser-sign-in-card] offer skipped session=${input.sessionId} reason=bad_origin`
+      );
+      return;
+    }
+    this.passwordCardInFlight.add(input.sessionId);
+    console.log(
+      `[browser-sign-in-card] offering card session=${input.sessionId} conversation=${input.conversationId} domain=${domain}`
+    );
+    const { promise } = registry.create({
+      conversationId: input.conversationId,
+      sessionId: input.sessionId,
+      siteId: null,
+      siteDomain: domain,
+      mode: "login",
+      prefillUsername: null,
+    });
+    void promise
+      .then((submitted) => this.applyOfferedCredential(input, submitted))
+      .finally(() => {
+        this.passwordCardInFlight.delete(input.sessionId);
+      });
   }
 
   public async signIn(input: BrowserSignInInput): Promise<BrowserSignInResult> {
@@ -804,6 +868,99 @@ export class BrowserCredentialLoginService {
       password: submitted.password,
       accountId: newAccountId,
     });
+  }
+
+  /**
+   * The password-field card was submitted outside browser_sign_in.
+   * Save the social account, then fill the open browser.
+   */
+  private async applyOfferedCredential(
+    input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    },
+    submitted: {
+      readonly username: string;
+      readonly password: string;
+      readonly save: boolean;
+      readonly cancelled: boolean;
+    }
+  ): Promise<void> {
+    if (submitted.cancelled || submitted.username.trim().length === 0) {
+      console.log(
+        `[browser-sign-in-card] offer closed session=${input.sessionId} cancelled=${String(submitted.cancelled)}`
+      );
+      return;
+    }
+    const site = await this.siteForOffer(input.origin, input.conversationId);
+    if (!site) {
+      console.log(
+        `[browser-sign-in-card] offer has no site session=${input.sessionId}`
+      );
+      return;
+    }
+    let accountId: number | null = null;
+    if (submitted.save) {
+      try {
+        accountId = await new SocialAccountModule().saveSubmittedCredential({
+          siteId: site.siteId,
+          platformId: site.siteId,
+          username: submitted.username.trim(),
+          password: submitted.password,
+          save: true,
+        });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : "save_failed";
+        console.log(
+          `[browser-sign-in-card] offer save failed session=${input.sessionId} error=${message}`
+        );
+      }
+    }
+    const result = await this.fillAndAssess(
+      {
+        sessionId: input.sessionId,
+        conversationId: input.conversationId,
+        intent: "login",
+      },
+      site,
+      {
+        username: submitted.username.trim(),
+        password: submitted.password,
+        accountId,
+        fromStoredCredential: accountId !== null,
+      }
+    );
+    console.log(
+      `[browser-sign-in-card] offer filled session=${input.sessionId} status=${result.status} reason=${result.reasonCode ?? ""}`
+    );
+  }
+
+  private async siteForOffer(
+    origin: string,
+    conversationId: string
+  ): Promise<SiteMatch | null> {
+    const siteModule = getDefaultBrowserSiteModule();
+    const matched = await siteModule.matchByUrl(origin);
+    if (matched) {
+      return matched;
+    }
+    try {
+      const hostname = new URL(origin).hostname;
+      await siteModule.upsertSite({
+        name: hostname,
+        url: origin,
+        source: "user",
+        createdInConversationId: conversationId,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "site_upsert_failed";
+      console.log(
+        `[browser-sign-in-card] offer site failed error=${message}`
+      );
+      return null;
+    }
+    return siteModule.matchByUrl(origin);
   }
 
   /**

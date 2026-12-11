@@ -4504,6 +4504,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "需要登录",
+    openCard: "输入账号和密码",
+    openCardHint: "在下方填写。它们会保存到社交账号，然后填入浏览器。",
     createAccountTitle: "创建账户",
     disclosure: "站点域名由应用校验。用户名对您的 AI 服务商可见；密码绝不会。",
     username: "用户名",

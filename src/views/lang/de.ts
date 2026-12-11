@@ -4783,6 +4783,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "Anmeldung erforderlich",
+    openCard: "Konto und Passwort eingeben",
+    openCardHint: "Unten eingeben. Sie werden bei den Social-Media-Konten gespeichert und dann im Browser ausgefüllt.",
     createAccountTitle: "Konto erstellen",
     disclosure: "Die Site-Domain wird von der App verifiziert. Benutzernamen sind für Ihren KI-Anbieter sichtbar; Passwörter niemals.",
     username: "Benutzername",

@@ -43,9 +43,25 @@
     @denied="onBatchDenied"
   />
 
-  <!-- N07/B01: live credential card (no-account / username-only sign-in).
-       Inline in the chat, directly above the composer. Another chat's
-       request never renders here (A-FR-05). -->
+  <!-- N07/B01: sign-in card at the bottom of the chat. Clicking the
+       header focuses the account and password fields. Submitting saves
+       the social account and fills the browser. -->
+  <v-card
+    v-if="activeCredentialRequest !== null"
+    class="browser-sign-in-offer"
+    data-testid="browser-sign-in-offer"
+    @click="openCredentialForm"
+  >
+    <v-card-title class="text-subtitle-1">
+      {{ t("browserSignIn.openCard") || "Enter account and password" }}
+    </v-card-title>
+    <v-card-subtitle>
+      {{
+        t("browserSignIn.openCardHint") ||
+        "Type them below. They are saved to Social Accounts, then filled into the browser."
+      }}
+    </v-card-subtitle>
+  </v-card>
   <BrowserCredentialCard
     v-if="activeCredentialRequest !== null"
     :key="activeCredentialRequest.requestId"
@@ -168,6 +184,19 @@ function clearCredentialRequest(): void {
     next.delete(active.requestId);
     credentialRequests.value = next;
   }
+}
+
+function openCredentialForm(): void {
+  void nextTick(() => {
+    const field = document.querySelector(
+      "[data-testid=credential-username] input"
+    );
+    const target =
+      field ?? document.querySelector("[data-testid=credential-username]");
+    if (target instanceof HTMLElement) {
+      target.focus();
+    }
+  });
 }
 
 function rememberCredential(request: BrowserCredentialRequestEvent): void {
@@ -620,3 +649,11 @@ async function onStop(payload: { taskId: string; sessionId?: string }): Promise<
   }
 }
 </script>
+
+<style scoped>
+.browser-sign-in-offer {
+  margin-bottom: 8px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.65);
+  cursor: pointer;
+}
+</style>

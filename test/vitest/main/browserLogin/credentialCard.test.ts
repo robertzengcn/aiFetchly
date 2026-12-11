@@ -612,3 +612,39 @@ describe("edited-username cooldown reservation release (B14)", () => {
     expect(second.accountId).toBe(302);
   });
 });
+
+describe("password-field sign-in card", () => {
+  it("posts a card, saves the social account, and fills the browser", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    service.offerPasswordCard({
+      sessionId: "mb_offer0000001",
+      conversationId: "conv-offer",
+      origin: "https://www.example.test/login",
+    });
+    const pending = getCredentialCardWaitRegistry().listForConversation("conv-offer");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.siteDomain).toBe("www.example.test");
+    const consumed = getCredentialCardWaitRegistry().consume({
+      requestId: pending[0]!.requestId,
+      conversationId: "conv-offer",
+    });
+    consumed!.resolve({
+      username: "ada@example.test",
+      password: "sentinel-offer-password",
+      save: true,
+      cancelled: false,
+    });
+    await new Promise((resolve: (value: void) => void) => setTimeout(resolve, 20));
+    expect(savedCredentials.map((item) => item.username)).toContain("ada@example.test");
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_offer0000001",
+      expect.objectContaining({
+        mode: "login",
+        username: "ada@example.test",
+      })
+    );
+    expect(JSON.stringify(fillLoginFormMock.mock.calls)).toContain("sentinel-offer-password");
+  });
+});

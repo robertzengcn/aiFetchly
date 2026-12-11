@@ -391,6 +391,13 @@ export class ManagedBrowserModule {
   /** Wired by the IPC layer: forwards sanitized chat notices to the renderer. */
   private externalNoticeSink: ((notice: SafeBrowserChatNotice) => void) | null =
     null;
+  private passwordFieldCardOffer:
+    | ((input: {
+        readonly sessionId: string;
+        readonly conversationId: string;
+        readonly origin: string;
+      }) => void)
+    | null = null;
   /** Wired by the IPC layer: coarse action progress to the renderer. */
   private externalProgressSink:
     | ((
@@ -463,6 +470,21 @@ export class ManagedBrowserModule {
   /** Wired by the IPC layer: forwards sanitized chat notices to the renderer. */
   public setNoticeSink(sink: (notice: SafeBrowserChatNotice) => void): void {
     this.externalNoticeSink = sink;
+  }
+
+  /**
+   * Wired by the IPC layer. A visible password field asks the chat for
+   * an account and password without waiting for the model to call
+   * browser_sign_in.
+   */
+  public setPasswordFieldCardOffer(
+    offer: (input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    }) => void
+  ): void {
+    this.passwordFieldCardOffer = offer;
   }
 
   /** Wired by the IPC layer: coarse action progress to the renderer. */
@@ -1551,6 +1573,7 @@ export class ManagedBrowserModule {
         {},
         false
       );
+      this.notifyPasswordFieldCard(record, message.observation.origin);
     }
     // Track the live origin for the sign-in site gate (A-FR-02) and the
     // approval fingerprint's site component (D-FR-27).
@@ -2167,6 +2190,21 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         error instanceof Error ? error.message : String(error)
       );
     }
+  }
+
+  private notifyPasswordFieldCard(
+    record: ActiveSessionRecord,
+    origin: string
+  ): void {
+    const offer = this.passwordFieldCardOffer;
+    if (offer === null) {
+      return;
+    }
+    offer({
+      sessionId: record.sessionId,
+      conversationId: record.rootConversationId ?? record.conversationId ?? "",
+      origin,
+    });
   }
 
   private publishNotice(

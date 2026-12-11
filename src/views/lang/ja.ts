@@ -4669,6 +4669,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "ログインが必要です",
+    openCard: "アカウントとパスワードを入力",
+    openCardHint: "下に入力してください。ソーシャルアカウントに保存され、その後ブラウザに入力されます。",
     createAccountTitle: "アカウントを作成",
     disclosure: "サイトのドメインはアプリが検証します。ユーザー名は AI プロバイダーに表示されますが、パスワードは決して送られません。",
     username: "ユーザー名",

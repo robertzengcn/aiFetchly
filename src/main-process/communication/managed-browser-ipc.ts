@@ -56,6 +56,7 @@ import {
   getCredentialCardWaitRegistry,
   getAccountPickerWaitRegistry,
   getSiteConfirmWaitRegistry,
+  getDefaultBrowserCredentialLoginService,
   type PendingCredentialRequest,
 } from "@/service/browserLogin/BrowserCredentialLoginService";
 import { getBatchConfirmWaitRegistry } from "@/service/agentTools/runBrowserTasksTool";
@@ -274,6 +275,9 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
   const forwardNotice = (notice: SafeBrowserChatNotice): void =>
     sendToRenderer(win, MANAGED_BROWSER_CHAT_NOTICE_EVENT, notice);
   browserModule.setNoticeSink(forwardNotice);
+  browserModule.setPasswordFieldCardOffer((input) => {
+    getDefaultBrowserCredentialLoginService().offerPasswordCard(input);
+  });
   cacheModule.setNoticeSink(forwardNotice);
   // F21: live browser-batch events stream to the batch control card.
   void import("@/service/agentTools/runBrowserTasksTool").then(

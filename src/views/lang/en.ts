@@ -4752,6 +4752,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "Sign in required",
+    openCard: "Enter account and password",
+    openCardHint: "Type them below. They are saved to Social Accounts, then filled into the browser.",
     createAccountTitle: "Create an account",
     disclosure: "The site domain is verified by the app. Usernames are visible to your AI provider; passwords never are.",
     username: "Username",

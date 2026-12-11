@@ -4760,6 +4760,8 @@ export default {
   },
   browserSignIn: {
     cardTitle: "Connexion requise",
+    openCard: "Saisir le compte et le mot de passe",
+    openCardHint: "Saisissez-les ci-dessous. Ils sont enregistrés dans les comptes sociaux, puis saisis dans le navigateur.",
     createAccountTitle: "Créer un compte",
     disclosure: "Le domaine du site est vérifié par l'application. Les noms d'utilisateur sont visibles par votre fournisseur d'IA ; jamais les mots de passe.",
     username: "Nom d'utilisateur",
