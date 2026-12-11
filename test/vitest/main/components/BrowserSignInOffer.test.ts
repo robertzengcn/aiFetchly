@@ -176,4 +176,13 @@ describe("chat sign-in offer", () => {
     expect(review.text()).toContain("Saved");
     expect(review.text()).not.toContain("secret-pass");
   });
+
+  it("leaves space between the sign-in card and the chat around it", async (): Promise<void> => {
+    const wrapper = await mountOffer();
+    emitRequest();
+    await flushPromises();
+    const slot = wrapper.get(".browser-sign-in-slot");
+    expect(slot.find("[data-testid='browser-sign-in-offer']").exists()).toBe(true);
+    expect(slot.attributes("style")).toContain("margin: 12px 0px 16px");
+  });
 });

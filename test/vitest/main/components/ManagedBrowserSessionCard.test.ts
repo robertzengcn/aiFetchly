@@ -146,6 +146,7 @@ function mountCard() {
   });
 }
 
+
 /** Captures the status-event callback handed to the subscription helper. */
 function capturedStatusCallback(): (s: SafeManagedBrowserStatus) => void {
   const calls = apiMocks.onManagedBrowserStatusChanged.mock.calls;
@@ -541,6 +542,9 @@ describe("ManagedBrowserSessionCard", () => {
       "false"
     );
     expect(wrapper.find(".mb-session-card--folded").exists()).toBe(true);
+    expect(wrapper.get("[data-testid='mb-session-card']").attributes("style")).toContain(
+      "margin: 8px 0px 12px"
+    );
 
     await wrapper.find("[data-testid='mb-session-fold']").trigger("click");
     expect(details.attributes("hidden")).toBeUndefined();

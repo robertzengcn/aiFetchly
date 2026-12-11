@@ -49,6 +49,7 @@
     v-for="record in visibleSignInRecords"
     :key="record.requestId"
     class="browser-sign-in-slot"
+    style="margin: 12px 0 16px"
   >
     <button
       type="button"

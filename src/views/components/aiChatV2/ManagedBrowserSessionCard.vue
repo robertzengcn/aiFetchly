@@ -4,6 +4,7 @@
     class="mb-session-card"
     :class="{ 'mb-session-card--folded': !detailsOpen }"
     data-testid="mb-session-card"
+    style="margin: 8px 0 12px"
   >
     <button
       type="button"
