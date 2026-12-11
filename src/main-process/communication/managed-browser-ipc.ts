@@ -117,17 +117,48 @@ import type { SafeBrowserChatNotice } from "@/entityTypes/managedBrowserTypes";
  */
 
 /** Safe webContents.send: a destroyed window must never crash the module. */
+function cardSendHint(payload: unknown): string {
+  if (typeof payload !== "object" || payload === null) {
+    return "";
+  }
+  const record = payload as Record<string, unknown>;
+  const requestId = typeof record.requestId === "string" ? record.requestId : "";
+  const conversationId =
+    typeof record.conversationId === "string" ? record.conversationId : "";
+  const siteDomain = typeof record.siteDomain === "string" ? record.siteDomain : "";
+  return `requestId=${requestId} conversation=${conversationId} domain=${siteDomain}`;
+}
+
 function sendToRenderer(
   win: BrowserWindow,
   channel: string,
   payload: unknown
 ): void {
+  const cardChannel =
+    channel === MANAGED_BROWSER_CREDENTIAL_REQUEST ||
+    channel === MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST;
   try {
-    if (!win.isDestroyed()) {
-      win.webContents.send(channel, payload);
+    if (win.isDestroyed()) {
+      if (cardChannel) {
+        console.log(
+          `[browser-sign-in-card] send skipped destroyed channel=${channel} ${cardSendHint(payload)}`
+        );
+      }
+      return;
     }
-  } catch {
-    // Window teardown races are expected — drop the event.
+    if (cardChannel) {
+      console.log(
+        `[browser-sign-in-card] send channel=${channel} ${cardSendHint(payload)}`
+      );
+    }
+    win.webContents.send(channel, payload);
+  } catch (error: unknown) {
+    if (cardChannel) {
+      const message = error instanceof Error ? error.message : "send failed";
+      console.log(
+        `[browser-sign-in-card] send failed channel=${channel} error=${message}`
+      );
+    }
   }
 }
 
@@ -137,7 +168,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
   // C-FR-14: the CONTROL records follow the task-row sweep — any
   // non-terminal record is interrupted at startup (no automatic resume).
   getDefaultAgentTaskControlService().sweepNonTerminalToInterrupted();
-  void (async () => {
+  void (async (): Promise<void> => {
     try {
       const { getDefaultBrowserTaskModule } = await import(
         "@/modules/BrowserTaskModule"
@@ -177,8 +208,15 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
   registerValidatedHandler(
     MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
     listPendingBrowserCredentialsSchema,
-    async ({ conversationId }) =>
-      credentialCards.listForConversation(conversationId).map(credentialCardPayload)
+    async ({ conversationId }) => {
+      const pending = credentialCards
+        .listForConversation(conversationId)
+        .map(credentialCardPayload);
+      console.log(
+        `[browser-sign-in-card] list pending conversation=${conversationId} count=${pending.length}`
+      );
+      return pending;
+    }
   );
 
   // B02/A-FR-03: account-picker requests stream to the owning conversation
@@ -934,7 +972,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
 // (startSession + executeTask against the loopback fixture) through the
 // same code paths the accelerated task uses in production.
 // ---------------------------------------------------------------------------
-void (async () => {
+void (async (): Promise<void> => {
   if (process.env.AIFETCHLY_E2E_APP_HOOKS !== "1") {
     return;
   }

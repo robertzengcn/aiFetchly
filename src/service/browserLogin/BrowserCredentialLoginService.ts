@@ -180,6 +180,9 @@ class CredentialCardWaitRegistry {
       createdAt: Date.now(),
     };
     this.pending.set(requestId, request);
+    console.log(
+      `[browser-sign-in-card] credential request created id=${requestId} conversation=${request.conversationId} domain=${request.siteDomain} mode=${request.mode} sink=${this.sink === null ? "missing" : "set"}`
+    );
     this.sink?.(request);
     setTimeout(() => {
       const entry = this.pending.get(requestId);
@@ -269,6 +272,9 @@ class AccountPickerWaitRegistry {
       createdAt: Date.now(),
     };
     this.pending.set(requestId, request);
+    console.log(
+      `[browser-sign-in-card] account picker created id=${requestId} conversation=${request.conversationId} domain=${request.siteDomain} accounts=${request.candidates.length} sink=${this.sink === null ? "missing" : "set"}`
+    );
     this.sink?.(request);
     setTimeout(() => {
       const entry = this.pending.get(requestId);
@@ -441,11 +447,17 @@ export class BrowserCredentialLoginService {
     }
     const site = prepared.site;
 
+    console.log(
+      `[browser-sign-in-card] signIn conversation=${displayConversationOf(input)} session=${input.sessionId} domain=${site.registrableDomain} intent=${input.intent}`
+    );
     const accountModule = new SocialAccountModule();
     const candidates = await accountModule.getAccountsForSite(site.siteId, {
       requireAiOptIn: true,
       platformId: site.siteId,
     });
+    console.log(
+      `[browser-sign-in-card] accounts=${candidates.length} conversation=${displayConversationOf(input)} domain=${site.registrableDomain}`
+    );
 
     let chosen: { id: number; user: string } | null = null;
     if (input.accountId) {

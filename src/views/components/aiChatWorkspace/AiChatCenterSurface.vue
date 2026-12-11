@@ -213,17 +213,6 @@
       @clear="clearSelectedContext"
     />
 
-    <!-- Sign-in / confirm cards sit on the composer, not under the session
-         card. The top browser region does not scroll, so a card placed
-         there is clipped while browser_sign_in waits. -->
-    <div
-      v-if="conversationId"
-      class="chat-center__browser-cards"
-      data-testid="workspace-browser-cards"
-    >
-      <BrowserControlCards :conversation-id="conversationId" />
-    </div>
-
     <!-- Queued follow-ups stay pinned above the input, outside the transcript. -->
     <AiChatV2QueuedMessages
       v-if="conversationId"
@@ -233,6 +222,16 @@
       @cancel="onCancelPending"
       @resume="onResumePending"
     />
+
+    <!-- Sign-in card sits at the bottom of the chat, directly above the
+         composer, so username and password stay on screen. -->
+    <div
+      v-if="conversationId"
+      class="chat-center__browser-cards"
+      data-testid="workspace-browser-cards"
+    >
+      <BrowserControlCards :conversation-id="conversationId" />
+    </div>
 
     <AiChatV2Composer
       workspace-layout
@@ -4069,7 +4068,11 @@ onUnmounted(() => {
 
 .chat-center__browser-cards {
   flex-shrink: 0;
-  padding: 0 12px 4px;
+  position: relative;
+  z-index: 6;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0 12px 8px;
 }
 
 .center-state {

@@ -13,21 +13,15 @@
   />
 
   <!-- B02/A-FR-03: account-picker card (multi-account sign-in).
-       A dialog so the handoff overlay cannot cover the choice. -->
-  <v-dialog
-    :model-value="activePickerRequest !== null"
-    persistent
-    max-width="480"
-    :z-index="4000"
-  >
-    <BrowserAccountPickerCard
-      v-if="activePickerRequest !== null"
-      :site-domain="activePickerRequest.siteDomain"
-      :accounts="activePickerRequest.candidates"
-      @selected="onAccountPicked"
-      @other="onAccountPickerOther"
-    />
-  </v-dialog>
+       Inline at the bottom of the chat — a dialog is teleported out of
+       this slot and the user never sees the choice. -->
+  <BrowserAccountPickerCard
+    v-if="activePickerRequest !== null"
+    :site-domain="activePickerRequest.siteDomain"
+    :accounts="activePickerRequest.candidates"
+    @selected="onAccountPicked"
+    @other="onAccountPickerOther"
+  />
 
   <!-- B03/S-FR-04: extra-domain confirmation card (post sign-in).
        Renders the pending proposal of THIS conversation only. -->
@@ -50,33 +44,25 @@
   />
 
   <!-- N07/B01: live credential card (no-account / username-only sign-in).
-       Dialog (z-index above the handoff overlay) so the password form is
-       on screen for the whole wait. Another chat's request never renders
-       here (A-FR-05). -->
-  <v-dialog
-    :model-value="activeCredentialRequest !== null"
-    persistent
-    max-width="480"
-    :z-index="4000"
-  >
-    <BrowserCredentialCard
-      v-if="activeCredentialRequest !== null"
-      :key="activeCredentialRequest.requestId"
-      :request-id="activeCredentialRequest.requestId"
-      :conversation-id="activeCredentialRequest.conversationId"
-      :site-domain="activeCredentialRequest.siteDomain"
-      :mode="activeCredentialRequest.mode"
-      :prefill-username="activeCredentialRequest.prefillUsername"
-      :password-only="activeCredentialRequest.passwordOnly"
-      @submitted="clearCredentialRequest"
-      @handoff="clearCredentialRequest"
-      @cancelled="clearCredentialRequest"
-    />
-  </v-dialog>
+       Inline in the chat, directly above the composer. Another chat's
+       request never renders here (A-FR-05). -->
+  <BrowserCredentialCard
+    v-if="activeCredentialRequest !== null"
+    :key="activeCredentialRequest.requestId"
+    :request-id="activeCredentialRequest.requestId"
+    :conversation-id="activeCredentialRequest.conversationId"
+    :site-domain="activeCredentialRequest.siteDomain"
+    :mode="activeCredentialRequest.mode"
+    :prefill-username="activeCredentialRequest.prefillUsername"
+    :password-only="activeCredentialRequest.passwordOnly"
+    @submitted="clearCredentialRequest"
+    @handoff="clearCredentialRequest"
+    @cancelled="clearCredentialRequest"
+  />
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BrowserTaskBatchCard from "./BrowserTaskBatchCard.vue";
 import BrowserCredentialCard from "./BrowserCredentialCard.vue";
 import BrowserAccountPickerCard from "./BrowserAccountPickerCard.vue";
@@ -178,8 +164,21 @@ function clearCredentialRequest(): void {
   const active = activeCredentialRequest.value;
   if (active !== null) {
     credentialRevision++;
-    credentialRequests.value.delete(active.requestId);
+    const next = new Map(credentialRequests.value);
+    next.delete(active.requestId);
+    credentialRequests.value = next;
   }
+}
+
+function rememberCredential(request: BrowserCredentialRequestEvent): void {
+  const next = new Map(credentialRequests.value);
+  next.set(request.requestId, request);
+  credentialRequests.value = next;
+  const visible = props.conversationId;
+  const match = visible == null || request.conversationId === visible;
+  console.log(
+    `[browser-sign-in-card] renderer stored credential requestId=${request.requestId} requestConversation=${request.conversationId} visible=${visible ?? "none"} match=${String(match)} domain=${request.siteDomain} mode=${request.mode}`
+  );
 }
 
 // B02: pending account-picker requests, kept per conversation like the
@@ -445,22 +444,56 @@ onMounted(() => {
       // pending request so a second conversation's card does not clobber
       // this one. The main-process TTL resolves the wait after 10 minutes.
       if (request.conversationId === props.conversationId) credentialRevision++;
-      credentialRequests.value.set(request.requestId, request);
+      rememberCredential(request);
     }
   );
+  watch(activeCredentialRequest, (request) => {
+    if (request === null) return;
+    const visible = props.conversationId ?? "none";
+    console.log(
+      `[browser-sign-in-card] showing credential card requestId=${request.requestId} requestConversation=${request.conversationId} visible=${visible} domain=${request.siteDomain}`
+    );
+    void nextTick(() => {
+      const card = document.querySelector("[data-testid=browser-credential-card]");
+      if (card instanceof HTMLElement && typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ block: "nearest" });
+      }
+    });
+  });
   watch(() => props.conversationId, async (conversationId): Promise<void> => {
     const revision = ++credentialRevision;
+    console.log(
+      `[browser-sign-in-card] pull pending visible=${conversationId ?? "none"}`
+    );
     if (!conversationId) return;
-    const pending = await listPendingBrowserCredentials(conversationId).catch(() => null);
-    if (!Array.isArray(pending) || revision !== credentialRevision) return;
-    for (const [id, request] of credentialRequests.value) {
-      if (request.conversationId === conversationId) credentialRequests.value.delete(id);
+    const pending = await listPendingBrowserCredentials(conversationId).catch(
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : "list failed";
+        console.log(
+          `[browser-sign-in-card] pull failed visible=${conversationId} error=${message}`
+        );
+        return null;
+      }
+    );
+    if (!Array.isArray(pending) || revision !== credentialRevision) {
+      console.log(
+        `[browser-sign-in-card] pull ignored visible=${conversationId} array=${String(Array.isArray(pending))} revision=${revision} current=${credentialRevision}`
+      );
+      return;
+    }
+    console.log(
+      `[browser-sign-in-card] pull result visible=${conversationId} count=${pending.length}`
+    );
+    const next = new Map(credentialRequests.value);
+    for (const [id, request] of next) {
+      if (request.conversationId === conversationId) next.delete(id);
     }
     for (const request of pending) {
       if (request.conversationId === conversationId) {
-        credentialRequests.value.set(request.requestId, request);
+        next.set(request.requestId, request);
       }
     }
+    credentialRequests.value = next;
   }, { immediate: true });
   unsubscribePicker = onManagedBrowserAccountPickerRequest((request) => {
     pickerRequests.value.set(request.requestId, request);

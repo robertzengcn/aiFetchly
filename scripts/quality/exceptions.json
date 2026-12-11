@@ -2602,6 +2602,28 @@
       "expiresOn": "2027-01-31"
     },
     {
+      "path": "src/main-process/communication/managed-browser-ipc.ts",
+      "ruleId": "sonarjs/cognitive-complexity",
+      "maxCount": 2,
+      "maxComplexity": 19,
+      "maxTotalComplexity": 35,
+      "functions": [
+        {
+          "line": 325,
+          "column": 49,
+          "maxComplexity": 16
+        },
+        {
+          "line": 406,
+          "column": 19,
+          "maxComplexity": 19
+        }
+      ],
+      "reason": "Pre-existing pause and resume handlers already over the complexity ceiling. Re-pinned at their current lines when the sign-in card debug logs were added. Counts may only shrink.",
+      "owner": "maintainer",
+      "expiresOn": "2027-01-31"
+    },
+    {
       "path": "src/main-process/communication/outboundEmailDelivery-ipc.ts",
       "ruleId": "aifetchly/no-ipc-db-imports",
       "maxCount": 2,
@@ -11513,32 +11535,32 @@
       "maxTotalComplexity": 152,
       "functions": [
         {
-          "line": 1429,
+          "line": 1428,
           "column": 10,
           "maxComplexity": 26
         },
         {
-          "line": 1971,
+          "line": 1970,
           "column": 16,
           "maxComplexity": 23
         },
         {
-          "line": 2361,
+          "line": 2360,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 2464,
+          "line": 2463,
           "column": 16,
           "maxComplexity": 38
         },
         {
-          "line": 3564,
+          "line": 3563,
           "column": 16,
           "maxComplexity": 33
         },
         {
-          "line": 3752,
+          "line": 3751,
           "column": 16,
           "maxComplexity": 16
         }
@@ -19786,17 +19808,17 @@
       "maxTotalComplexity": 121,
       "functions": [
         {
-          "line": 420,
+          "line": 426,
           "column": 16,
           "maxComplexity": 34
         },
         {
-          "line": 836,
+          "line": 848,
           "column": 17,
           "maxComplexity": 26
         },
         {
-          "line": 1063,
+          "line": 1075,
           "column": 17,
           "maxComplexity": 61
         }
