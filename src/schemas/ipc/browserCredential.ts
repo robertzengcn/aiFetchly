@@ -22,8 +22,13 @@ export const browserCredentialRequestEventSchema = lazySchema(() =>
     prefillUsername: z.string().max(256).nullable(),
     /** A-FR-05/N03: a username-only saved account asks for the password. */
     passwordOnly: z.boolean(),
+    taskLabel: z.string().nullable().optional(),
   })
 );
+
+export type BrowserCredentialRequestEvent = z.infer<
+  ReturnType<typeof browserCredentialRequestEventSchema>
+>;
 
 export const browserCredentialSubmitSchema = lazySchema(() =>
   z.strictObject({
@@ -35,6 +40,10 @@ export const browserCredentialSubmitSchema = lazySchema(() =>
     save: z.boolean(),
     cancelled: z.boolean().default(false),
   })
+);
+
+export const listPendingBrowserCredentialsSchema = lazySchema(() =>
+  z.strictObject({ conversationId: z.string().min(1).max(128) })
 );
 
 export type BrowserCredentialSubmitInput = z.infer<

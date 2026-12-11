@@ -1,3 +1,5 @@
+import type { BrowserCredentialRequestEvent } from "@/schemas/ipc/browserCredential";
+export type { BrowserCredentialRequestEvent } from "@/schemas/ipc/browserCredential";
 import { windowInvoke } from "@/views/utils/apirequest";
 import {
   MANAGED_BROWSER_LIST_ELIGIBLE_ACCOUNTS,
@@ -10,6 +12,7 @@ import {
   MANAGED_BROWSER_STOP,
   MANAGED_BROWSER_APPROVE,
   MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
   MANAGED_BROWSER_CANCEL_ACTIVE,
   MANAGED_BROWSER_CAPTURE_SCREENSHOT,
   MANAGED_BROWSER_EXTEND_HANDOFF,
@@ -357,20 +360,10 @@ export async function browserBatchReturnNow(input: {
   return await windowInvoke(BROWSER_BATCH_RETURN_NOW, input);
 }
 
-export interface BrowserCredentialRequestEvent {
-  readonly requestId: string;
-  /** B01: owner conversation — the card is conversation-scoped. */
-  readonly conversationId: string;
-  readonly sessionId: string;
-  /** B01: creation time (epoch ms) — the renderer prunes expired cards. */
-  readonly createdAt: number;
-  readonly siteDomain: string;
-  readonly mode: "login" | "register";
-  readonly prefillUsername: string | null;
-  /** A-FR-05/N03: a username-only saved account asks for the password. */
-  readonly passwordOnly: boolean;
-  /** C04/M-FR-08: the owning task's user-visible label ("Browser task 2/3"). */
-  readonly taskLabel?: string | null;
+export async function listPendingBrowserCredentials(
+  conversationId: string
+): Promise<BrowserCredentialRequestEvent[]> {
+  return await windowInvoke(MANAGED_BROWSER_LIST_PENDING_CREDENTIALS, { conversationId });
 }
 
 /**

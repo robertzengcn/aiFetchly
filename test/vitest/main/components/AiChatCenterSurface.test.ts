@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, ref } from "vue";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { defineComponent, ref, type ComponentPublicInstance } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { createI18n } from "vue-i18n";
@@ -111,7 +111,8 @@ vi.mock("@/views/utils/localAiRuntimeUi", () => ({
   isLocalAiRuntimeUsable: (state: unknown) => state === "installed",
 }));
 
-vi.mock("@/views/api/managedBrowser", () => ({
+vi.mock("@/views/api/managedBrowser", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/views/api/managedBrowser")>(),
   listEligibleAccounts: vi.fn().mockResolvedValue([]),
   listActiveSessions: vi.fn().mockResolvedValue([]),
   startManagedBrowser: vi.fn(),
@@ -4803,8 +4804,8 @@ describe("AiChatCenterSurface approval-mode load scoping (audit R04)", () => {
 
   function approvalSelector(
     wrapper: ReturnType<typeof mountSurface>
-  ): ReturnType<ReturnType<typeof mountSurface>["findComponent"]> {
-    return wrapper.findComponent({
+  ): VueWrapper<ComponentPublicInstance<{ modelValue: string }>> {
+    return wrapper.findComponent<ComponentPublicInstance<{ modelValue: string }>>({
       name: "AiChatV2ToolApprovalModeSelector",
     });
   }

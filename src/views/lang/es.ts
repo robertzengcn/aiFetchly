@@ -4418,7 +4418,7 @@ export default {
     },
     notices: {
       login_required: "Inicio de sesión necesario: la ventana del navegador te espera. La aplicación puede rellenar las credenciales guardadas por sí misma mediante browser_sign_in; las contraseñas nunca llegan al asistente.",
-      sensitive_field_visible: "Hay un campo de contraseña visible. Una tarjeta del chat pedirá tu correo y contraseña para iniciar sesión o crear la cuenta. El asistente nunca escribe la contraseña.",
+      sensitive_field_visible: "Hay un campo de contraseña visible. Si la aplicación necesita tus credenciales, introdúcelas en la tarjeta segura del chat.",
       login_verifying: "Verificando tu inicio de sesión…",
       login_verified: "Inicio de sesión verificado — sesión guardada",
       login_verification_failed:

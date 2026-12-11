@@ -1,9 +1,8 @@
 /**
- * Zod contract for browser decision envelopes v1 (technical design §9–§10).
+ * Zod contract for internal browser decision envelopes (design §9–§10).
  *
- * Mirrors the hosted decision contract (server design §5). Adapters validate
- * every provider response through these schemas before the runner sees it;
- * chat-model JSON that fails here is a validation failure, not an action.
+ * The runner and chat adapter use this shape. The hosted adapter translates
+ * the AI server's wire envelope before it reaches the runner.
  */
 import { z } from "zod";
 
@@ -125,6 +124,7 @@ export type DecisionResultWire = z.infer<typeof decisionResultSchema>;
 export function validateDecisionActionStructure(
   result: DecisionResultWire,
   input: DecisionInput,
+  options: { readonly allowMissingFillText?: boolean } = {},
 ): string | null {
   if (result.status !== "decided") {
     return null;
@@ -137,7 +137,7 @@ export function validateDecisionActionStructure(
     if (!target_id) {
       return "target_required";
     }
-    if (operation === "FILL" && (!result.action.text || result.action.text.length === 0)) {
+    if (operation === "FILL" && !result.action.text && !options.allowMissingFillText) {
       return "text_required";
     }
     const candidate = input.candidates.find((c) => c.candidate_id === target_id);

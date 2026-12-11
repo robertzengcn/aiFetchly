@@ -11,7 +11,7 @@ import type { BrowserDecisionInput } from "@/entityTypes/browserDecisionTypes";
 
 const baseInput: BrowserDecisionInput = {
   schema_version: 1,
-  request_id: "req_1",
+  request_id: "b9e78e6f-5684-423a-b054-e1363b5fe550",
   task_id: "task_1",
   step_id: "step_1",
   observation_id: "obs_1",
@@ -22,26 +22,32 @@ const baseInput: BrowserDecisionInput = {
   completion_criteria: [],
   url: "https://www.example.test/",
   title: "Example",
-  candidates: [],
+  candidates: [
+    { candidate_id: "e_1", role: "button", name: "Search", allowed_operations: ["CLICK", "HOVER"] },
+  ],
   recent_actions: [],
   allowed_operations: ["CLICK", "DONE", "ESCALATE"],
   deadline_ms: 3_000,
 };
 
 const decidedEnvelope = {
+  schema_version: 1,
   status: "decided",
-  action: {
+  reason_code: "decision_selected",
+  decision: {
     operation: "CLICK",
     target_id: "e_1",
     option_id: null,
-    key: null,
-    url: null,
-    text: null,
   },
-  uncertainty: { source: "native_distribution", confidence: 0.9 },
-  request_id: "req_1",
+  uncertainty: {
+    source: "native_distribution",
+    operation_confidence: 0.95,
+    target_confidence: 0.9,
+    policy_passed: true,
+  },
+  request_id: baseInput.request_id,
   task_id: "task_1",
-  step_id: "step_1",
+  step_id: 2,
   observation_id: "obs_1",
   page_revision: 2,
 };
@@ -85,16 +91,60 @@ describe("HostedDecisionClient capabilities (N01)", () => {
 
 describe("HostedDecisionClient correlation validation (N01/design §9.2)", () => {
   it("accepts an envelope whose echoed correlation matches", async () => {
+    let posted: unknown;
     const client = new HostedDecisionClient(
       async () => ({ advertised: true }),
-      async () => decidedEnvelope
+      async (body) => {
+        posted = body;
+        return decidedEnvelope;
+      }
     );
     const decision = await client.decide(baseInput, new AbortController().signal);
-    expect(decision.status).toBe("decided");
-    if (decision.status === "decided") {
-      // Native distribution is PRESERVED on the hosted route.
-      expect(decision.uncertainty.source).toBe("native_distribution");
-    }
+    expect(posted).toEqual({
+      schema_version: 1,
+      request_id: baseInput.request_id,
+      task_id: "task_1",
+      step_id: 2,
+      workload: "browser_action",
+      model: "auto",
+      goal: "open search",
+      subgoal: "open search",
+      constraints: [],
+      observation: {
+        id: "obs_1",
+        page_revision: 2,
+        captured_at: expect.any(String),
+        url: "https://www.example.test/",
+        title: "Example",
+        state: "ready",
+        text_excerpt: "",
+        coverage: "partial",
+        candidates: [
+          { id: "e_1", role: "button", name: "Search", allowed_operations: ["CLICK"], disabled: false, options: [] },
+        ],
+      },
+      allowed_operations: ["CLICK", "DONE", "ESCALATE"],
+      recent_actions: [],
+      routing: { allow_fallback: true, max_upstream_attempts: 2 },
+      budget: { deadline_ms: 3000 },
+    });
+    expect(decision).toMatchObject({
+      status: "decided",
+      action: { operation: "CLICK", target_id: "e_1" },
+      uncertainty: { source: "native_distribution", confidence: 0.9 },
+    });
+  });
+
+  it("does not accept an unoffered operation from the hosted server", async () => {
+    const client = new HostedDecisionClient(
+      async () => ({ advertised: true }),
+      async () => ({
+        ...decidedEnvelope,
+        decision: { operation: "FILL", target_id: "e_1", option_id: null },
+      })
+    );
+    await expect(client.decide(baseInput, new AbortController().signal)).resolves
+      .toMatchObject({ status: "provider_error", reason_code: "invalid_hosted_decision" });
   });
 
   it("rejects a replayed/misrouted envelope with a mismatched correlation", async () => {

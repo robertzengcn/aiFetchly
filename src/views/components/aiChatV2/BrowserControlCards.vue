@@ -47,6 +47,7 @@
        opened in another chat never renders here (A-FR-05). -->
   <BrowserCredentialCard
     v-if="activeCredentialRequest !== null"
+    :key="activeCredentialRequest.requestId"
     :request-id="activeCredentialRequest.requestId"
     :conversation-id="activeCredentialRequest.conversationId"
     :site-domain="activeCredentialRequest.siteDomain"
@@ -60,7 +61,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BrowserTaskBatchCard from "./BrowserTaskBatchCard.vue";
 import BrowserCredentialCard from "./BrowserCredentialCard.vue";
 import BrowserAccountPickerCard from "./BrowserAccountPickerCard.vue";
@@ -68,6 +69,7 @@ import BrowserSiteConfirmCard from "./BrowserSiteConfirmCard.vue";
 import BrowserBatchConfirmCard from "./BrowserBatchConfirmCard.vue";
 import {
   browserBatchReturnNow,
+  listPendingBrowserCredentials,
   onManagedBrowserBatchEvent,
   onManagedBrowserAccountPickerRequest,
   onManagedBrowserCredentialRequest,
@@ -144,6 +146,7 @@ const finishedBatches = new Map<string, number>();
 // request of the active conversation renders; switching chats shows that
 // chat's own card, never another conversation's.
 const credentialRequests = ref(new Map<string, BrowserCredentialRequestEvent>());
+let credentialRevision = 0;
 
 const activeCredentialRequest = computed<BrowserCredentialRequestEvent | null>(() => {
   let newest: BrowserCredentialRequestEvent | null = null;
@@ -159,6 +162,7 @@ const activeCredentialRequest = computed<BrowserCredentialRequestEvent | null>((
 function clearCredentialRequest(): void {
   const active = activeCredentialRequest.value;
   if (active !== null) {
+    credentialRevision++;
     credentialRequests.value.delete(active.requestId);
   }
 }
@@ -409,9 +413,24 @@ onMounted(() => {
       // B01: requests arrive with their owner conversation; keep every
       // pending request so a second conversation's card does not clobber
       // this one. The main-process TTL resolves the wait after 10 minutes.
+      if (request.conversationId === props.conversationId) credentialRevision++;
       credentialRequests.value.set(request.requestId, request);
     }
   );
+  watch(() => props.conversationId, async (conversationId): Promise<void> => {
+    const revision = ++credentialRevision;
+    if (!conversationId) return;
+    const pending = await listPendingBrowserCredentials(conversationId).catch(() => null);
+    if (!Array.isArray(pending) || revision !== credentialRevision) return;
+    for (const [id, request] of credentialRequests.value) {
+      if (request.conversationId === conversationId) credentialRequests.value.delete(id);
+    }
+    for (const request of pending) {
+      if (request.conversationId === conversationId) {
+        credentialRequests.value.set(request.requestId, request);
+      }
+    }
+  }, { immediate: true });
   unsubscribePicker = onManagedBrowserAccountPickerRequest((request) => {
     pickerRequests.value.set(request.requestId, request);
   });
@@ -466,6 +485,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  credentialRevision++;
   unsubscribe?.();
   unsubscribeCredential?.();
   unsubscribePicker?.();

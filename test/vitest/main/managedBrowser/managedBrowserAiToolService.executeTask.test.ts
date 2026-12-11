@@ -20,6 +20,9 @@ const DEFAULT_DECISION_ROUTE = {
  */
 
 const scriptedDecisions: string[] = [];
+let providerMode = "chat";
+const hostedPlan = vi.fn();
+const hostedPost = vi.fn();
 /** E01/E02: per-test decision-route override (null = default follow_chat). */
 let EXECUTE_TASK_DECISION_ROUTE: import("@/entityTypes/managedBrowserTypes").EffectiveManagedBrowserSettings["decisionRoute"] | null = null;
 let observeUrl = "https://www.youtube.com/watch?v=abc";
@@ -42,7 +45,7 @@ vi.mock("@/service/browserDecision/BrowserAiAvailabilityService", () => ({
 vi.mock("@/service/aiProvider/AIProviderSettingsService", () => ({
   AIProviderSettingsService: class {
     public getMode(): string {
-      return "chat";
+      return providerMode;
     }
   },
 }));
@@ -61,6 +64,10 @@ vi.mock("@/service/aiProvider/AIProviderConfigVersion", () => ({
 
 vi.mock("@/api/aiChatApi", () => ({
   AiChatApi: class {
+    probeDecisionModels = async (): Promise<{ advertised: boolean }> => ({ advertised: providerMode === "hosted" });
+    openAIChatCompletionHostedPinned = hostedPlan;
+    postDecisionEnvelope = hostedPost;
+
     public async openAIChatCompletion(request: {
       messages: ReadonlyArray<{ role: string; content: string }>;
     }): Promise<unknown> {
@@ -370,6 +377,53 @@ describe("executeTask integration (P0-1 acceptance)", () => {
     // NOTE: journal capture is covered by the runner + module suites
     // (the BrowserTaskModule mock scope is import-site dependent under
     // vitest — the recordTerminal site reaches the real module).
+  });
+
+  it("uses the hosted decision API for page actions and chat once for the plan", async () => {
+    providerMode = "hosted";
+    hostedPlan.mockReset().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({
+        operation: "DONE",
+        text: JSON.stringify({ first_subgoal: "click search" }),
+      }) } }],
+    });
+    hostedPost.mockReset().mockImplementation(async (body: {
+      schema_version: number;
+      request_id: string;
+      task_id: string;
+      step_id: number;
+      observation: { id: string; page_revision: number; url: string };
+    }) => {
+      const done = body.observation.url.includes("/results");
+      return {
+        schema_version: body.schema_version,
+        request_id: body.request_id,
+        task_id: body.task_id,
+        step_id: body.step_id,
+        observation_id: body.observation.id,
+        page_revision: body.observation.page_revision,
+        status: "decided",
+        reason_code: "decision_selected",
+        decision: { operation: done ? "DONE" : "CLICK", target_id: done ? null : "e_bbb", option_id: null },
+      };
+    });
+    try {
+      const result = await makeService(makeModule()).executeTask({
+        session_id: SESSION_ID,
+        goal: "open the results page",
+        completion_criteria: [{ kind: "url_contains", value: "/results" }],
+      }, CTX);
+      expect(result.status).toBe("completed");
+      expect(hostedPlan).toHaveBeenCalledTimes(1);
+      expect(hostedPost).toHaveBeenCalledTimes(2);
+      expect(hostedPost.mock.calls[0]?.[0]).toMatchObject({
+        request_id: expect.stringMatching(/^[\da-f-]{36}$/i),
+        step_id: 1,
+        observation: { url: "https://www.youtube.com/watch?v=abc" },
+      });
+    } finally {
+      providerMode = "chat";
+    }
   });
 
   // B01/M-FR-07: every durable journal write keys the unique EXECUTION

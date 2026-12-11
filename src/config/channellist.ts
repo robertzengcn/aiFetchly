@@ -776,6 +776,8 @@ export const MANAGED_BROWSER_APPROVE = "managed-browser:approve";
 // Zod-validated, single-use, and never logged (A-FR-06).
 export const MANAGED_BROWSER_CREDENTIAL_REQUEST =
   "managed-browser:credential-request";
+export const MANAGED_BROWSER_LIST_PENDING_CREDENTIALS =
+  "managed-browser:list-pending-credentials";
 export const MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL =
   "managed-browser:submit-login-credential";
 // B02/A-FR-03: account picker card. The request event lists the saved

@@ -19,6 +19,7 @@ import {
   MANAGED_BROWSER_UPDATE_SETTINGS,
   MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
   MANAGED_BROWSER_CREDENTIAL_REQUEST,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
   MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
   MANAGED_BROWSER_SUBMIT_ACCOUNT_PICKER,
   MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
@@ -45,14 +46,17 @@ import {
 } from "@/main-process/communication/_shared/registerValidatedHandler";
 import {
   browserCredentialSubmitSchema,
+  listPendingBrowserCredentialsSchema,
   accountPickerSubmitSchema,
   siteConfirmSubmitSchema,
   batchConfirmSubmitSchema,
+  type BrowserCredentialRequestEvent,
 } from "@/schemas/ipc/browserCredential";
 import {
   getCredentialCardWaitRegistry,
   getAccountPickerWaitRegistry,
   getSiteConfirmWaitRegistry,
+  type PendingCredentialRequest,
 } from "@/service/browserLogin/BrowserCredentialLoginService";
 import { getBatchConfirmWaitRegistry } from "@/service/agentTools/runBrowserTasksTool";
 import {
@@ -153,23 +157,28 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
     return ownerTaskId ? (getAgentTaskLabel(ownerTaskId) ?? null) : null;
   };
 
-  // PRD A-FR-05: credential-card requests reach the parent conversation as
-  // an event; the card submits through the single-use validated channel.
-  getCredentialCardWaitRegistry().setSink((request) =>
-    sendToRenderer(win, MANAGED_BROWSER_CREDENTIAL_REQUEST, {
-      requestId: request.requestId,
-      // B01: the card must submit the owner conversation or the submit
-      // schema (min(1)) rejects it before `consume` — the wait never
-      // resolves and the job dies at the card TTL.
-      conversationId: request.conversationId,
-      sessionId: request.sessionId,
-      createdAt: request.createdAt,
-      siteDomain: request.siteDomain,
-      mode: request.mode,
-      prefillUsername: request.prefillUsername,
-      passwordOnly: request.passwordOnly,
-      taskLabel: taskLabelForSession(request.sessionId),
-    })
+  const credentialCardPayload = (
+    request: PendingCredentialRequest
+  ): BrowserCredentialRequestEvent => ({
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    createdAt: request.createdAt,
+    siteDomain: request.siteDomain,
+    mode: request.mode,
+    prefillUsername: request.prefillUsername,
+    passwordOnly: request.passwordOnly,
+    taskLabel: taskLabelForSession(request.sessionId),
+  });
+  const credentialCards = getCredentialCardWaitRegistry();
+  credentialCards.setSink((request) =>
+    sendToRenderer(win, MANAGED_BROWSER_CREDENTIAL_REQUEST, credentialCardPayload(request))
+  );
+  registerValidatedHandler(
+    MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
+    listPendingBrowserCredentialsSchema,
+    async ({ conversationId }) =>
+      credentialCards.listForConversation(conversationId).map(credentialCardPayload)
   );
 
   // B02/A-FR-03: account-picker requests stream to the owning conversation

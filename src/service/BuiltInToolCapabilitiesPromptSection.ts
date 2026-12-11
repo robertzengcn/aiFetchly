@@ -98,7 +98,7 @@ function buildBrowserCapabilityRows(
   ];
   if (browser.runner) {
     rows.push(
-      "| Run a focused multi-step task on ONE page/site in the managed browser (search + filter, fill forms, paginate, extract) without extra chat rounds per action | `browser_execute_task` (one session, one verified result with a compact final observation) | `browser task multi-step fast` |"
+      "| For a multi-step browser task on one site (search and filter, fill forms, paginate, extract), start a session, then call browser_execute_task with the full goal. Let it run the page steps through the decision provider. Use individual action tools only if the task runner reports it is unavailable or needs a specific follow-up | `browser_execute_task` | `browser task multi-step fast` |"
     );
     rows.push(
       "| Several independent browser goals at once (research multiple sites) | `run_browser_tasks` (up to 5 tasks, parallel browsers, compact per-task results) | `parallel browser batch tasks` |"
@@ -106,7 +106,7 @@ function buildBrowserCapabilityRows(
   }
   if (browser.signIn) {
     rows.push(
-      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`), even if the page only shows a password field or was handed off. The app shows a chat card for email and password, then fills the form. You never type, invent, or see the password, and you never use browser_run_actions or browser_evaluate_script on password fields | `login wall create account register signup` |"
+      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`) as soon as the observation reports `sensitive_field_visible` on the intended sign-in or registration page. If the tool is deferred, load it now. The notice alone is informational. Calling the tool opens the secure chat card when credentials are needed. Never ask for credentials in the chat transcript | `browser_sign_in login wall create account register signup` |"
     );
   }
   if (browser.proxy) {

@@ -128,6 +128,7 @@ export interface RunnerDeps {
     program: { actions: RunnerAction[] },
   ) => Promise<RunnerExecutionResult>;
   readonly decisionClient: BrowserDecisionClient;
+  readonly recoveryClient?: BrowserDecisionClient;
   readonly route: BrowserDecisionRouteKind;
   readonly signal?: AbortSignal;
   /**
@@ -279,6 +280,9 @@ export interface RunnerObservation {
   readonly pageRevision: number;
   readonly url: string;
   readonly title: string;
+  readonly state?: BrowserDecisionInput["observation_state"];
+  readonly capturedAt?: string;
+  readonly passwordFieldVisible?: boolean;
   /**
    * R01/C-FR-07: the session's authenticated flag at observation time —
    * the resume recheck records a signed-out page (the runner never types
@@ -443,6 +447,7 @@ export class BrowserTaskRunner {
   /** N02/E14/D-FR-25: REAL recent-action ring buffer for decision input. */
   private recentActions: Array<{
     operation: BrowserDecisionOperation;
+    target_id?: string;
     target_descriptor: string | null;
     outcome: "executed" | "failed" | "effect_unknown";
     error_code: string | null;
@@ -719,7 +724,15 @@ export class BrowserTaskRunner {
         // admitted under — rechecked at the mutation boundary.
         let epochAtDecide: string | null = null;
         let decisionFromRecovery = false;
-        if (this.pendingRecovery) {
+        const explicitSignIn = this.observedSignInIntent(observation);
+        if (explicitSignIn) {
+          epochAtDecide = this.deps.providerEpoch?.() ?? null;
+          decision = {
+            status: "decided",
+            action: { operation: "SIGN_IN", target_id: null, option_id: null, key: null, url: null, text: null },
+            uncertainty: { source: "unavailable", confidence: null },
+          };
+        } else if (this.pendingRecovery) {
           // T18 + A06/C-FR-06: consume the bounded recovery decision ONLY
           // if no Pause→Resume happened since it was produced — a stale
           // proposal is discarded and the loop re-observes.
@@ -1200,7 +1213,7 @@ export class BrowserTaskRunner {
             conversationId:
               this.input.rootConversationId ?? this.input.conversationId,
             signal,
-            intent: signInIntentForGoal(this.input.goal),
+            intent: explicitSignIn ?? signInIntentForGoal(this.input.goal),
             // B02/D-FR-10a: the credential wait freezes THIS lane's clock.
             controlTaskId: this.taskId,
           });
@@ -1633,7 +1646,14 @@ export class BrowserTaskRunner {
           continue;
         }
 
-        const violation = validateDecisionActionStructure(decision, decisionInputSchema.parse(decisionInput));
+        const target = candidates.find((candidate) => candidate.candidate_id === action.target_id);
+        const pendingHostedFill =
+          this.deps.route === "hosted" && action.operation === "FILL" && action.text === null;
+        const violation = validateDecisionActionStructure(
+          decision,
+          decisionInputSchema.parse(decisionInput),
+          { allowMissingFillText: pendingHostedFill }
+        );
         if (violation) {
           evidence.push(`invalid_decision:${violation}`);
           if (++this.consecutiveEquivalentFailures >= this.maxEquivalentFailures) {
@@ -1674,43 +1694,19 @@ export class BrowserTaskRunner {
         }
 
         // Targeted operations execute one model-selected leaf action.
-        const target = candidates.find((c) => c.candidate_id === action.target_id);
         if (!target) {
           evidence.push("target_not_in_observation");
           this.consecutiveEquivalentFailures++;
           continue;
         }
 
-        let programAction = this.toRunnerAction(action, target, observation);
+        const prepared = await this.prepareTargetedAction(action, target, pendingHostedFill, evidence);
+        if (!prepared) continue;
+        const programAction = this.toRunnerAction(prepared, target, observation);
         if (!programAction) {
           evidence.push(`unsupported_operation:${action.operation}`);
           continue;
         }
-        // E05/D-FR-20: a field whose NAME is secret-shaped (password,
-        // OTP, card, security code) is NEVER filled with the model's
-        // text — the step ends as a known no-effect refusal and the
-        // model must re-decide (SIGN_IN / ESCALATE). The credential
-        // service owns those fields.
-        if (
-          programAction.type === "fill" &&
-          fieldIsForbiddenToFill(target.name)
-        ) {
-          evidence.push(`fill_refused:secret_field:${target.role}`);
-          continue;
-        }
-        // N02/D-FR-20/21: FILL text resolution — trusted plan bindings
-        // first (unambiguous), then the bounded helper. The model's own
-        // text applies only when neither produced a trustworthy value.
-        if (programAction.type === "fill" && this.deps.resolveFieldText) {
-          const resolved = await this.deps.resolveFieldText({
-            fieldName: target.name,
-            goal: this.input.goal,
-          });
-          if (resolved !== null && resolved !== programAction.value) {
-            programAction = { ...programAction, value: resolved };
-          }
-        }
-
         this.leafSteps++;
         try {
           await this.deps.persistActionIntent?.(action.operation);
@@ -1774,6 +1770,7 @@ export class BrowserTaskRunner {
           const step = execution.results[execution.results.length - 1];
           this.recentActions.push({
             operation: action.operation,
+            target_id: target.candidate_id,
             target_descriptor: `${target.role} "${target.name}"`,
             outcome: execution.effect === "unknown" ? "effect_unknown" : step && !step.success ? "failed" : "executed",
             error_code: step?.errorCode ?? null,
@@ -2037,9 +2034,9 @@ export class BrowserTaskRunner {
     // receives the already-ranked list, so no further ranking here.
     return {
       schema_version: 1,
-      request_id: `req_${randomUUID().slice(0, 8)}`,
+      request_id: randomUUID(),
       task_id: this.taskId,
-      step_id: `step_${this.leafSteps}`,
+      step_id: `step_${this.deps.route === "hosted" ? this.decisionRequests : this.leafSteps}`,
       observation_id: observation.observationId,
       page_revision: observation.pageRevision,
       goal: this.input.goal.slice(0, 2000),
@@ -2061,6 +2058,11 @@ export class BrowserTaskRunner {
         .map((criterion) => `${criterion.kind}:${criterion.value}`),
       url: observation.url,
       title: observation.title.slice(0, 512),
+      ...(this.deps.route === "hosted" ? {
+        captured_at: observation.capturedAt,
+        visible_text: observation.visibleText,
+        observation_state: observation.state,
+      } : {}),
       candidates: candidates as BrowserDecisionInput["candidates"],
       // E14/D-FR-25: the REAL executed-step history (bounded) — never an
       // empty list or a fabricated entry.
@@ -2173,7 +2175,8 @@ export class BrowserTaskRunner {
       try {
         result = await this.decideTimed(
           recoveryInput,
-          attemptController.signal
+          attemptController.signal,
+          this.deps.recoveryClient
         );
         proposalStored =
           result.status === "decided" &&
@@ -2417,6 +2420,33 @@ export class BrowserTaskRunner {
     return { stop: null };
   }
 
+  private observedSignInIntent(observation: RunnerObservation): "login" | "register" | null {
+    if (!this.deps.signIn || this.signInAttempts !== 0 || !observation.passwordFieldVisible ||
+      observation.state === "handoff") return null;
+    const explicit = /^(?:please\s+)?((?:sign|log)[\s-]*in(?:to)?|sign[\s-]*up|create\s+(?:an?\s+)?account|register\s+(?:on|with|an?\s+account)|authenticate)\b/i
+      .exec(this.input.goal.trim())?.[1];
+    return explicit ? signInIntentForGoal(explicit) : null;
+  }
+
+  private async prepareTargetedAction(
+    action: BrowserProposedAction,
+    target: { readonly role: string; readonly name: string },
+    requiresFieldText: boolean,
+    evidence: string[],
+  ): Promise<BrowserProposedAction | null> {
+    if (action.operation !== "FILL") return action;
+    // The credential service exclusively owns password, OTP and card fields.
+    if (fieldIsForbiddenToFill(target.name)) {
+      evidence.push(`fill_refused:secret_field:${target.role}`);
+      return null;
+    }
+    const text = await this.deps.resolveFieldText?.({ fieldName: target.name, goal: this.input.goal });
+    if (text) return { ...action, text };
+    if (!requiresFieldText) return action;
+    this.pendingSubgoal = `No safe value was available for ${target.name}. Choose a different action or escalate.`;
+    return null;
+  }
+
   private toRunnerAction(
     action: BrowserProposedAction,
     target: { role: string; name: string; candidate_id: string },
@@ -2601,12 +2631,13 @@ export class BrowserTaskRunner {
 
   private decideTimed = async (
     input: import("@/entityTypes/browserDecisionTypes").BrowserDecisionInput,
-    signal: AbortSignal
+    signal: AbortSignal,
+    client: BrowserDecisionClient = this.deps.decisionClient,
   ): Promise<import("@/entityTypes/browserDecisionTypes").BrowserDecisionResult> => {
     const started = Date.now();
     this.phaseTimings.attempts += 1;
     try {
-      return await this.deps.decisionClient.decide(input, signal);
+      return await client.decide(input, signal);
     } finally {
       this.phaseTimings.decideMs += Date.now() - started;
     }

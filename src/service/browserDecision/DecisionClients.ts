@@ -22,6 +22,7 @@ import {
   type DecisionResultWire,
 } from "@/schemas/api/browserDecision";
 import type { BrowserProposedAction } from "@/entityTypes/browserDecisionTypes";
+import { hostedDecisionRequest, readHostedDecision } from "./HostedDecisionWire";
 
 /**
  * N01/D-FR-16: the hosted decision contract v1 client (design §9.2).
@@ -150,15 +151,8 @@ export class HostedDecisionClient implements BrowserDecisionClient {
         }, 500)
       : null;
     try {
-      let raw: unknown;
-      try {
-        raw = await this.postDecision(input, attemptController.signal);
-      } finally {
-        if (configWatch !== null) {
-          clearInterval(configWatch);
-        }
-        signal.removeEventListener("abort", onOuterAbort);
-      }
+      const request = hostedDecisionRequest(input);
+      const raw = await this.postDecision(request, attemptController.signal);
       // F05: a late response after the deadline is discarded.
       if (signal.aborted) {
         return { status: "provider_error", reason_code: "request_aborted" };
@@ -168,78 +162,7 @@ export class HostedDecisionClient implements BrowserDecisionClient {
       if (this.configChanged()) {
         return { status: "provider_error", reason_code: "provider_config_changed" };
       }
-      // N01 (design §9.2): the echoed correlation must match the request —
-      // a replayed/misrouted response is never accepted.
-      const record = (raw ?? {}) as Record<string, unknown>;
-      const action = record["action"] as Record<string, unknown> | undefined;
-      const correlations = [
-        ["request_id", input.request_id],
-        ["task_id", input.task_id],
-        ["step_id", input.step_id],
-        ["observation_id", input.observation_id],
-      ] as const;
-      for (const [key, expected] of correlations) {
-        const echoed =
-          (record[key] as unknown) ?? (action ? action[key] : undefined);
-        if (echoed !== undefined && echoed !== null && echoed !== expected) {
-          return {
-            status: "provider_error",
-            reason_code: "correlation_mismatch",
-          };
-        }
-      }
-      const echoedRevision =
-        (record["page_revision"] as unknown) ??
-        (action ? action["page_revision"] : undefined);
-      if (
-        echoedRevision !== undefined &&
-        echoedRevision !== null &&
-        echoedRevision !== input.page_revision
-      ) {
-        return {
-          status: "provider_error",
-          reason_code: "correlation_mismatch",
-        };
-      }
-      // A16/design §9.2/R10: the hosted contract REQUIRES FULL
-      // correlation — every id echo (request, task, step, observation)
-      // and the page revision must be present AND equal. A reply missing
-      // any of them is a misrouted/replayed/partially-correlated reply
-      // and can never authorize an action.
-      for (const [key, expected] of correlations) {
-        const echoed =
-          (record[key] as unknown) ?? (action ? action[key] : undefined);
-        if (echoed === undefined || echoed === null || echoed !== expected) {
-          return {
-            status: "provider_error",
-            reason_code: "correlation_mismatch",
-          };
-        }
-      }
-      if (
-        echoedRevision === undefined ||
-        echoedRevision === null ||
-        echoedRevision !== input.page_revision
-      ) {
-        return {
-          status: "provider_error",
-          reason_code: "correlation_mismatch",
-        };
-      }
-      // R10: a claimed contract version that is not v1 is refused — the
-      // client only speaks schema_version 1.
-      const echoedSchemaVersion = record["schema_version"];
-      if (
-        echoedSchemaVersion !== undefined &&
-        echoedSchemaVersion !== null &&
-        echoedSchemaVersion !== input.schema_version
-      ) {
-        return {
-          status: "provider_error",
-          reason_code: "correlation_mismatch",
-        };
-      }
-      return normalizeWireResult(raw);
+      return readHostedDecision(raw, request);
     } catch (error) {
       if (this.configChanged()) {
         // W01/D-FR-02: the config watch aborted the held-open request —
@@ -255,6 +178,9 @@ export class HostedDecisionClient implements BrowserDecisionClient {
         return { status: "provider_error", reason_code: "hosted_decision_unavailable" };
       }
       return { status: "provider_error", reason_code: "hosted_request_failed" };
+    } finally {
+      if (configWatch !== null) clearInterval(configWatch);
+      signal.removeEventListener("abort", onOuterAbort);
     }
   }
 }

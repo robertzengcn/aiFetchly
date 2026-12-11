@@ -32,6 +32,7 @@ const browserModuleSpies = {
   listActiveSessions: vi.fn(async () => []),
   start: vi.fn(async () => ({ sessionId: "mb_test000000001", state: "ready" })),
   getStatus: vi.fn(() => null),
+  getSessionOwnerAgentTaskId: vi.fn(() => null),
   requestHandoff: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
   verifyManualLogin: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
   resumeAfterHandoff: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
@@ -90,6 +91,7 @@ vi.mock("@/modules/ManagedBrowserCacheModule", () => ({
 
 // Import AFTER mocks are registered.
 import { registerManagedBrowserIpcHandlers } from "@/main-process/communication/managed-browser-ipc";
+import { getCredentialCardWaitRegistry } from "@/service/browserLogin/BrowserCredentialLoginService";
 import {
   MANAGED_BROWSER_LIST_ELIGIBLE_ACCOUNTS,
   MANAGED_BROWSER_LIST_ACTIVE,
@@ -107,6 +109,7 @@ import {
   MANAGED_BROWSER_CLEAR_CACHE,
   MANAGED_BROWSER_STATUS_EVENT,
   MANAGED_BROWSER_CHAT_NOTICE_EVENT,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
   MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
 } from "@/config/channellist";
 
@@ -146,6 +149,42 @@ describe("managed-browser-ipc", () => {
     Object.values(cacheModuleSpies).forEach((s) => s.mockClear());
     fakeWin = makeFakeWin();
     registerManagedBrowserIpcHandlers(fakeWin as never);
+  });
+
+  it("returns pending credential card metadata only to the owning conversation", async () => {
+    const registry = getCredentialCardWaitRegistry();
+    const conversationId = "owning-chat";
+    const { request } = registry.create({
+      conversationId,
+      sessionId: "mb_test000000001",
+      siteId: 1,
+      siteDomain: "example.test",
+      mode: "register",
+      prefillUsername: null,
+    });
+    try {
+      expect(await invoke(MANAGED_BROWSER_LIST_PENDING_CREDENTIALS, { conversationId })).toEqual({
+        status: true,
+        msg: expect.any(String),
+        data: [{
+          requestId: request.requestId,
+          conversationId,
+          sessionId: request.sessionId,
+          createdAt: request.createdAt,
+          siteDomain: "example.test",
+          mode: "register",
+          prefillUsername: null,
+          passwordOnly: false,
+          taskLabel: null,
+        }],
+      });
+      expect(await invoke(MANAGED_BROWSER_LIST_PENDING_CREDENTIALS, { conversationId: "other-chat" })).toMatchObject({
+        status: true,
+        data: [],
+      });
+    } finally {
+      registry.consume(request)?.resolve({ username: "", password: "", save: false, cancelled: true });
+    }
   });
 
   it("registers all 14 channels", () => {

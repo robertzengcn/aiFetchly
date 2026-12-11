@@ -4401,7 +4401,7 @@ export default {
     },
     notices: {
       login_required: "Login needed — the browser window is waiting for you. The app can fill saved credentials itself via browser_sign_in — passwords never reach the assistant.",
-      sensitive_field_visible: "A password field is visible. A chat card will ask for your email and password so the app can sign in or create the account. The assistant never types the password.",
+      sensitive_field_visible: "A password field is visible. If the app needs your credentials, enter them in the secure chat card.",
       login_verifying: "Verifying your login…",
       login_verified: "Login verified — session saved",
       login_verification_failed: "Login could not be verified yet",

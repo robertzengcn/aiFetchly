@@ -1599,12 +1599,6 @@ export class ManagedBrowserAiToolService {
     // (the awaited import above can race a concurrent settings save),
     // admission refuses and the caller re-admits under the new bundle.
     const epochBeforeAdmission = epochAdmission;
-    // N01/design 5.3: the EXPLICIT native route — only when the user
-    // configured mode native_profile with a complete profile. Never
-    // inferred; an unusable profile is a structured refusal (B03: a
-    // native_profile mode with a NULL normalized profile refuses — it
-    // never falls through to chat).
-    let nativeProfileError: string | null = null;
     const settings = await this.settings.getEffectiveSettings();
     if (currentProviderConfigKey() !== epochBeforeAdmission) {
       throw new ManagedBrowserAiToolError(
@@ -1613,119 +1607,15 @@ export class ManagedBrowserAiToolService {
         "provider_config_changed"
       );
     }
-    const nativeProfile =
-      settings.decisionRoute.mode === "native_profile"
-        ? settings.decisionRoute.nativeProfile
-        : null;
-    if (settings.decisionRoute.mode === "native_profile" && !nativeProfile) {
-      // B03/D-FR-03: the mode says native but the profile did not
-      // normalize — a structured refusal, never a silent chat fall-through.
-      nativeProfileError = "native_profile_incomplete";
-    }
-    let decisionClient: BrowserDecisionClient | undefined;
-    if (route === "chat" && nativeProfile) {
-      if (nativeProfile.apiKeyRef === "none") {
-        nativeProfileError = "native_profile_incomplete";
-      } else {
-        // B03: the native profile's model may be an alias — same rule as
-        // the chat route (aliases never ride a decision request).
-        if (/^(haiku|small)$/i.test(nativeProfile.model.trim())) {
-          nativeProfileError = "decision_model_alias_unresolved";
-        } else {
-          const { SystemOneDecisionClient } = await import(
-            "@/service/browserDecision/SystemOneDecisionClient"
-          );
-          const { postNativeDecision } = await import(
-            "@/service/browserDecision/NativeDecisionTransport"
-          );
-          const { AIProviderResolver } = await import(
-            "@/service/aiProvider/AIProviderResolver"
-          );
-          // B03: the ONLY credential on a native request is the
-          // explicitly selected one (apiKeyRef "chat" → the chat
-          // provider's key). No hosted state ever rides along; a hosted
-          // chat resolution carries no key (the hosted gate governs it).
-          const resolvedChat = new AIProviderResolver().resolveForChat();
-          const nativeCredential = {
-            apiKey:
-              resolvedChat.canUse && resolvedChat.kind === "local"
-                ? resolvedChat.apiKey
-                : null,
-          };
-          const nativeClient = new SystemOneDecisionClient(
-            nativeProfile,
-            {
-              postQuestion: async (endpoint, body, signal) =>
-                postNativeDecision(endpoint, body, nativeCredential, signal),
-            },
-            // A01/D-FR-02: the LIVE epoch getter — the client's change
-            // check compares it to the frozen ADMISSION snapshot below.
-            () => currentProviderConfigKey()
-          );
-          nativeClient.freezeRoute(epochAdmission);
-          decisionClient = nativeClient;
-        }
-      }
-    }
-    if (nativeProfileError !== null) {
-      throw new ManagedBrowserAiToolError(
-        "ai_disabled",
-        undefined,
-        nativeProfileError
-      );
-    }
-    if (decisionClient !== undefined && route === "hosted") {
-      // A native profile at a DIFFERENT user-chosen endpoint must never
-      // silently become the hosted route (design 5.2: explicit route
-      // bundles; no cross-credential reuse).
-      throw new ManagedBrowserAiToolError(
-        "ai_disabled",
-        undefined,
-        "native_profile_hosted_mode"
-      );
-    }
+    let decisionClient = await this.createNativeDecisionClient(
+      settings.decisionRoute, route, epochAdmission, currentProviderConfigKey
+    );
+    let hostedChatClient: ChatCompletionDecisionClient | undefined;
     if (route === "hosted") {
-      // N01 (design 9.2): the hosted route requires the decision
-      // contract. Probe the capability endpoint first — an older server
-      // (404) reports honest unavailability with NO doomed runner run
-      // (D-AC-11); existing hosted browser tools remain available.
-      const { AiChatApi } = await import("@/api/aiChatApi");
-      const api = new AiChatApi();
-      const probe = await api.probeDecisionModels({
-        signal: context.signal,
-      });
-      if (!probe.advertised) {
-        return {
-          status: "unavailable",
-          reason: "hosted_decision_unavailable",
-          message:
-            "Hosted decision acceleration is not available on this server yet. Use browser_run_actions for this task.",
-        };
-      }
-      const { HostedDecisionClient } = await import(
-        "@/service/browserDecision/DecisionClients"
-      );
-      const hostedClient = new HostedDecisionClient(
-        async (probeSignal) => api.probeDecisionModels({ signal: probeSignal }),
-        async (body, signal) => api.postDecisionEnvelope(body, { signal }),
-        // R01/D-FR-02: the hosted client re-checks the frozen provider
-        // config identity around every request.
-        // A01/D-FR-02: the LIVE epoch getter — the client's change check
-        // compares it to the frozen ADMISSION snapshot below.
-        () => currentProviderConfigKey()
-      );
-      hostedClient.freezeRoute(epochAdmission);
-      // N05: the hosted capability probe was an awaited network call — the
-      // epoch is revalidated BEFORE freezing, so a probe that raced a
-      // settings change cannot bless a mixed bundle.
-      if (currentProviderConfigKey() !== epochAdmission) {
-        throw new ManagedBrowserAiToolError(
-          "ai_disabled",
-          undefined,
-          "provider_config_changed"
-        );
-      }
-      decisionClient = hostedClient;
+      const clients = await this.createHostedDecisionClients(context.signal, epochAdmission, currentProviderConfigKey);
+      if ("status" in clients) return clients;
+      decisionClient = clients.hosted;
+      hostedChatClient = clients.chat;
     } else if (decisionClient === undefined) {
       // E01: the chat client is built ONLY when no native client was
       // already assigned — the native profile route must reach the runner
@@ -1870,6 +1760,10 @@ export class ManagedBrowserAiToolService {
         "decision_route_unresolved"
       );
     }
+    if (currentProviderConfigKey() !== epochAdmission) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "provider_config_changed");
+    }
+    const textClient = hostedChatClient ?? decisionClient;
     // R04/M-FR-07: the DURABLE journal keys on the runner's unique
     // execution id (the control id can be adopted and shared across
     // sequential executions — a second execution must never upsert the
@@ -1905,19 +1799,20 @@ export class ManagedBrowserAiToolService {
       {
         observe: async (sessionId) => {
           try {
-            const observation = (await this.browserModule.observe(sessionId)) as {
-              observationId: string;
-              pageRevision: number;
-              url: string;
-              title: string;
-              elements: Array<{ ref: string; role: string; name: string; valueSummary?: string | null; disabled?: boolean | null }>;
-              visibleText: string;
-            };
+            const observation = (await this.browserModule.observe(sessionId)) as unknown as Pick<
+              import("@/entityTypes/managedBrowserTypes").BrowserObservation,
+              "observationId" | "pageRevision" | "url" | "title" | "state" | "elements" | "visibleText" | "notices"
+            >;
             // R01/C-FR-07: the session's authenticated flag rides the
             // observation for the resume identity recheck.
             const authenticated =
               this.browserModule.getStatus(sessionId)?.authenticated ?? null;
-            return { ...observation, authenticated };
+            return {
+              ...observation,
+              authenticated,
+              capturedAt: new Date().toISOString(),
+              passwordFieldVisible: observation.notices?.some(({ code }) => code === "sensitive_field_visible"),
+            };
           } catch {
             return null;
           }
@@ -1998,6 +1893,7 @@ export class ManagedBrowserAiToolService {
           }
         },
         decisionClient,
+        recoveryClient: hostedChatClient,
         route,
         signal: context.signal,
         // N02/D-FR-05: ONE bounded planning call before the loop; a
@@ -2008,7 +1904,7 @@ export class ManagedBrowserAiToolService {
             "@/service/browserDecision/TaskPlanner"
           );
           const plan = await runPlanner(
-            decisionClient,
+            textClient,
             planInput,
             planInput.signal
           );
@@ -2040,7 +1936,7 @@ export class ManagedBrowserAiToolService {
             bindings: runnerPlan?.bindings ?? [],
             providerRevision: providerConfigKey(),
             helper: async (helperInput) => {
-              const helperDecision = await decisionClient.decide(
+              const helperDecision = await textClient.decide(
                 {
                   schema_version: 1,
                   request_id: `helper_${Math.random().toString(36).slice(2, 10)}`,
@@ -2088,7 +1984,7 @@ export class ManagedBrowserAiToolService {
         },
         // A-FR-14/N02: the runner's SIGN_IN operation routes through the
         // privileged credential service (blocking card waits included).
-        signIn: async (signInInput) => {
+        signIn: settings.signInEnabled ? async (signInInput) => {
           const result = await getDefaultBrowserCredentialLoginService().signIn({
             sessionId: signInInput.sessionId,
             conversationId: signInInput.conversationId,
@@ -2105,7 +2001,7 @@ export class ManagedBrowserAiToolService {
             status: result.status,
             ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
           };
-        },
+        } : undefined,
         // T14/C-FR-02: a handoff stop BLOCKS inside this job until the
         // user resolves the existing handoff dialog; user-wait time is
         // excluded from active budgets by the control service.
@@ -2147,7 +2043,7 @@ export class ManagedBrowserAiToolService {
         // observation; the verdict is a strict JSON {verified, reason}.
         verifyWithProvider: async (verifierInput) => {
           try {
-            const verifierDecision = await decisionClient.decide(
+            const verifierDecision = await textClient.decide(
               {
                 schema_version: 1,
                 request_id: `verifier_${Math.random().toString(36).slice(2, 10)}`,
@@ -2359,6 +2255,103 @@ export class ManagedBrowserAiToolService {
       // writer could have taken the entry while it was held.
       this.runnerOwnedSessions.delete(parsed.data.session_id);
     }
+  }
+
+  private async createNativeDecisionClient(
+    decisionRoute: import("@/entityTypes/managedBrowserTypes").EffectiveManagedBrowserSettings["decisionRoute"],
+    route: "hosted" | "chat",
+    epoch: string,
+    getConfigKey: () => string
+  ): Promise<BrowserDecisionClient | undefined> {
+    if (decisionRoute.mode !== "native_profile") return undefined;
+    const profile = decisionRoute.nativeProfile;
+    if (!profile || (route === "chat" && profile.apiKeyRef === "none")) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "native_profile_incomplete");
+    }
+    if (route === "hosted") return undefined;
+    if (/^(haiku|small)$/i.test(profile.model.trim())) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "decision_model_alias_unresolved");
+    }
+    const { SystemOneDecisionClient } = await import("@/service/browserDecision/SystemOneDecisionClient");
+    const { postNativeDecision } = await import("@/service/browserDecision/NativeDecisionTransport");
+    const { AIProviderResolver } = await import("@/service/aiProvider/AIProviderResolver");
+    const resolved = new AIProviderResolver().resolveForChat();
+    const credential = { apiKey: resolved.canUse && resolved.kind === "local" ? resolved.apiKey : null };
+    const client = new SystemOneDecisionClient(profile, {
+      postQuestion: async (endpoint, body, signal) => postNativeDecision(endpoint, body, credential, signal),
+    }, getConfigKey);
+    client.freezeRoute(epoch);
+    return client;
+  }
+
+  private async createHostedDecisionClients(
+    signal: AbortSignal | undefined,
+    epochAdmission: string,
+    getConfigKey: () => string
+  ): Promise<
+    | { hosted: HostedDecisionClient; chat: ChatCompletionDecisionClient }
+    | { status: "unavailable"; reason: string; detail?: string; message: string }
+  > {
+    // N01 (design 9.2): the hosted route requires the decision
+    // contract. Probe the capability endpoint first — an older server
+    // (404) reports honest unavailability with NO doomed runner run
+    // (D-AC-11); existing hosted browser tools remain available.
+    const { AiChatApi } = await import("@/api/aiChatApi");
+    const api = new AiChatApi();
+    const probe = await api.probeDecisionModels({
+      signal,
+    });
+    if (!probe.advertised) {
+      return {
+        status: "unavailable",
+        reason: "hosted_decision_unavailable",
+        detail: probe.reason,
+        message: probe.reason === "no_eligible_profiles"
+          ? "No hosted browser decision profile is available for this deployment. Use browser_run_actions for this task."
+          : "Hosted decision acceleration is unavailable. Use browser_run_actions for this task.",
+      };
+    }
+    const { HostedDecisionClient } = await import(
+      "@/service/browserDecision/DecisionClients"
+    );
+    const hostedClient = new HostedDecisionClient(
+      async () => probe,
+      async (body, signal) => api.postDecisionEnvelope(body, { signal }),
+      // R01/D-FR-02: the hosted client re-checks the frozen provider
+      // config identity around every request.
+      // A01/D-FR-02: the LIVE epoch getter — the client's change check
+      // compares it to the frozen ADMISSION snapshot below.
+      () => getConfigKey()
+    );
+    hostedClient.freezeRoute(epochAdmission);
+    // N05: the hosted capability probe was an awaited network call — the
+    // epoch is revalidated BEFORE freezing, so a probe that raced a
+    // settings change cannot bless a mixed bundle.
+    if (getConfigKey() !== epochAdmission) {
+      throw new ManagedBrowserAiToolError(
+        "ai_disabled",
+        undefined,
+        "provider_config_changed"
+      );
+    }
+    // Planning and field values require generated text. The hosted
+    // decision contract only returns an operation and observed IDs.
+    const chat = new ChatCompletionDecisionClient(
+      async (request, signal) =>
+        (await api.openAIChatCompletionHostedPinned(
+          {
+            messages: request.messages as never,
+            stream: false,
+            temperature: request.temperature,
+            response_format: request.response_format,
+          },
+          { signal }
+        )) as ChatCompletionLike,
+      undefined,
+      () => getConfigKey()
+    );
+    chat.freezeRoute(epochAdmission);
+    return { hosted: hostedClient, chat };
   }
 
   /**

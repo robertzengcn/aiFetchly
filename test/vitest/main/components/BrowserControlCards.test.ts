@@ -11,6 +11,7 @@ const batchListeners = new Set<(event: unknown) => void>();
 const invokeMock = vi.fn();
 
 const credentialListeners = new Set<(request: unknown) => void>();
+const listPendingCredentials = vi.fn(async (_conversationId: string): Promise<unknown[]> => []);
 const pickerListeners = new Set<(request: unknown) => void>();
 const siteConfirmListeners = new Set<(request: unknown) => void>();
 const batchConfirmListeners = new Set<(request: unknown) => void>();
@@ -22,6 +23,8 @@ vi.mock("@/views/api/managedBrowser", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/views/api/managedBrowser")>();
   return {
     ...original,
+    listPendingBrowserCredentials: (conversationId: string): Promise<unknown[]> =>
+      listPendingCredentials(conversationId),
     onManagedBrowserBatchEvent: (cb: (event: unknown) => void) => {
       batchListeners.add(cb);
       return () => batchListeners.delete(cb);
@@ -451,6 +454,26 @@ describe("BrowserControlCards credential conversation binding (B01)", () => {
       global: { plugins: [i18n] },
     });
   }
+
+  it("restores a pending credential card when its chat mounts after the request", async () => {
+    listPendingCredentials.mockResolvedValueOnce([{
+      requestId: "cred-pending",
+      conversationId: "conv-a",
+      sessionId: "mb_cred0000002",
+      siteDomain: "example.test",
+      mode: "register",
+      prefillUsername: null,
+      passwordOnly: false,
+      createdAt: Date.now(),
+    }]);
+    const wrapper = mountWith("conv-a");
+    await flushPromises();
+    const card = wrapper.findComponent({ name: "BrowserCredentialCard" });
+    expect(listPendingCredentials).toHaveBeenLastCalledWith("conv-a");
+    expect(card.exists()).toBe(true);
+    expect(card.props("requestId")).toBe("cred-pending");
+    wrapper.unmount();
+  });
 
   it("passes conversationId from the request event to the card", async () => {
     const wrapper = mountWith("conv-a");

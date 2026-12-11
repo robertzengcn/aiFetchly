@@ -689,7 +689,7 @@ export class BrowserCredentialLoginService {
   private shouldRestoreCookies(
     credential: { readonly accountId: number | null },
     input: BrowserSignInInput
-  ): boolean {
+  ): credential is { readonly accountId: number } {
     return credential.accountId !== null && input.intent !== "register";
   }
 
@@ -1113,7 +1113,7 @@ export class BrowserCredentialLoginService {
       }
       // A credential card is the user choosing automated fill. A session
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
-      await this.resumeHandoffBeforeFill(browserModule, input.sessionId);
+      await this.resumeHandoffBeforeFill(input.sessionId);
       const result = await browserModule.fillLoginForm(input.sessionId, {
         mode: input.intent,
         allowedDomainSuffixes: [...site.allowedDomainSuffixes],

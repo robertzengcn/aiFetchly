@@ -131,6 +131,28 @@ describe("BrowserTaskRunner (D-FR-05..25)", () => {
     expect(result.reason).toBe("verification_failed_budget_exhausted");
   });
 
+  it("uses the field helper for a hosted decision that selects only a fill target", async () => {
+    const actions: RunnerAction[] = [];
+    const deps = makeRunnerDeps([
+      {
+        status: "decided",
+        action: { operation: "FILL", target_id: "e_aaa", option_id: null, key: null, url: null, text: null },
+        uncertainty: { source: "native_distribution", confidence: 0.9 },
+      },
+      doneEntry(),
+    ], {}, (action) => actions.push(action));
+    const resolveFieldText = vi.fn(async () => "supplier prices");
+    const result = await new BrowserTaskRunner({
+      sessionId: "mb_hosted_fill",
+      conversationId: "conv-1",
+      goal: "Search for supplier prices",
+      completionCriteria: [{ kind: "url_contains", value: "/search" }],
+    }, { ...deps, route: "hosted", resolveFieldText }).run();
+    expect(result.status).toBe("completed");
+    expect(resolveFieldText).toHaveBeenCalledTimes(1);
+    expect(actions).toEqual([expect.objectContaining({ type: "fill", ref: "e_aaa", value: "supplier prices" })]);
+  });
+
   it("excludes password-like controls from candidates (D-AC-04)", () => {
     const candidates = buildDecisionCandidates({ elements: observation().elements });
     expect(candidates.map((c) => c.candidate_id)).toEqual(["e_aaa", "e_bbb"]);
@@ -2595,6 +2617,29 @@ describe("BrowserTaskRunner B16 escalate/empty-criteria handling", () => {
     status: "decided",
     action: { operation: "CLICK", target_id: "e_bbb", option_id: null, key: null, url: null, text: null },
     uncertainty: { source: "unavailable" as const, confidence: null },
+  });
+
+  it("requests registration credentials for a visible password form without a model SIGN_IN", async () => {
+    const deps = makeRunnerDeps([doneEntry()]);
+    const signIn = vi.fn(async () => ({ status: "signed_in" as const }));
+    deps.observe = async (): Promise<RunnerObservation> =>
+      observation({ passwordFieldVisible: true, state: "ready" });
+    const result = await new BrowserTaskRunner(
+      {
+        sessionId: "mb_register",
+        conversationId: "child-chat",
+        rootConversationId: "parent-chat",
+        goal: "Create an account",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      { ...deps, signIn, route: "hosted" },
+    ).run();
+
+    expect(signIn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      conversationId: "parent-chat",
+      intent: "register",
+    }));
+    expect(result.status).toBe("completed");
   });
 
   function captureDecides(deps: ReturnType<typeof makeRunnerDeps>): Array<Record<string, unknown>> {
