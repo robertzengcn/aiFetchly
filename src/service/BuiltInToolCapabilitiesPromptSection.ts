@@ -94,11 +94,15 @@ function buildBrowserCapabilityRows(
   }
   const rows: string[] = [
     "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for CAPTCHA or 2FA. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
-    "| Single inspection or one-off action | existing `browser_observe`/`browser_run_actions` (unchanged) | `observe click single action` |",
   ];
+  if (!browser.runner) {
+    rows.push(
+      "| Single inspection or one-off action | existing `browser_observe`/`browser_run_actions` (unchanged) | `observe click single action` |"
+    );
+  }
   if (browser.runner) {
     rows.push(
-      "| For a multi-step browser task on one site (search and filter, fill forms, paginate, extract), start a session, then call browser_execute_task with the full goal. Let it run the page steps through the decision provider. Use individual action tools only if the task runner reports it is unavailable or needs a specific follow-up | `browser_execute_task` | `browser task multi-step fast` |"
+      "| For browser work on a page (click, type, scroll, search, fill a form, paginate), call browser_execute_task with the full goal so the decision model runs the page. Do not use browser_run_actions while browser_execute_task is available. Use browser_run_actions only when browser_execute_task reports it is unavailable | `browser_execute_task` | `browser task decision model` |"
     );
     rows.push(
       "| Several independent browser goals at once (research multiple sites) | `run_browser_tasks` (up to 5 tasks, parallel browsers, compact per-task results) | `parallel browser batch tasks` |"

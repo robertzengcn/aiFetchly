@@ -648,4 +648,45 @@ describe("password-field sign-in card", () => {
     );
     expect(JSON.stringify(fillLoginFormMock.mock.calls)).toContain("sentinel-offer-password");
   });
+
+  it("reuses the open card so sign-in fills the page once", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    const registry = getCredentialCardWaitRegistry();
+    service.offerPasswordCard({
+      sessionId: "mb_reuse0000001",
+      conversationId: "conv-reuse",
+      origin: "https://www.example.test/login",
+    });
+    const offered = registry.listForConversation("conv-reuse");
+    expect(offered).toHaveLength(1);
+    const requestId = offered[0]!.requestId;
+    const signIn = service.signIn({
+      sessionId: "mb_reuse0000001",
+      conversationId: "conv-reuse",
+      intent: "register",
+    });
+    await vi.waitFor((): void => {
+      expect(registry.wasAdopted(requestId)).toBe(true);
+    });
+    expect(registry.listForConversation("conv-reuse")).toHaveLength(1);
+    const consumed = registry.consume({
+      requestId,
+      conversationId: "conv-reuse",
+    });
+    consumed!.resolve({
+      username: "ada@example.test",
+      email: "ada@example.test",
+      password: "sentinel-offer-password",
+      save: true,
+      cancelled: false,
+    });
+    const result = await signIn;
+    expect(result.status).toBe("signed_in");
+    const modes = fillLoginFormMock.mock.calls.map(
+      (call): string => (call[1] as { mode: string }).mode
+    );
+    expect(modes).toEqual(["register"]);
+  });
 });

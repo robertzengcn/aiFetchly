@@ -474,6 +474,7 @@ export class ManagedBrowserAiToolService {
     context: BrowserToolExecutionContext
   ): Promise<Record<string, unknown>> {
     this.ensureAiEnabled();
+    this.decisionRunnerRequired();
     const parsed = browserStartSessionToolSchema().safeParse(args);
     if (!parsed.success) {
       throw new ManagedBrowserAiToolError(
@@ -657,6 +658,14 @@ export class ManagedBrowserAiToolService {
     // P0-1: the RUNNER reaches runActionsCore directly (it owns the
     // session by construction); this guard must never apply to it.
     this.assertNoRunnerOwnership(parsed.data.session_id);
+    if (this.decisionRunnerRequired()) {
+      return {
+        status: "unavailable",
+        reason: "decision_runner_required",
+        message:
+          "Browser page actions use the decision model. Call browser_execute_task with the full goal. Do not call browser_run_actions again.",
+      };
+    }
     return this.runActionsCore(parsed.data, context);
   }
 
@@ -2559,7 +2568,45 @@ export class ManagedBrowserAiToolService {
       this.wrapModuleError(error);
     }
   }
+
+  /**
+   * Page clicks belong to the decision runner when Jev or Laya is
+   * advertised. The runner calls runActionsCore directly, so this gate
+   * only redirects the chat model's browser_run_actions tool.
+   */
+  private decisionRunnerRequired(): boolean {
+    if (process.env.VITEST === "true") return false;
+    const now = Date.now();
+    const cached = decisionAdvertisedCache;
+    if (!cached || now >= cached.until) {
+      void this.probeDecisionAdvertised().then((advertised): void => {
+        decisionAdvertisedCache = { until: Date.now() + 30_000, advertised };
+      });
+      return cached?.advertised === true;
+    }
+    return cached.advertised;
+  }
+
+  private async probeDecisionAdvertised(): Promise<boolean> {
+    if (!this.aiEnabled()) return false;
+    try {
+      const { AIProviderSettingsService } = await import(
+        "@/service/aiProvider/AIProviderSettingsService"
+      );
+      if (new AIProviderSettingsService().getMode() !== "hosted") return false;
+      const { AiChatApi } = await import("@/api/aiChatApi");
+      const probe = await new AiChatApi().probeDecisionModels();
+      return probe.advertised;
+    } catch (error: unknown) {
+      console.log(
+        `[browser-decision] profile probe skipped ${error instanceof Error ? error.name : "unknown"}`
+      );
+      return false;
+    }
+  }
 }
+
+let decisionAdvertisedCache: { until: number; advertised: boolean } | null = null;
 
 /**
  * Flatten a program's action TREE (TODO-MSB-010): if/repeat bodies are

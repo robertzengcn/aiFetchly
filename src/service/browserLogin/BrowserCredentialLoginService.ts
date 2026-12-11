@@ -131,13 +131,53 @@ export interface PendingCredentialRequest {
 
 const PENDING_TTL_MS = 10 * 60_000;
 
+type CredentialCardSubmission = {
+  username: string;
+  email: string;
+  password: string;
+  save: boolean;
+  cancelled: boolean;
+};
+
 class CredentialCardWaitRegistry {
   private readonly pending = new Map<string, PendingCredentialRequest>();
+  /** The promise the first card created, so a later sign-in can wait on it. */
+  private readonly promises = new Map<string, Promise<CredentialCardSubmission>>();
+  /** Cards a sign-in tool took over. The password-field offer must not also fill. */
+  private readonly adopted = new Set<string>();
   private sink: ((request: PendingCredentialRequest) => void) | null = null;
 
   /** Main-process wiring: push card requests to the renderer. */
   public setSink(sink: (request: PendingCredentialRequest) => void): void {
     this.sink = sink;
+  }
+
+  /** True when browser_sign_in joined this card and will fill the page itself. */
+  public wasAdopted(requestId: string): boolean {
+    return this.adopted.has(requestId);
+  }
+
+  /**
+   * One card per browser session. A later sign-in waits on the card the
+   * user already sees instead of posting a second one.
+   */
+  private existingCard(sessionId: string, conversationId: string): {
+    request: PendingCredentialRequest;
+    promise: Promise<CredentialCardSubmission>;
+  } | null {
+    for (const entry of this.pending.values()) {
+      if (entry.sessionId !== sessionId || entry.conversationId !== conversationId) {
+        continue;
+      }
+      const promise = this.promises.get(entry.requestId);
+      if (!promise) return null;
+      this.adopted.add(entry.requestId);
+      console.log(
+        `[browser-sign-in-card] credential request reused id=${entry.requestId} session=${sessionId} mode=${entry.mode}`
+      );
+      return { request: entry, promise };
+    }
+    return null;
   }
 
   public create(input: {
@@ -150,13 +190,10 @@ class CredentialCardWaitRegistry {
     readonly passwordOnly?: boolean;
   }): {
     readonly request: PendingCredentialRequest;
-    readonly promise: Promise<{
-      username: string; email: string;
-      password: string;
-      save: boolean;
-      cancelled: boolean;
-    }>;
+    readonly promise: Promise<CredentialCardSubmission>;
   } {
+    const existing = this.existingCard(input.sessionId, displayConversationOf(input));
+    if (existing) return existing;
     let resolve!: PendingCredentialRequest["resolve"];
     const promise = new Promise<{
       username: string; email: string;
@@ -180,6 +217,7 @@ class CredentialCardWaitRegistry {
       createdAt: Date.now(),
     };
     this.pending.set(requestId, request);
+    this.promises.set(requestId, promise);
     console.log(
       `[browser-sign-in-card] credential request created id=${requestId} conversation=${request.conversationId} domain=${request.siteDomain} mode=${request.mode} sink=${this.sink === null ? "missing" : "set"}`
     );
@@ -472,7 +510,7 @@ export class BrowserCredentialLoginService {
     console.log(
       `[browser-sign-in-card] offering card session=${input.sessionId} conversation=${input.conversationId} domain=${domain}`
     );
-    const { promise } = registry.create({
+    const created = registry.create({
       conversationId: input.conversationId,
       sessionId: input.sessionId,
       siteId: null,
@@ -480,8 +518,10 @@ export class BrowserCredentialLoginService {
       mode: "login",
       prefillUsername: null,
     });
-    void promise
-      .then((submitted) => this.applyOfferedCredential(input, submitted))
+    void created.promise
+      .then((submitted) =>
+        this.finishOfferedCredential(input, created.request.requestId, submitted)
+      )
       .finally(() => {
         this.passwordCardInFlight.delete(input.sessionId);
       });
@@ -1458,6 +1498,28 @@ export class BrowserCredentialLoginService {
       // The credential copy in this frame dies with the call; nothing is
       // captured, logged, or persisted along the way.
     }
+  }
+
+  /**
+   * Fill from the password-field card only when no sign-in tool joined it.
+   * The tool fills once, with its own intent (login or register).
+   */
+  private finishOfferedCredential(
+    input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    },
+    requestId: string,
+    submitted: CredentialCardSubmission
+  ): Promise<void> {
+    if (registry.wasAdopted(requestId)) {
+      console.log(
+        `[browser-sign-in-card] offer handed to sign-in session=${input.sessionId}`
+      );
+      return Promise.resolve();
+    }
+    return this.applyOfferedCredential(input, submitted);
   }
 }
 

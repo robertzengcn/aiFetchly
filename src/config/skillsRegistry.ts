@@ -5488,8 +5488,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_run_actions",
       description:
-        "Run a structured action program (navigate/click/fill/select/press_key/scroll/wait_for/extract) " +
-        "against the page revision that produced the element refs. Programs whose risk classification " +
+        "Fallback page actions when browser_execute_task is unavailable. Prefer browser_execute_task so the " +
+        "decision model runs clicks, typing, and navigation. Programs whose risk classification " +
         "requires approval (publish/send/delete/upload/submit descriptors) or credential fields are " +
         "rejected with approval_required / routed to a user handoff. Programs with 8+ actions run as a " +
         "background job (poll with check_tool_job_status).",
@@ -5714,8 +5714,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "(PRD D-FR-05). The task runner observes, decides, and executes bounded steps itself and " +
         "returns a verified result with a compact final observation. Supply a goal, optional " +
         "constraints, and typed completion criteria (url_contains / element_present / " +
-        "extract_nonempty / text_contains). Use for eligible multi-step tasks on one page/site; " +
-        "single inspections or one-off actions stay on browser_observe/browser_run_actions.",
+        "extract_nonempty / text_contains). Use this for page work so the decision model is called. " +
+        "Do not drive the page with browser_run_actions while this tool is available.",
       parameters: {
         type: "object",
         properties: {
