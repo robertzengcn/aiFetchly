@@ -165,7 +165,16 @@
           :submit-error="props.planSubmitError"
           @submit="onPlanAnswer"
         />
+        <BrowserSignInHistoryCards
+          v-if="signInAnchor(item) !== null"
+          :conversation-id="signInAnchor(item)?.conversationId ?? ''"
+          :after-message-id="signInAnchor(item)?.messageId ?? ''"
+        />
       </template>
+      <BrowserSignInHistoryCards
+        trailing
+        :conversation-id="transcriptConversationId"
+      />
       <div
         v-if="isWorking"
         class="workspace-transcript__working"
@@ -215,6 +224,7 @@ import type {
   ChatV2MessageView,
 } from "@/entityTypes/aiChatV2Types";
 import AiChatV2Message from "@/views/components/aiChatV2/AiChatV2Message.vue";
+import BrowserSignInHistoryCards from "@/views/components/aiChatV2/BrowserSignInHistoryCards.vue";
 import AiChatV2StreamStatus from "@/views/components/aiChatV2/AiChatV2StreamStatus.vue";
 import AiChatExecutionGroup from "@/views/components/aiChatWorkspace/AiChatExecutionGroup.vue";
 import AiChatOutboundBatchReviewCard from "@/views/components/aiChatWorkspace/AiChatOutboundBatchReviewCard.vue";
@@ -715,6 +725,27 @@ function isPermissionPrompt(message: ChatV2MessageView): boolean {
     message.metadata?.toolResult?.needsPermissionPrompt === true
   );
 }
+
+function signInAnchor(
+  item: ProjectedItem
+): { conversationId: string; messageId: string } | null {
+  if (!("message" in item)) {
+    return null;
+  }
+  if (item.message.id.length === 0) {
+    return null;
+  }
+  return { conversationId: item.message.conversationId, messageId: item.message.id };
+}
+
+const transcriptConversationId = computed((): string => {
+  for (const message of props.messages) {
+    if (message.conversationId.length > 0) {
+      return message.conversationId;
+    }
+  }
+  return "";
+});
 
 function onPlanApprove(): void {
   emit("approve-plan");

@@ -2,6 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
+import BrowserSignInHistoryCards from "@/views/components/aiChatV2/BrowserSignInHistoryCards.vue";
+import { signInCardRecords } from "@/views/components/aiChatV2/signInCardHistory";
 
 /**
  * The chat sign-in card is a rectangle. Cancel only closes the form.
@@ -91,37 +93,89 @@ function emitRequest(): void {
   }
 }
 
+function offerGlobal(): {
+  plugins: unknown[];
+  stubs: Record<string, unknown>;
+} {
+  return {
+    plugins: [i18n],
+    stubs: {
+      VCard: { template: "<div><slot /></div>" },
+      VCardTitle: { template: "<div><slot /></div>" },
+      VCardText: { template: "<div><slot /></div>" },
+      VCardActions: { template: "<div><slot /></div>" },
+      VTextField: {
+        template:
+          "<label>{{ label }}</label><input :value=\"modelValue\" :data-testid=\"$attrs['data-testid']\" @input=\"$emit('update:modelValue', $event.target.value)\" />",
+        props: ["modelValue", "label"],
+        emits: ["update:modelValue"],
+      },
+      VCheckbox: true,
+      VBtn: {
+        template:
+          "<button :data-testid=\"$attrs['data-testid']\" @click=\"$emit('click')\"><slot /></button>",
+      },
+    },
+  };
+}
+
 async function mountOffer(): Promise<ReturnType<typeof mount>> {
   const wrapper = mount(BrowserControlCards, {
     props: { conversationId: "conv-a" },
-    global: {
-      plugins: [i18n],
-      stubs: {
-        VCard: { template: "<div><slot /></div>" },
-        VCardTitle: { template: "<div><slot /></div>" },
-        VCardText: { template: "<div><slot /></div>" },
-        VCardActions: { template: "<div><slot /></div>" },
-        VTextField: {
-          template:
-            "<label>{{ label }}</label><input :value=\"modelValue\" :data-testid=\"$attrs['data-testid']\" @input=\"$emit('update:modelValue', $event.target.value)\" />",
-          props: ["modelValue", "label"],
-          emits: ["update:modelValue"],
-        },
-        VCheckbox: true,
-        VBtn: {
-          template:
-            "<button :data-testid=\"$attrs['data-testid']\" @click=\"$emit('click')\"><slot /></button>",
-        },
-      },
-    },
+    global: offerGlobal(),
   });
   await flushPromises();
   return wrapper;
 }
 
+function placeTranscriptMessage(messageId: string): void {
+  const host = document.createElement("div");
+  host.className = "workspace-transcript";
+  const message = document.createElement("div");
+  message.setAttribute("data-message-id", messageId);
+  host.appendChild(message);
+  document.body.appendChild(host);
+}
+
+interface HistoryMounts {
+  pinned: ReturnType<typeof mount>;
+  anchor: ReturnType<typeof mount>;
+  tail: ReturnType<typeof mount>;
+}
+
+async function mountHistory(): Promise<HistoryMounts> {
+  const anchor = mount(BrowserSignInHistoryCards, {
+    props: { conversationId: "conv-a", afterMessageId: "msg-9" },
+    global: offerGlobal(),
+  });
+  const tail = mount(BrowserSignInHistoryCards, {
+    props: { conversationId: "conv-a", trailing: true },
+    global: offerGlobal(),
+  });
+  const pinned = mount(BrowserControlCards, {
+    props: { conversationId: "conv-a", completedInTranscript: true },
+    global: offerGlobal(),
+  });
+  await flushPromises();
+  return { pinned, anchor, tail };
+}
+
+async function submitOpenCard(pinned: ReturnType<typeof mount>): Promise<void> {
+  await pinned.find("[data-testid='browser-sign-in-offer']").trigger("click");
+  await pinned.find("[data-testid='credential-username']").setValue("ada");
+  await pinned.find("[data-testid='credential-email']").setValue("ada@dev.to");
+  await pinned.find("[data-testid='credential-password']").setValue("secret-pass");
+  await pinned.find("[data-testid='credential-submit']").trigger("click");
+  await flushPromises();
+}
+
 describe("chat sign-in offer", () => {
   beforeEach((): void => {
     sessionStorage.clear();
+    signInCardRecords.value = [];
+    document.querySelectorAll(".workspace-transcript").forEach((node: Element): void => {
+      node.remove();
+    });
     harness.submit.mockClear();
     harness.listeners.clear();
   });
@@ -184,5 +238,53 @@ describe("chat sign-in offer", () => {
     const slot = wrapper.get(".browser-sign-in-slot");
     expect(slot.find("[data-testid='browser-sign-in-offer']").exists()).toBe(true);
     expect(slot.attributes("style")).toContain("margin: 12px 0px 16px");
+  });
+
+  it("moves a submitted card into the transcript after the latest message", async (): Promise<void> => {
+    placeTranscriptMessage("msg-9");
+    const { pinned, anchor, tail } = await mountHistory();
+    emitRequest();
+    await flushPromises();
+
+    expect(pinned.find("[data-testid='browser-sign-in-offer']").exists()).toBe(true);
+    expect(anchor.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
+
+    await submitOpenCard(pinned);
+
+    expect(pinned.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
+    expect(pinned.find("[data-testid='browser-sign-in-offer']").exists()).toBe(false);
+    const checked = anchor.get("[data-testid='browser-sign-in-checked']");
+    expect(checked.text()).toContain("dev.to");
+    expect(checked.text()).toContain("Saved");
+    expect(tail.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
+    expect(anchor.get(".browser-sign-in-slot").attributes("style")).toContain(
+      "margin: 12px 0px 16px"
+    );
+  });
+
+  it("keeps a submitted card at the transcript tail when no message is on screen", async (): Promise<void> => {
+    const { pinned, anchor, tail } = await mountHistory();
+    emitRequest();
+    await flushPromises();
+    await submitOpenCard(pinned);
+
+    expect(pinned.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
+    expect(anchor.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
+    expect(tail.find("[data-testid='browser-sign-in-checked']").exists()).toBe(true);
+  });
+
+  it("moves a self sign-in card into the transcript", async (): Promise<void> => {
+    placeTranscriptMessage("msg-9");
+    const { pinned, anchor } = await mountHistory();
+    emitRequest();
+    await flushPromises();
+    await pinned.find("[data-testid='browser-sign-in-offer']").trigger("click");
+    await pinned.find("[data-testid='credential-self']").trigger("click");
+    await flushPromises();
+
+    expect(pinned.find("[data-testid='browser-sign-in-offer']").exists()).toBe(false);
+    const moved = anchor.get("[data-testid='browser-sign-in-offer']");
+    expect(moved.text()).toContain("I'll sign in myself");
+    expect(moved.text()).not.toContain("secret-pass");
   });
 });

@@ -223,14 +223,14 @@
       @resume="onResumePending"
     />
 
-    <!-- Sign-in card sits at the bottom of the chat, directly above the
-         composer, so username and password stay on screen. -->
+    <!-- An open sign-in card stays above the composer. After submit it
+         joins the transcript and scrolls with the chat history. -->
     <div
       v-if="conversationId"
       class="chat-center__browser-cards"
       data-testid="workspace-browser-cards"
     >
-      <BrowserControlCards :conversation-id="conversationId" />
+      <BrowserControlCards :conversation-id="conversationId" completed-in-transcript />
     </div>
 
     <AiChatV2Composer

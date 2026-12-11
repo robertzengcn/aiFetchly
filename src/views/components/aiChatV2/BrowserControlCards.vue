@@ -46,7 +46,7 @@
   <!-- Rectangular sign-in cards stay in the chat. Cancel only closes the
        form. A saved card can be opened again to review the site. -->
   <div
-    v-for="record in visibleSignInRecords"
+    v-for="record in pinnedSignInRecords"
     :key="record.requestId"
     class="browser-sign-in-slot"
     style="margin: 12px 0 16px"
@@ -98,6 +98,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { signInCardRecords, type SignInRecord } from "./signInCardHistory";
 import BrowserTaskBatchCard from "./BrowserTaskBatchCard.vue";
 import BrowserCredentialCard from "./BrowserCredentialCard.vue";
 import BrowserAccountPickerCard from "./BrowserAccountPickerCard.vue";
@@ -158,7 +159,11 @@ interface BatchState {
 // P1/M-FR-08: MULTIPLE batches are retained — starting batch B never
 // discards running batch A. The card shows the newest UNFINISHED batch of
 // the ACTIVE conversation only (never another chat's rows).
-const props = defineProps<{ conversationId: string | null }>();
+const props = defineProps<{
+  conversationId: string | null;
+  /** Finished cards render in the transcript instead of staying above the composer. */
+  completedInTranscript?: boolean;
+}>();
 const batches = ref(new Map<string, BatchState>());
 
 const activeBatch = computed<BatchState | null>(() => {
@@ -195,25 +200,21 @@ const activeCredentialRequest = computed<BrowserCredentialRequestEvent | null>((
   return newest;
 });
 
-interface SignInRecord {
-  requestId: string;
-  conversationId: string;
-  siteDomain: string;
-  mode: "login" | "register";
-  prefillUsername: string | null;
-  passwordOnly: boolean;
-  status: "open" | "saved" | "self";
-}
-
 const SIGN_IN_HISTORY_KEY = "aifetchly.signInCards.v1";
 const formOpenId = ref<string | null>(null);
 const popStyle = ref<Record<string, string>>({});
-const signInHistory = ref<SignInRecord[]>([]);
+const signInHistory = signInCardRecords;
 
 const visibleSignInRecords = computed((): SignInRecord[] =>
   signInHistory.value.filter(
     (row: SignInRecord): boolean =>
       props.conversationId == null || row.conversationId === props.conversationId
+  )
+);
+
+const pinnedSignInRecords = computed((): SignInRecord[] =>
+  visibleSignInRecords.value.filter((row: SignInRecord): boolean =>
+    props.completedInTranscript === true ? row.status === "open" : true
   )
 );
 
@@ -241,6 +242,32 @@ function isSignInRecord(value: unknown): value is SignInRecord {
   );
 }
 
+function storedAnchor(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function transcriptAnchor(): string | null {
+  const nodes = document.querySelectorAll(".workspace-transcript [data-message-id]");
+  const last = nodes.item(nodes.length - 1);
+  if (!(last instanceof Element)) {
+    return null;
+  }
+  return storedAnchor(last.getAttribute("data-message-id"));
+}
+
+function anchorForStatus(requestId: string, status: SignInRecord["status"]): string | null {
+  if (status === "open") {
+    return null;
+  }
+  const previous = signInHistory.value.find(
+    (row: SignInRecord): boolean => row.requestId === requestId
+  );
+  if (previous && previous.status !== "open" && previous.anchorMessageId) {
+    return previous.anchorMessageId;
+  }
+  return transcriptAnchor();
+}
+
 function loadSignInHistory(): void {
   try {
     const raw = sessionStorage.getItem(SIGN_IN_HISTORY_KEY);
@@ -254,7 +281,11 @@ function loadSignInHistory(): void {
     const rows: SignInRecord[] = [];
     for (const item of parsed) {
       if (isSignInRecord(item) && item.status !== "open") {
-        rows.push(item);
+        const stored = item as SignInRecord & { anchorMessageId?: unknown };
+        rows.push({
+          ...item,
+          anchorMessageId: storedAnchor(stored.anchorMessageId),
+        });
       }
     }
     signInHistory.value = rows.slice(-20);
@@ -291,6 +322,7 @@ function upsertSignInRecord(
     prefillUsername: request.prefillUsername,
     passwordOnly: request.passwordOnly,
     status,
+    anchorMessageId: anchorForStatus(request.requestId, status),
   });
   signInHistory.value = next.slice(-20);
   saveSignInHistory();
