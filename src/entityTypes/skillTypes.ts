@@ -13,6 +13,7 @@ import type {
   PermissionPreview,
 } from "@/entityTypes/aiImageAttachmentToolTypes";
 import type { HostAuthorizedRecoveryV1 } from "@/entityTypes/pluginExecutionTypes";
+import type { TaintPermissionPreview } from "@/entityTypes/untrustedContentTypes";
 
 /**
  * Result returned by a skill's execute function.
@@ -260,6 +261,16 @@ export interface SkillExecutionContext {
    * permission check and proceed directly to execution.
    */
   readonly skipPermissionCheck?: boolean;
+
+  /**
+   * §10.3: set by the untrusted-action gate when conversation taint requires
+   * a fresh one-shot confirmation. Bypasses stored and session grants so
+   * SkillExecutor always synthesizes `needsPermissionPrompt: true`.
+   */
+  readonly forceOneShotPrompt?: boolean;
+
+  /** §10.3 approval-card payload for taint-escalated confirmations (UCS-14). */
+  readonly taintProvenancePreview?: TaintPermissionPreview;
 
   /**
    * R03: set ONLY by the scheduled executor for unattended runs. Trusted

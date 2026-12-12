@@ -20,6 +20,12 @@ export interface ChatToolApprovalPolicyInput {
    * / `full_access` alone.
    */
   readonly confirmationPolicy?: ToolConfirmationPolicy;
+  /**
+   * Set by the untrusted-action gate when conversation taint requires a fresh,
+   * per-call human confirmation (UCS-12). Overrides approve_for_me,
+   * full_access, stored grants, and session grants.
+   */
+  readonly taintRequiresOneShot?: boolean;
 }
 
 export interface ChatToolApprovalPolicyDecision {
@@ -68,6 +74,16 @@ export function evaluateToolApproval(
     return {
       autoApprove: false,
       reason: "Request-scoped action requires explicit authorization",
+    };
+  }
+
+  // Taint policy (UCS-12): after untrusted content, every sink call needs a
+  // fresh one-shot confirmation — approve_for_me / full_access / saved grants
+  // never skip it. Mirrors the dependency-install precedence above.
+  if (input.taintRequiresOneShot === true) {
+    return {
+      autoApprove: false,
+      reason: "Taint policy requires one-shot confirmation",
     };
   }
 

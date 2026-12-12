@@ -48,6 +48,21 @@ import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { AIChatPlanModule } from "@/modules/AIChatPlanModule";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import { SkillExecutor } from "@/service/SkillExecutor";
+import type { ToolExecutionResult } from "@/api/aiChatApi";
+import {
+  UNTRUSTED_SOURCE_KIND_BY_TOOL,
+  isSinkTool,
+  isUntrustedSourceTool,
+  resolveDefaultTaintForTool,
+} from "@/config/untrustedToolPolicy";
+import { UntrustedActionGateService } from "@/service/untrustedContent/UntrustedActionGateService";
+import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
+import {
+  decorateUntrustedToolResult,
+  type UntrustedContentEnvelopeMeta,
+} from "@/service/untrustedContent/UntrustedContentEnvelope";
+import { AIChatTaintModule, extractIndicatorsFromText } from "@/modules/AIChatTaintModule";
+import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
 import type { AIChatQueryLoopDeps } from "@/service/AIChatQueryLoop";
 import { AIChatQueryEngine } from "@/service/AIChatQueryEngine";
@@ -224,6 +239,92 @@ let queryEngineDbPath: string | null = null;
 let compactAgentDbPath: string | null = null;
 
 /**
+ * UCS-10/11: decorates successful untrusted-source tool results with the
+ * shared envelope and records the source + indicators into the conversation
+ * taint ledger. Runs in the main process right after SkillExecutor.execute,
+ * on both the live-loop and (via the scheduled factory) unattended paths.
+ */
+export async function recordUntrustedToolResult(
+  toolName: string,
+  args: Record<string, unknown>,
+  result: ToolExecutionResult,
+  context: { conversationId?: string }
+): Promise<void> {
+  const conversationId = context.conversationId;
+  if (!conversationId || !isUntrustedSourceTool(toolName)) {
+    return;
+  }
+  if (result.success === false) {
+    return;
+  }
+  const payload = result.result as Record<string, unknown> | undefined;
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+  try {
+    const decorated = decorateUntrustedToolResult(toolName, payload, args);
+    if (decorated !== payload) {
+      result.result = decorated;
+    }
+    const envelope = isEnvelopeMeta(decorated.envelope) ? decorated.envelope : undefined;
+    const level = envelope?.taint_level ?? resolveDefaultTaintForTool(toolName, args);
+    const origin =
+      envelope?.source_origin ?? resolveUntrustedSourceOrigin(decorated) ?? "external";
+    const indicators = extractIndicatorsFromText(JSON.stringify(decorated));
+    const module = new AIChatTaintModule();
+    await module.recordUntrustedSource(conversationId, {
+      toolName,
+      sourceKind: resolveSourceKind(toolName),
+      origin,
+      level,
+      injectionDetected: envelope?.injection_detected ?? false,
+      injectionCategory: envelope?.injection_category,
+      indicators,
+      discoveredUrls: indicators.urls.slice(0, 30),
+    });
+  } catch (err) {
+    // Taint recording must never fail the tool result; the gate fails closed
+    // on its own reads.
+    console.warn("[ai-chat-v2] failed to record untrusted tool result:", err);
+  }
+}
+
+function resolveSourceKind(toolName: string): UntrustedSourceKind {
+  return UNTRUSTED_SOURCE_KIND_BY_TOOL[toolName] ??
+    (toolName.startsWith("mcp_") ? "mcp_tool" : "web_page");
+}
+
+function resolveUntrustedSourceOrigin(payload: Record<string, unknown>): string | null {
+  const direct = payload.source_origin ?? payload.envelopeSourceOrigin;
+  if (typeof direct === "string" && direct.length > 0) {
+    return direct;
+  }
+  const envelope = isEnvelopeMeta(payload.envelope) ? payload.envelope : undefined;
+  if (envelope && envelope.source_origin.length > 0) {
+    return envelope.source_origin;
+  }
+  const url = payload.url;
+  if (typeof url === "string" && url.length > 0) {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isEnvelopeMeta(value: unknown): value is UntrustedContentEnvelopeMeta {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<UntrustedContentEnvelopeMeta>;
+  return (
+    candidate.content_trust === "untrusted_external" &&
+    typeof candidate.source_origin === "string" &&
+    typeof candidate.notice === "string"
+  );
+}
+
+/**
  * Build the production AIChatQueryLoop with real service deps.
  *
  * Exported for the production-wiring test (every engine consumer must check
@@ -252,7 +353,64 @@ export function createQueryLoop(): AIChatQueryLoop {
         options
       );
     },
-    executeTool: (name, args, context) => {
+    executeTool: async (name, args, context) => {
+      // UCS-12/13: the untrusted-action gate runs BEFORE any approval-mode
+      // auto-approve so approve_for_me / full_access / saved grants and the
+      // session "Allow once" can never skip a taint-escalated confirmation.
+      if (context.conversationId && isSinkTool(name)) {
+        try {
+          const decision = await new UntrustedActionGateService().evaluate({
+            conversationId: context.conversationId,
+            toolName: name,
+            args,
+            origin: "interactive",
+          });
+          if (decision.action === "block") {
+            return {
+              tool_call_id: context.toolCallId,
+              tool_name: name,
+              success: false,
+              result: {
+                error:
+                  decision.blockMessage ??
+                  "Blocked by untrusted-content safety policy.",
+                blocked_by_untrusted_gate: true,
+                taintDecision: decision.decisionKind,
+              },
+              execution_time_ms: 0,
+            };
+          }
+          if (decision.action === "prompt") {
+            UntrustedOneShotRegistry.markOneShotPending(
+              context.conversationId,
+              name
+            );
+            const skill = SkillRegistry.getSkill(name);
+            return {
+              tool_call_id: context.toolCallId,
+              tool_name: name,
+              success: false,
+              result: {
+                error: "Permission required",
+                needsPermissionPrompt: true,
+                permissionCategory: skill?.permissionCategory,
+                oneShotOnly: true,
+                ...(decision.promptPreview
+                  ? { taintProvenance: decision.promptPreview }
+                  : {}),
+              },
+              execution_time_ms: 0,
+            };
+          }
+        } catch (err) {
+          // Fail closed: a gate crash must not open the normal auto-approve
+          // path. Fall back to the plain permission flow below.
+          console.warn(
+            "[ai-chat-v2] untrusted gate evaluation failed; using normal permission flow:",
+            err
+          );
+        }
+      }
       // Tool approval mode check — auto-approve eligible tools without
       // showing a permission prompt, based on the conversation's mode.
       if (context.conversationId) {
@@ -281,7 +439,9 @@ export function createQueryLoop(): AIChatQueryLoop {
           );
         }
       }
-      return SkillExecutor.execute(name, args, context);
+      const result = await SkillExecutor.execute(name, args, context);
+      await recordUntrustedToolResult(name, args, result, context);
+      return result;
     },
     getSkillDefinition: (name) => SkillRegistry.getSkill(name) ?? undefined,
     resolveFallbackModel: async ({ originalModel, currentModel, reason }) => {
@@ -1397,6 +1557,24 @@ async function handleStream(event: IpcEventLike, data: string): Promise<void> {
     ...validated.request,
     uploadedFiles: uploadedFiles.length > 0 ? uploadedFiles : undefined,
   };
+
+  // UCS-11: record trusted user text for this turn (emails/URLs/domains the
+  // user themselves typed) so provenance can separate user-provided values
+  // from values that only appeared in untrusted tool output. Best-effort.
+  if (
+    processedReq.conversationId &&
+    typeof processedReq.message === "string" &&
+    processedReq.message.trim().length > 0
+  ) {
+    try {
+      await new AIChatTaintModule().recordTrustedUserText(
+        processedReq.conversationId,
+        processedReq.message
+      );
+    } catch (err) {
+      console.warn("[ai-chat-v2] failed to record trusted user text:", err);
+    }
+  }
 
   await engine.submitMessage({ request: processedReq, eventSink });
 }

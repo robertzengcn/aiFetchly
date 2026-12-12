@@ -94,8 +94,7 @@ function dedupeAppend(bucket: string[], incoming: readonly string[], cap: number
   return merged.length > cap ? merged.slice(merged.length - cap) : merged;
 }
 
-function extractIndicatorsFromText(text: string): TaintIndicators {
-  const emails = new Set<string>();
+export function extractIndicatorsFromText(text: string): TaintIndicators {  const emails = new Set<string>();
   const domains = new Set<string>();
   const urls = new Set<string>();
   const phones = new Set<string>();
@@ -149,7 +148,7 @@ export interface SinkAuditEntry {
   readonly taintLevel: ConversationTaintLevel;
   readonly decision: TaintSinkDecisionKind;
   readonly sourceOrigins: readonly string[];
-  readonly provenanceFlags?: readonly string[];
+  readonly provenanceFlags?: readonly string[] | null;
 }
 
 export class AIChatTaintModule extends BaseModule {

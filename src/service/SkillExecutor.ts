@@ -593,6 +593,51 @@ async function execute(
 
   // 3. Permission check (pure skills auto-allowed, or already granted by caller)
   if (!context.skipPermissionCheck) {
+    // §10.3 — when the untrusted-action gate set forceOneShotPrompt, stored
+    // and session grants are bypassed entirely: a fresh one-shot prompt is
+    // always synthesized with the taint provenance payload.
+    if (context.forceOneShotPrompt === true) {
+      await dispatchPermissionRequestHooks(
+        name,
+        skillName,
+        "skill-registry",
+        skill.permissionCategory,
+        resolvedArgs,
+        context
+      );
+      const result: ToolExecutionResult = {
+        tool_call_id: toolCallId,
+        tool_name: name,
+        success: false,
+        result: {
+          error: "Permission required",
+          needsPermissionPrompt: true,
+          permissionCategory: skill.permissionCategory,
+          oneShotOnly: true,
+          ...(context.taintProvenancePreview
+            ? { taintProvenance: context.taintProvenancePreview }
+            : {}),
+          ...(skill.permissionCategory === "shell"
+            ? {
+                shellPreview: {
+                  command: (resolvedArgs.command as string) ?? "",
+                  cwd: (resolvedArgs.cwd as string) ?? "",
+                  shell: (resolvedArgs.shell as string) ?? "auto",
+                  timeout_ms: (resolvedArgs.timeout_ms as number) ?? 60000,
+                },
+              }
+            : {}),
+          ...(skill.buildPermissionPreview
+            ? (() => {
+                const preview = skill.buildPermissionPreview(resolvedArgs);
+                return preview ? { permissionPreview: preview } : {};
+              })()
+            : {}),
+        },
+        execution_time_ms: Date.now() - startTime,
+      };
+      return result;
+    }
     const permCheck =
       SkillPermissionService.checkPermission(permissionSkillName);
     if (!permCheck.allowed) {

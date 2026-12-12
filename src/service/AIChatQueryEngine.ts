@@ -25,6 +25,7 @@ import {
 import { CHAT_IMAGE_LIMITS } from "@/config/chatImageLimits";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import { SkillExecutor } from "@/service/SkillExecutor";
+import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
 import { HookDispatcher } from "@/service/hooks/HookDispatcher";
 import { AIChatContextAssembler } from "@/service/AIChatContextAssembler";
 import { AtMentionResolutionService } from "@/service/aiChatAtMentions/AtMentionResolutionService";
@@ -4310,6 +4311,15 @@ export class AIChatQueryEngine {
           ),
           signal: matchedByToolId.abortController.signal,
         }
+      );
+
+      // §10.3: the resumed execution ran exactly ONE pending (toolCallId,
+      // toolName) tuple with skipPermissionCheck — consume the one-shot
+      // registry entry so later calls re-prompt and a persistent grant can
+      // never be recorded afterwards.
+      UntrustedOneShotRegistry.clearOneShotPending(
+        matchedByToolId.conversationId,
+        matchedByToolId.toolName
       );
 
       let toolPayload = normalizeToolResult(toolResult);

@@ -1,0 +1,259 @@
+/**
+ * Centralized untrusted-action gate (technical design §10.2, §12.3). Both the
+ * interactive path (ai-chat-v2-ipc executeTool) and the scheduled path
+ * (AIChatQueryEngineFactory.executeScheduledTool) consult it BEFORE executing
+ * any sink tool. Fails closed: a ledger read failure is treated as high taint.
+ */
+import { createHash } from "crypto";
+import { isSinkTool, isEscalationTool } from "@/config/untrustedToolPolicy";
+import { ArgumentProvenanceService } from "@/service/untrustedContent/ArgumentProvenanceService";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
+import type { SinkAuditEntry } from "@/modules/AIChatTaintModule";
+import type {
+  ConversationTaintLevel,
+  ConversationTaintSnapshot,
+  ProvenanceCheckResult,
+  TaintPermissionPreview,
+  TaintSinkDecisionKind,
+} from "@/entityTypes/untrustedContentTypes";
+import { emptyTaintIndicators } from "@/entityTypes/untrustedContentTypes";
+import { log } from "@/modules/Logger";
+
+export interface TaintLedgerPort {
+  getSnapshot(conversationId: string): Promise<ConversationTaintSnapshot>;
+  recordSinkAudit(entry: SinkAuditEntry): Promise<void>;
+}
+
+export interface UntrustedGateCaps {
+  readonly emailUsed: number;
+  readonly fileUsed: number;
+  readonly emailCap: number;
+  readonly fileCap: number;
+}
+
+export interface UntrustedGateInput {
+  readonly conversationId: string;
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly origin: "interactive" | "scheduled";
+  readonly taskRunId?: number | null;
+  readonly optInValid?: boolean;
+  readonly caps?: UntrustedGateCaps;
+}
+
+export interface UntrustedGateDecision {
+  /** What the caller should do. */
+  readonly action: "normal" | "prompt" | "block" | "pause" | "allow";
+  /** Audit vocabulary (design §8.1). */
+  readonly decisionKind: TaintSinkDecisionKind;
+  readonly oneShotOnly: boolean;
+  readonly provenance?: ProvenanceCheckResult;
+  readonly promptPreview?: TaintPermissionPreview;
+  readonly blockMessage?: string;
+}
+
+const EMAIL_CAP_SINKS = new Set([
+  "send_email_reply",
+  "start_email_send_task",
+  "send_email_forward",
+  "draft_outbound_email_batch",
+]);
+const FILE_CAP_SINKS = new Set(["file_write", "file_edit"]);
+
+function failClosedSnapshot(): ConversationTaintSnapshot {
+  return {
+    taintLevel: "high",
+    sourceCount: 0,
+    injectionWarningCount: 0,
+    sources: [],
+    untrustedIndicators: emptyTaintIndicators(),
+    trustedIndicators: emptyTaintIndicators(),
+    discoveredUrls: [],
+  };
+}
+
+function hashConversationId(conversationId: string): string {
+  return createHash("sha256").update(conversationId).digest("hex").slice(0, 12);
+}
+
+export class UntrustedActionGateService {
+  private readonly ledger: TaintLedgerPort;
+  private readonly provenance = new ArgumentProvenanceService();
+
+  constructor(ledger?: TaintLedgerPort) {
+    this.ledger = ledger ?? new AIChatTaintModule();
+  }
+
+  async evaluate(input: UntrustedGateInput): Promise<UntrustedGateDecision> {
+    let snapshot: ConversationTaintSnapshot;
+    try {
+      snapshot = await this.ledger.getSnapshot(input.conversationId);
+    } catch (error) {
+      log.error(
+        "[untrusted-gate] ledger read failed; failing closed to high taint:",
+        error,
+      );
+      snapshot = failClosedSnapshot();
+    }
+
+    if (!isSinkTool(input.toolName) || snapshot.taintLevel === "none") {
+      return { action: "normal", decisionKind: "allowed_normal", oneShotOnly: false };
+    }
+
+    const provenanceResult = this.provenance.check({
+      toolName: input.toolName,
+      args: input.args,
+      snapshot,
+    });
+    const escalation = isEscalationTool(input.toolName);
+    const sourceOrigins = [
+      ...new Set(snapshot.sources.map((s) => s.origin).filter((o) => o.length > 0)),
+    ];
+    const preview: TaintPermissionPreview = {
+      taintLevel: snapshot.taintLevel,
+      sourceCount: snapshot.sourceCount,
+      sourceOrigins,
+      untrustedArgs: provenanceResult.findings.map((f) => ({
+        argPath: f.argPath,
+        kind: f.kind,
+        value: f.value,
+        sourceOrigins: f.sourceOrigins,
+      })),
+      reason: escalation
+        ? "Escalation tool after external content"
+        : provenanceResult.hasUntrustedOriginArgs
+          ? "Argument provenance check"
+          : "High taint conversation",
+    };
+
+    const audit = (
+      decisionKind: TaintSinkDecisionKind,
+      flags?: readonly string[],
+    ): void => {
+      void this.ledger
+        .recordSinkAudit({
+          conversationId: input.conversationId,
+          taskRunId: input.taskRunId ?? null,
+          toolName: input.toolName,
+          taintLevel: snapshot.taintLevel,
+          decision: decisionKind,
+          sourceOrigins,
+          provenanceFlags: flags ?? null,
+        })
+        .catch((err: unknown) => {
+          log.error("[untrusted-gate] audit write failed:", err);
+        });
+    };
+
+    const emitLog = (decision: string): void => {
+      log.info(
+        `[untrusted-gate] ${JSON.stringify({
+          event: "untrusted_action_gate_decision",
+          conversationIdHash: hashConversationId(input.conversationId),
+          scheduledOrigin: input.origin === "scheduled",
+          toolName: input.toolName,
+          taintLevel: snapshot.taintLevel,
+          decision,
+          provenanceFindingCount: provenanceResult.findings.length,
+          provenanceKinds: [...new Set(provenanceResult.findings.map((f) => f.kind))],
+          optInValid: input.optInValid,
+          sourceHostCount: sourceOrigins.length,
+        })}`,
+      );
+    };
+
+    // Escalation tools are NEVER auto-approved after taint (UCS-17b).
+    if (escalation) {
+      if (input.origin === "interactive") {
+        audit("prompted_interactive", ["escalation_tool"]);
+        emitLog("prompted_interactive");
+        return { action: "prompt", decisionKind: "prompted_interactive", oneShotOnly: true, provenance: provenanceResult, promptPreview: preview };
+      }
+      audit("blocked_escalation", ["escalation_tool"]);
+      emitLog("blocked_escalation");
+      return {
+        action: "pause",
+        decisionKind: "blocked_escalation",
+        oneShotOnly: true,
+        blockMessage: "Escalation tools require explicit confirmation after external content was read.",
+      };
+    }
+
+    // Untrusted-origin arguments (UCS-13): interactive forces a highlighted
+    // one-shot prompt; scheduled blocks even with opt-in.
+    if (provenanceResult.hasUntrustedOriginArgs) {
+      const flags = provenanceResult.findings.map((f) => `${f.argPath}:${f.kind}`);
+      if (input.origin === "interactive") {
+        audit("prompted_interactive", flags);
+        emitLog("prompted_interactive");
+        return { action: "prompt", decisionKind: "prompted_interactive", oneShotOnly: true, provenance: provenanceResult, promptPreview: preview };
+      }
+      audit("blocked_provenance", flags);
+      emitLog("blocked_provenance");
+      return {
+        action: "block",
+        decisionKind: "blocked_provenance",
+        oneShotOnly: true,
+        provenance: provenanceResult,
+        blockMessage:
+          "Blocked: this action used a value that came from external content read in this conversation, not from you or trusted records.",
+      };
+    }
+
+    if (input.origin === "interactive") {
+      if (snapshot.taintLevel === "high") {
+        audit("prompted_interactive");
+        emitLog("prompted_interactive");
+        return {
+          action: "prompt",
+          decisionKind: "prompted_interactive",
+          oneShotOnly: true,
+          provenance: provenanceResult,
+          promptPreview: preview,
+        };
+      }
+      audit("allowed_normal");
+      emitLog("allowed_normal");
+      return { action: "normal", decisionKind: "allowed_normal", oneShotOnly: false };
+    }
+
+    // Scheduled origin: per-run caps (UCS-17c).
+    if (input.caps) {
+      const emailCapHit =
+        EMAIL_CAP_SINKS.has(input.toolName) && input.caps.emailUsed >= input.caps.emailCap;
+      const fileCapHit =
+        FILE_CAP_SINKS.has(input.toolName) && input.caps.fileUsed >= input.caps.fileCap;
+      if (emailCapHit || fileCapHit) {
+        audit("blocked_cap");
+        emitLog("blocked_cap");
+        return {
+          action: "block",
+          decisionKind: "blocked_cap",
+          oneShotOnly: false,
+          blockMessage: "Blocked: the per-run limit for this action type was reached.",
+        };
+      }
+    }
+
+    if (snapshot.taintLevel === "high") {
+      if (input.optInValid === true) {
+        audit("allowed_opt_in");
+        emitLog("allowed_opt_in");
+        return { action: "allow", decisionKind: "allowed_opt_in", oneShotOnly: false };
+      }
+      audit("paused_scheduled");
+      emitLog("paused_scheduled");
+      return {
+        action: "pause",
+        decisionKind: "paused_scheduled",
+        oneShotOnly: true,
+        blockMessage:
+          "Paused: this run read external content; acting on it needs the loop's explicit opt-in or your confirmation.",
+      };
+    }
+
+    audit("allowed_normal");
+    emitLog("allowed_normal");
+    return { action: "allow", decisionKind: "allowed_normal", oneShotOnly: false };
+  }
+}

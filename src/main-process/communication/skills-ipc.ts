@@ -43,6 +43,7 @@ import {
   skillImportInputSchema,
   skillListInstalledInputSchema,
 } from "@/schemas/ipc/skills";
+import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
 
 export function registerSkillsIpcHandlers(): void {
   log.info("Skills IPC handlers registered");
@@ -64,6 +65,18 @@ export function registerSkillsIpcHandlers(): void {
     SKILL_GRANT_PERMISSION,
     skillGrantPermissionInputSchema,
     async (input) => {
+      // §10.3 guard: while a one-shot-only permission is pending for this
+      // tool, a persistent grant must never be recorded — a modified or
+      // buggy renderer call cannot silently persist an always-allow grant.
+      if (
+        input.persistent === true &&
+        UntrustedOneShotRegistry.hasActive(input.skillName)
+      ) {
+        log.warn(
+          `[skills-ipc] rejected persistent grant for "${input.skillName}": one-shot-only permission is pending`,
+        );
+        return { status: false, msg: "one_shot_only" };
+      }
       SkillPermissionService.grantPermission(input.skillName, input.persistent);
       return null;
     },

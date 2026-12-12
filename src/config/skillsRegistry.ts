@@ -1713,7 +1713,9 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       required: ["skill_name", "script_name"],
     },
     tier: "main",
-    requiresConfirmation: false,
+    // §9.2: run_skill_script executes arbitrary skill code — a sink tool.
+    // Under taint (or in normal flow) it must reach the confirmation path.
+    requiresConfirmation: true,
     permissionCategory: "filesystem",
     source: "built-in",
     execute: async (
@@ -2647,8 +2649,9 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     },
     tier: "main",
     // This compatibility tool only redirects to the review card; delivery is
-    // authorized by the renderer approval-token IPC path.
-    requiresConfirmation: false,
+    // authorized by the renderer approval-token IPC path. §9.2 keeps it in
+    // SINK_TOOLS so taint gating and provenance still apply to its callers.
+    requiresConfirmation: true,
     permissionCategory: "automation",
     source: "built-in",
     execute: async (args) => {
