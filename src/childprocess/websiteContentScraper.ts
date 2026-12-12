@@ -24,6 +24,7 @@ import { parseWorkerMessage } from "@/schemas/worker/_shared";
 import { HtmlConversionService } from "@/service/HtmlConversionService";
 import { UrlGuard } from "@/service/UrlGuard";
 import { applySsrfNavigationGuard } from "@/service/PuppeteerSsrfGuard";
+import { buildVisibilityPruneScriptSource } from "@/service/untrustedContent/UntrustedHtmlHygiene";
 
 interface ScrapeWebsiteMessage {
   type: "SCRAPE_WEBSITE";
@@ -37,6 +38,7 @@ interface ScrapeWebsiteResult {
   finalUrl?: string;
   canonicalUrl?: string;
   links?: string[];
+  hiddenElementsRemoved?: number;
 }
 
 interface ScrapeWebsiteResponse {
@@ -47,6 +49,7 @@ interface ScrapeWebsiteResponse {
   finalUrl?: string;
   canonicalUrl?: string;
   links?: string[];
+  hiddenElementsRemoved?: number;
   error?: string;
   stack?: string;
 }
@@ -133,6 +136,27 @@ async function selectMainContentHtml(page: Page): Promise<string> {
       minTextLength: MAIN_CONTENT_MIN_TEXT_LENGTH,
     }
   );
+}
+
+/**
+ * Visibility pruning pass on the live rendered DOM, run BEFORE selecting the
+ * main content root: hidden instruction payloads (`display:none`,
+ * white-on-white, microtext, off-screen, …) must never reach the markdown
+ * conversion (technical design §5.1). Fails closed: an evaluation error
+ * aborts the scrape instead of falling back to unpruned HTML.
+ */
+async function pruneHiddenDom(page: Page): Promise<number> {
+  const prune = buildVisibilityPruneScriptSource();
+  try {
+    const removed = await page.evaluate(prune);
+    return typeof removed === "number" ? removed : 0;
+  } catch (error) {
+    throw new Error(
+      `Hidden-element visibility pruning failed; refusing to convert unpruned HTML: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
 }
 
 /** Read the page's <link rel="canonical"> href, if present. */
@@ -226,12 +250,21 @@ async function scrapeWebsite(url: string): Promise<ScrapeWebsiteResult> {
 
       // Select a likely main-content root before converting so imported
       // documents skip repeated nav/footer/sidebar chrome.
+      // §5.1 — prune hidden instruction payloads from the live DOM first;
+      // a pruning failure aborts the scrape (fail closed).
+      const hiddenElementsRemoved = await pruneHiddenDom(page);
       const htmlContent = await selectMainContentHtml(page);
-      const markdown = htmlConversionService.convertHtmlToMarkdown(htmlContent);
+      const conversion = htmlConversionService.convertHtmlToMarkdownStrict(htmlContent);
+      if (!conversion.ok) {
+        throw new Error(
+          `HTML conversion failed (fail closed): ${conversion.error}`
+        );
+      }
+      const markdown = conversion.markdown;
 
       const links = await extractAnchorLinks(page);
 
-      return { markdown, title, finalUrl, canonicalUrl, links };
+      return { markdown, title, finalUrl, canonicalUrl, links, hiddenElementsRemoved };
     } finally {
       // Always close the page
       await page.close();
@@ -325,6 +358,7 @@ if (parentPort) {
             finalUrl: result.finalUrl,
             canonicalUrl: result.canonicalUrl,
             links: result.links,
+            hiddenElementsRemoved: result.hiddenElementsRemoved,
           };
 
           if (parentPort) {

@@ -53,6 +53,8 @@ export interface WebsitePageScrapeResult {
   readonly markdown: string;
   /** Rendered anchor hrefs, for same-origin crawl discovery. */
   readonly links: readonly string[];
+  /** Hidden-DOM elements pruned by the §5.1 visibility pass. */
+  readonly hiddenElementsRemoved?: number;
 }
 
 interface WorkerScrapeResponse {
@@ -63,6 +65,7 @@ interface WorkerScrapeResponse {
   finalUrl?: string;
   canonicalUrl?: string;
   links?: string[];
+  hiddenElementsRemoved?: number;
   error?: string;
   stack?: string;
 }
@@ -216,6 +219,7 @@ export class WebsiteContentScrapeService {
       title: workerResult.title,
       markdown: workerResult.markdown,
       links: workerResult.links ?? [],
+      hiddenElementsRemoved: workerResult.hiddenElementsRemoved,
     };
   }
 
@@ -226,6 +230,7 @@ export class WebsiteContentScrapeService {
     finalUrl?: string;
     canonicalUrl?: string;
     links?: string[];
+    hiddenElementsRemoved?: number;
   }> {
     const childProcessPath = WebsiteContentScrapeService.getChildProcessPath();
     if (!childProcessPath) {

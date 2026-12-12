@@ -1,6 +1,9 @@
 import TurndownService from "turndown";
 import sanitizeHtml from "sanitize-html";
 import { log } from "@/modules/Logger";
+import { normalizeUntrustedText } from "@/service/untrustedContent/UntrustedTextNormalizer";
+import { sanitizeImageAltTitle } from "@/service/untrustedContent/UntrustedHtmlHygiene";
+import type { NormalizationResult } from "@/service/untrustedContent/UntrustedTextNormalizer";
 
 /**
  * Service for converting HTML content to markdown format
@@ -54,10 +57,40 @@ export class HtmlConversionService {
   }
 
   /**
+   * Convert HTML content to markdown, failing closed (technical design §5.2):
+   * on any conversion error the result is `{ ok: false }` — raw HTML is never
+   * returned to a caller. The Turndown output additionally passes through
+   * `normalizeUntrustedText` so every consumer inherits invisible-Unicode and
+   * fake-delimiter hygiene.
+   */
+  convertHtmlToMarkdownStrict(
+    htmlContent: string,
+  ): { ok: true; markdown: string; stats: NormalizationResult } | { ok: false; error: string } {
+    try {
+      const cleanedHtml = this.sanitizeImgAltTitleAttributes(
+        this.cleanHtmlContent(htmlContent),
+      );
+      const markdown = this.turndownService.turndown(cleanedHtml);
+      const normalized = markdown
+        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ \t]+$/gm, "")
+        .replace(/^\s*\n/gm, "")
+        .trim();
+      const stats = normalizeUntrustedText(normalized);
+      return { ok: true, markdown: stats.text, stats };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log.error("Error converting HTML to markdown (fail closed):", error);
+      return { ok: false, error: message };
+    }
+  }
+
+  /**
    * Convert HTML content to markdown using turndown
    *
    * @param htmlContent - The HTML content to convert
-   * @returns The converted markdown content, or original HTML if conversion fails
+   * @returns The converted markdown content, or "" when conversion fails
+   * (fail closed — never the raw HTML)
    *
    * @example
    * ```typescript
@@ -67,24 +100,8 @@ export class HtmlConversionService {
    * ```
    */
   convertHtmlToMarkdown(htmlContent: string): string {
-    try {
-      // First, clean the HTML content to remove unwanted elements
-      const cleanedHtml = this.cleanHtmlContent(htmlContent);
-
-      // Convert HTML to markdown
-      const markdown = this.turndownService.turndown(cleanedHtml);
-
-      // Clean up extra whitespace and normalize line breaks
-      return markdown
-        .replace(/\n{3,}/g, "\n\n") // Replace multiple newlines with double newlines
-        .replace(/[ \t]+$/gm, "") // Remove trailing whitespace from lines
-        .replace(/^\s*\n/gm, "") // Remove empty lines at start
-        .trim();
-    } catch (error) {
-      log.error("Error converting HTML to markdown:", error);
-      // Fallback: return the original HTML content if conversion fails
-      return htmlContent;
-    }
+    const result = this.convertHtmlToMarkdownStrict(htmlContent);
+    return result.ok ? result.markdown : "";
   }
 
   /**
@@ -182,8 +199,18 @@ export class HtmlConversionService {
 
       return cleaned;
     } catch (error) {
-      log.error("Error cleaning HTML content:", error);
-      return htmlContent;
+      log.error("Error cleaning HTML content (fail closed):", error);
+      return "";
     }
+  }
+
+  /**
+   * Truncates/sanitizes long `alt`/`title` attributes on `img` tags in the
+   * sanitized HTML (hidden instructions are frequently stuffed there).
+   */
+  private sanitizeImgAltTitleAttributes(html: string): string {
+    return html
+      .replace(/alt="([^"]{201,})"/g, (_m, value: string) => `alt="${sanitizeImageAltTitle(value)}"`)
+      .replace(/title="([^"]{201,})"/g, (_m, value: string) => `title="${sanitizeImageAltTitle(value)}"`);
   }
 }
