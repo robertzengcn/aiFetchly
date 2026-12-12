@@ -93,6 +93,20 @@
             <strong :class="{ 'v2-message__tool-running': executionPending }">
               {{ executionPending ? t("aiChatV2.tool_running") || "Running..." : t("aiChatV2.tool_result_title") || "Tool Result" }}
             </strong>
+            <!-- UCS-21: injection warning badge — never blocks reading. -->
+            <v-chip
+              v-if="envelopeMeta?.injection_detected === true"
+              size="x-small"
+              color="warning"
+              variant="tonal"
+              class="ml-2"
+              data-testid="untrusted-injection-badge"
+            >
+              {{
+                t("untrustedContent.injectionBadge") ||
+                "This page contained instructions aimed at AI. They were ignored."
+              }}
+            </v-chip>
             <button
               v-if="batchStopAvailable"
               type="button"
@@ -105,6 +119,20 @@
               {{ t("aiChatV2.generatedImageRefs.stopBatch") || "Stop batch" }}
             </button>
           </div>
+          <!-- UCS-08 §7.3: one-line banner explaining why actions will confirm. -->
+          <v-alert
+            v-if="envelopeMeta?.taint_level === 'high'"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="mb-2"
+            data-testid="untrusted-high-taint-banner"
+          >
+            {{
+              t("untrustedContent.highTaintBanner") ||
+              "External content was loaded into this chat. Actions will ask for confirmation."
+            }}
+          </v-alert>
           <!-- Skill installation progress card (PRD §22.1): one stable card
                per installer tool result instead of raw tool JSON. -->
           <SkillInstallCard
@@ -157,6 +185,24 @@
           </div>
           <div v-if="message.metadata?.summary" class="v2-message__content">
             {{ message.metadata.summary }}
+          </div>
+          <!-- UCS-08: open the viewer-only raw page capture (works with or
+               without a preserved-output card). -->
+          <div v-if="viewerOutputId" class="v2-message__tool-output-actions">
+            <v-btn
+              size="small"
+              variant="text"
+              data-testid="untrusted-view-raw"
+              @click="onToggleRawViewer"
+            >
+              {{ t("untrustedContent.viewRaw") || "View page content" }}
+            </v-btn>
+            <AiChatToolResultViewer
+              v-if="rawViewerOpen && viewerOutputId"
+              :conversation-id="String(message.conversationId)"
+              :output-id="viewerOutputId"
+              @close="rawViewerOpen = false"
+            />
           </div>
           <!--
             Preserved-output state (recoverable large tool results). A storage
@@ -321,6 +367,14 @@
             </template>
           </template>
           <template v-else>{{ displayContent }}</template>
+        </div>
+        <!-- UCS-18: compact per-run safety summary for scheduled loop turns. -->
+        <div
+          v-if="safetyDigest"
+          class="v2-message__safety-digest"
+          data-testid="safety-digest-footer"
+        >
+          {{ safetyDigestLine }}
         </div>
         <!-- Collapsed by default: the summary row shows a one-line preview,
              the full reasoning text expands on click (native <details>
@@ -1114,6 +1168,63 @@ const installSnapshot = computed<InstallSnapshot>(() => {
 // from "the command failed".
 // ---------------------------------------------------------------------------
 const viewerOpen = ref(false);
+// UCS-08: separate open state for the viewer-only raw page capture.
+const rawViewerOpen = ref(false);
+
+interface UntrustedEnvelopeMetaView {
+  readonly content_trust: string;
+  readonly source_origin?: string;
+  readonly taint_level?: "low" | "high";
+  readonly injection_detected?: boolean;
+  readonly injection_category?: string;
+}
+
+/** Envelope metadata block recorded by the untrusted-source tools. */
+const envelopeMeta = computed<UntrustedEnvelopeMetaView | null>(() => {
+  const candidate = props.message.metadata?.envelope;
+  if (!candidate || typeof candidate !== "object") return null;
+  const trust = (candidate as Record<string, unknown>).content_trust;
+  if (trust !== "untrusted_external") return null;
+  return candidate as UntrustedEnvelopeMetaView;
+});
+
+/** Viewer-only raw page id captured during extract/contacts reads. */
+const viewerOutputId = computed<string | null>(() => {
+  const value = props.message.metadata?.viewer_output_id;
+  return typeof value === "string" && value.startsWith("out_") ? value : null;
+});
+
+function onToggleRawViewer(): void {
+  rawViewerOpen.value = !rawViewerOpen.value;
+}
+
+/** UCS-18: compact per-run safety summary on scheduled assistant messages. */
+const safetyDigest = computed<Record<string, unknown> | null>(() => {
+  const value = props.message.metadata?.safetyDigest;
+  if (!value || typeof value !== "object") return null;
+  return value as Record<string, unknown>;
+});
+
+const safetyDigestLine = computed<string>(() => {
+  const digest = safetyDigest.value;
+  if (!digest) return "";
+  const executed =
+    (Number(digest.sinksExecuted && (digest.sinksExecuted as Record<string, unknown>).emailActions) || 0) +
+    (Number(digest.sinksExecuted && (digest.sinksExecuted as Record<string, unknown>).fileWrites) || 0) +
+    (Number(digest.sinksExecuted && (digest.sinksExecuted as Record<string, unknown>).other) || 0);
+  return (
+    t("scheduledLoop.safetySummary", {
+      sources: Number(digest.sourcesRead) || 0,
+      warnings: Number(digest.injectionWarnings) || 0,
+      executed,
+      blocked:
+        Array.isArray(digest.sinksBlocked) || Array.isArray(digest.sinksPaused)
+          ? (Array.isArray(digest.sinksBlocked) ? digest.sinksBlocked.length : 0) +
+            (Array.isArray(digest.sinksPaused) ? digest.sinksPaused.length : 0)
+          : 0,
+    }) || "Safety summary"
+  );
+});
 
 interface PreservedOutputView {
   readonly outputId: string;
