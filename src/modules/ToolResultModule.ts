@@ -66,6 +66,8 @@ export interface ClaimOutputInput {
   readonly originalBytes?: number;
   /** Expected total bytes when known; otherwise grow the reservation. */
   readonly expectedBytes?: number;
+  /** UCS-08: viewer-only raw capture (model retrieval tools refuse). */
+  readonly viewerOnly?: boolean;
 }
 
 /** Outcome of claiming a writing slot. */
@@ -413,6 +415,9 @@ export class ToolResultModule extends BaseModule {
     output.policyVersion = TOOL_RESULT_POLICY_VERSION;
     output.leaseFence = newFence();
     output.leaseExpiresAt = new Date(this.now().getTime() + 15 * 60 * 1000);
+    // UCS-08: viewer-only raw captures are flagged at claim time so the
+    // committed row refuses model-tool retrieval from the start.
+    output.viewer_only = input.viewerOnly === true;
     // The terminal receipt is not published until the file is committed, so a
     // crash between rename and receipt leaves a recoverable pending row rather
     // than an assertion that the result was saved.

@@ -174,4 +174,9 @@ export class AIToolOutputEntity extends AuditableEntity {
     @Order(29)
     @Column("int", { nullable: true })
     recordCount?: number;
+
+    /** UCS-08: raw untrusted page content captured for the user viewer only. */
+    @Order(30)
+    @Column("boolean", { default: false })
+    viewer_only?: boolean;
 }

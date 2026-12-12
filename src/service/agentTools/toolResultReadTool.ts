@@ -109,6 +109,8 @@ export async function handleToolResultRead(
       // Always take the model page budget. Omitting max_tokens used to select
       // the 32 KiB UI page, which then got saved as another output.
       maxTokens: parsed.data.max_tokens ?? TOOL_RESULT_CONFIG.readMaxTokens,
+      // UCS-08: model retrieval tools refuse viewer-only raw captures.
+      caller: "model_tool",
     });
     toolResultMetrics.recordLatency(
       "retrieval.latency_ms",

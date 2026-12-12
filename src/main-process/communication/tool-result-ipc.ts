@@ -283,6 +283,7 @@ async function runRead(
       storageKey: row.storageKey,
       format: (row.outputFormat as "text" | "json" | "jsonl" | "binary") ?? "text",
       capturedBytes: row.capturedBytes,
+      viewerOnly: row.viewer_only === true,
       sourceCompleteness:
         (row.sourceCompleteness as "complete" | "partial" | "unknown") ?? "unknown",
       ...(manifest
@@ -292,6 +293,8 @@ async function runRead(
     cursor: input.cursor,
     // The renderer uses the UI byte budget, which never exceeds the UI cap.
     maxBytes: Math.min(input.page ?? TOOL_RESULT_CONFIG.uiReadMaxBytes, TOOL_RESULT_CONFIG.uiReadMaxBytes),
+    // UCS-08: the renderer viewer may read viewer-only raw pages.
+    caller: "renderer_ui",
   });
   toolResultMetrics.recordLatency(
     "retrieval.latency_ms",
@@ -352,6 +355,8 @@ async function runSearch(
     },
     query: input.query ?? "",
     cursor: input.cursor,
+    // UCS-08: the renderer viewer may search viewer-only raw pages.
+    caller: "renderer_ui",
   });
   toolResultMetrics.recordLatency(
     "retrieval.latency_ms",

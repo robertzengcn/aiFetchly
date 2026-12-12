@@ -57,6 +57,12 @@ export interface RetrievalTarget {
    * and must not be given a fabricated one).
    */
   readonly manifest?: { readonly sha256: string; readonly capturedBytes: number };
+  /**
+   * UCS-08: raw page markdown captured for the USER viewer only. Model tools
+   * (tool_result_read / tool_result_search) refuse such targets so the main
+   * agent cannot bypass quarantined extraction by reading stored raw output.
+   */
+  readonly viewerOnly?: boolean;
 }
 
 /** Trusted identity the authorization layer already validated. */
@@ -66,6 +72,9 @@ export interface RetrievalIdentity {
   readonly agentId?: string;
   readonly turnId: string;
 }
+
+/** Who is asking: the model's retrieval tools, or the renderer's viewer. */
+export type ToolResultCaller = "model_tool" | "renderer_ui";
 
 /** Read outcome, or a bounded reason it could not be produced. */
 export type ReadOutcome =
@@ -275,11 +284,21 @@ export class ToolResultRetrievalService {
     readonly maxTokens?: number;
     /** Renderer page budget in bytes; clamped to the UI maximum. */
     readonly maxBytes?: number;
+    /** UCS-08: who is asking. */
+    readonly caller?: ToolResultCaller;
   }): Promise<ReadOutcome> {
     const config = TOOL_RESULT_CONFIG;
     if (input.target.format === "binary") {
       // Never inline base64. The user can still export the artifact.
       return { ok: false, code: "OUTPUT_FORMAT_UNSUPPORTED" };
+    }
+    if (
+      input.target.viewerOnly === true &&
+      input.caller !== "renderer_ui"
+    ) {
+      // Quarantine: raw untrusted pages are viewer-only. Model tools must
+      // re-read through the quarantined extraction path instead.
+      return { ok: false, code: "viewer_only_restricted" };
     }
 
     let startByte = 0;
@@ -395,10 +414,18 @@ export class ToolResultRetrievalService {
     readonly query: string;
     readonly cursor?: string;
     readonly maxMatches?: number;
+    /** UCS-08: who is asking. */
+    readonly caller?: ToolResultCaller;
   }): Promise<SearchOutcome> {
     const config = TOOL_RESULT_CONFIG;
     if (input.target.format === "binary") {
       return { ok: false, code: "OUTPUT_FORMAT_UNSUPPORTED" };
+    }
+    if (
+      input.target.viewerOnly === true &&
+      input.caller !== "renderer_ui"
+    ) {
+      return { ok: false, code: "viewer_only_restricted" };
     }
     if (input.query.length === 0 || input.query.length > config.searchQueryMaxChars) {
       // Argument-shaped failure, NOT a cursor failure: the model-facing

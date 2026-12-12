@@ -76,6 +76,11 @@ export interface ToolOutcome {
   /** The bulk output body, when the tool produced one. */
   readonly output?: unknown;
   readonly outputFormat?: ToolOutputFormat;
+  /**
+   * UCS-08: raw untrusted page content captured for the user viewer only.
+   * The registry row carries viewer_only=true so model retrieval tools refuse.
+   */
+  readonly viewerOnly?: boolean;
   readonly previewKind?: ToolResultPreviewKind;
   /** Extra artifacts (image descriptors etc.) that are NOT text output. */
   readonly extraOutputs?: readonly unknown[];
@@ -264,6 +269,7 @@ export class ToolResultPreparationService {
       format: outcome.outputFormat ?? "json",
       mediaType: "application/json",
       sourceCompleteness: outcome.sourceCompleteness ?? "complete",
+      viewerOnly: outcome.viewerOnly === true,
     });
 
     if (claim.kind === "rejected" || claim.kind === "conflict") {

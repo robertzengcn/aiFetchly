@@ -152,6 +152,12 @@ export type ToolResultErrorCode =
   | "REQUEST_BODY_TOO_LARGE"
   | "RETRIEVAL_UNSUPPORTED_BY_HOST"
   /**
+   * UCS-08: the target is raw untrusted page content captured for the USER
+   * viewer only. Model retrieval tools (tool_result_read / tool_result_search)
+   * are refused so the agent cannot bypass quarantined extraction.
+   */
+  | "viewer_only_restricted"
+  /**
    * The result was too large to inline but new file capture is disabled, so no
    * artifact was written. The operation itself still succeeded; only its output
    * was not preserved. Reported so the model and the user are told the body is

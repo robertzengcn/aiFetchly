@@ -189,6 +189,7 @@ export function getToolResultContext(
           storageKey: row.storageKey ?? "",
           format: (row.outputFormat as RetrievalTarget["format"]) ?? "text",
           capturedBytes: row.capturedBytes,
+          viewerOnly: row.viewer_only === true,
           sourceCompleteness:
             (row.sourceCompleteness as RetrievalTarget["sourceCompleteness"]) ??
             "unknown",

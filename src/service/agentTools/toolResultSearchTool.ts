@@ -127,6 +127,8 @@ export async function handleToolResultSearch(
       query: parsed.data.query,
       cursor: parsed.data.cursor,
       maxMatches: parsed.data.max_matches,
+      // UCS-08: model retrieval tools refuse viewer-only raw captures.
+      caller: "model_tool",
     });
     toolResultMetrics.recordLatency(
       "retrieval.latency_ms",
