@@ -14,6 +14,7 @@ import { AIChatArchiveAppendCoupler } from "@/service/AIChatArchiveAppendCoupler
 import { AIChatArchiveStateModel } from "@/model/AIChatArchiveState.model";
 import { AIChatCompactionModule } from "@/modules/AIChatCompactionModule";
 import { ToolResultModule } from "@/modules/ToolResultModule";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import { RecoverableHistoryError } from "@/entityTypes/aiChatArchiveTypes";
 import type {
   ChatV2ConversationSummary,
@@ -568,6 +569,13 @@ export class AIChatV2Module extends BaseModule {
         "[ai-chat-v2] clearConversation: plugin artifact clear failed:",
         err
       );
+    }
+    // UCS-11: the taint ledger and its audit rows are deleted with the
+    // conversation. Best-effort like the other conversation-scoped cleanups.
+    try {
+      await new AIChatTaintModule().deleteForConversation(conversationId);
+    } catch (err) {
+      log.error("[ai-chat-v2] clearConversation: taint ledger clear failed:", err);
     }
     return deleted;
   }

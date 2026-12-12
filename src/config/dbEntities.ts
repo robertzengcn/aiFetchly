@@ -97,6 +97,8 @@ import { GoogleMapsSearchRecordEntity } from "@/entity/GoogleMapsSearchRecord.en
 import { YandexMapsSearchRecordEntity } from "@/entity/YandexMapsSearchRecord.entity";
 import { AiMessageTaskEntity } from "@/entity/AiMessageTask.entity";
 import { AiMessageTaskRunEntity } from "@/entity/AiMessageTaskRun.entity";
+import { AIChatTaintLedgerEntity } from "@/entity/AIChatTaintLedger.entity";
+import { AIChatTaintAuditEntity } from "@/entity/AIChatTaintAudit.entity";
 import { ConversationToolStateEntity } from "@/entity/ConversationToolState.entity";
 import { EmailReceivedMessageEntity } from "@/entity/EmailReceivedMessage.entity";
 import { EmailReplyDraftEntity } from "@/entity/EmailReplyDraft.entity";
@@ -209,6 +211,8 @@ export const DB_ENTITIES = [
   YandexMapsSearchRecordEntity,
   AiMessageTaskEntity,
   AiMessageTaskRunEntity,
+  AIChatTaintLedgerEntity,
+  AIChatTaintAuditEntity,
   ConversationToolStateEntity,
   EmailReceivedMessageEntity,
   EmailReplyDraftEntity,
