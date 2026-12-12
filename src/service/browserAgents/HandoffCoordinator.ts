@@ -48,16 +48,17 @@ const HANDOFF_DEAD_STATES: ReadonlySet<ManagedBrowserSessionState> = new Set(
   ["stopping", "stopped", "failed"]
 );
 
-function nowValue(): number {
-  return Date.now();
-}
-
 export async function awaitUserResolution(
   input: AwaitUserResolutionInput
 ): Promise<HandoffResolution> {
   const browserModule = getDefaultManagedBrowserModule();
   const control = getDefaultAgentTaskControlService();
   const pollIntervalMs = input.pollIntervalMs ?? 1_000;
+  const initialStatus = browserModule.getStatus(input.sessionId);
+  const existingReason = initialStatus?.state === "handoff"
+    ? initialStatus.handoffReason
+    : null;
+  const reason = existingReason ?? input.reason;
 
   const setUserWait = (waiting: boolean): void => {
     if (!input.jobId) {
@@ -68,54 +69,35 @@ export async function awaitUserResolution(
         getDefaultToolJobRegistry().setUserWait(
           input.jobId as string,
           waiting,
-          waiting ? input.reason : null
+          waiting ? reason : null
         );
       }
     );
   };
 
-  // Begin the handoff window using the EXISTING module policy (10-minute
-  // default, extendable to 60) and mark the task waiting_for_user.
-  let handoffOpened = false;
-  try {
-    await browserModule.requestHandoff(input.sessionId, input.reason);
-    handoffOpened = true;
-  } catch {
-    // F06: a FAILED handoff request must not become a hanging wait or a
-    // false success — the dialog never opened; report the wait as expired.
-    control.endIntervention(input.taskId);
-    return "expired";
+  // Sign-in and the worker can open the handoff before the agent waits.
+  // Keep that window and its reason so the user can finish the same step.
+  if (existingReason == null) {
+    try {
+      await browserModule.requestHandoff(input.sessionId, reason);
+    } catch {
+      control.endIntervention(input.taskId);
+      return "expired";
+    }
   }
-  control.beginIntervention(input.taskId, input.reason);
+  control.beginIntervention(input.taskId, reason);
   setUserWait(true);
-  void handoffOpened;
 
-  const onAbort = (): void => {
-    /* handled by the poll loop */
-  };
-  input.signal?.addEventListener("abort", onAbort, { once: true });
-
-  let resolution: HandoffResolution = "expired";
-  try {
+  const pollHandoffWindow = async (): Promise<HandoffResolution> => {
     for (;;) {
       if (input.signal?.aborted) {
-        resolution = "cancelled";
         return "cancelled";
       }
       const status = browserModule.getStatus(input.sessionId);
-      if (!status) {
-        // Handoff expiry stops the session (existing scheduleHandoffExpiry).
-        return "expired";
-      }
-      if (HANDOFF_DEAD_STATES.has(status.state)) {
-        // F06: a stopping/stopped/failed session can never resolve — the
-        // caller must not treat it as a user success.
+      if (!status || HANDOFF_DEAD_STATES.has(status.state)) {
         return "expired";
       }
       if (!HANDOFF_WAITING_STATES.has(status.state)) {
-        // The user verified/resumed through the dialog and the session is
-        // operable again (ready/running/login_required/challenge states).
-        resolution = "resolved";
         return "resolved";
       }
       // G05/C-FR-09: the 60-minute pause cap must NOT shorten an extended
@@ -124,14 +106,19 @@ export async function awaitUserResolution(
       const windowExpiry = status.handoffExpiresAtEpochMs ?? null;
       if (
         windowExpiry === null ||
-        nowValue() < windowExpiry - 1_000
+        Date.now() < windowExpiry - 1_000
       ) {
         control.enforcePauseCap(input.taskId, 60 * 60_000 + 60 * 60_000);
       }
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
+  };
+
+  let resolution: HandoffResolution = "expired";
+  try {
+    resolution = await pollHandoffWindow();
+    return resolution;
   } finally {
-    input.signal?.removeEventListener("abort", onAbort);
     control.endIntervention(input.taskId);
     setUserWait(false);
     // B12/C-FR-02: the control gate is reopened ONLY on a USER RESOLUTION.

@@ -10,16 +10,15 @@ import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
  */
 
 const requestHandoff = vi.fn();
-const statuses = new Map<
-  string,
-  { state: string; handoffReason: string | null }
->();
+type HandoffStatus = { state: string; handoffReason: string | null };
+const statuses = new Map<string, HandoffStatus>();
+const browserModule = {
+  requestHandoff,
+  getStatus: (sessionId: string): HandoffStatus | null => statuses.get(sessionId) ?? null,
+};
 
 vi.mock("@/modules/ManagedBrowserModule", () => ({
-  getDefaultManagedBrowserModule: () => ({
-    requestHandoff,
-    getStatus: (sessionId: string) => statuses.get(sessionId) ?? null,
-  }),
+  getDefaultManagedBrowserModule: (): typeof browserModule => browserModule,
 }));
 
 // The coordinator resolves the DEFAULT control service singleton; isolate
@@ -79,6 +78,28 @@ describe("awaitUserResolution (F06)", () => {
     expect(resolution).toBe("resolved");
     // The gate was reopened even without an explicit BROWSER_TASK_RESUME.
     expect(control.getState("f06-res")).toBe("running");
+  });
+
+  it("waits for an existing CAPTCHA handoff without reopening it", async (): Promise<void> => {
+    requestHandoff.mockResolvedValue({});
+    const sessionId = "mb_captcha";
+    const taskId = "f06-existing-captcha";
+    statuses.set(sessionId, { state: "handoff", handoffReason: "captcha_sensitive_flow" });
+    const control = getDefaultAgentTaskControlService();
+    control.register(taskId, "conv-1");
+
+    const resolution = awaitUserResolution({
+      sessionId,
+      reason: "user_requested",
+      taskId,
+      pollIntervalMs: 1,
+    });
+    await vi.waitFor((): void => {
+      expect(control.getState(taskId)).toBe("waiting_for_user");
+    });
+    statuses.set(sessionId, { state: "ready", handoffReason: null });
+    expect(await resolution).toBe("resolved");
+    expect(requestHandoff).not.toHaveBeenCalled();
   });
 
   it("reports expired when the session stops inside the window", async () => {

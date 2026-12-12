@@ -4517,7 +4517,7 @@ export default {
         login_required: "La contraseña guardada fue rechazada — el sitio pide un inicio de sesión. Escríbala usted mismo en la ventana del navegador.",
         challenge_2fa: "El sitio pidió un código de verificación (2FA) — escríbalo en la ventana del navegador.",
         login_expired: "La sesión guardada ha caducado.",
-        captcha_sensitive_flow: "Este paso necesita confirmación humana.",
+        captcha_sensitive_flow: "Completa la verificación del sitio en el navegador y envía el formulario si se te solicita.",
         mfa_prompt: "El sitio solicitó autenticación multifactor.",
         passkey_prompt: "El sitio solicitó una clave de acceso.",
         password_field: "Un campo de contraseña debe completarlo tú.",

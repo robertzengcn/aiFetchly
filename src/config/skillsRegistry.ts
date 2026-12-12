@@ -5850,16 +5850,18 @@ function managedBrowserToolEntries(): SkillDefinition[] {
       name: "browser_sign_in",
       description:
         "Sign in to the CURRENT site, or create an account there (PRD A-FR-01/A-FR-12). " +
-        "Call this at a login wall or when the user asks to create/register an account. " +
+        "Open the intended sign-in or registration form before calling. " +
         "Use intent \"register\" to create an account. You may pass account_id (from " +
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
         "browser_evaluate_script. If no saved account exists, or intent is register, the " +
-        "app shows a chat card for email and password and fills the form itself. A " +
-        "visible password field is not a captcha: if the session was handed off for " +
-        "captcha_sensitive_flow on a login or signup page, call this tool anyway. If the " +
+        "app shows a chat card for email and password and fills the form itself. Use " +
+        "this tool for the initial attempt when the browser is paused at a password field. If the " +
         "site is not registered, call browser_site_upsert with the homepage URL first, " +
-        "then call this again. Do not refuse account creation: the card is the confirmation.",
+        "then call this again. If the result is form_not_found, open the correct form first. " +
+        "If the result is captcha_in_form, the app already filled the form. Use " +
+        "browser_request_handoff with reason captcha to wait for the user to verify in the browser. " +
+        "Do not ask for credentials again. The card confirms account creation.",
       parameters: {
         type: "object",
         properties: {

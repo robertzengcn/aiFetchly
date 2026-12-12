@@ -4501,7 +4501,7 @@ export default {
         login_required: "Le mot de passe enregistré a été refusé — le site demande une connexion. Saisissez-le vous-même dans la fenêtre du navigateur.",
         challenge_2fa: "Le site a demandé un code de vérification (2FA) — saisissez-le dans la fenêtre du navigateur.",
         login_expired: "La session enregistrée a expiré.",
-        captcha_sensitive_flow: "Cette étape exige une confirmation humaine.",
+        captcha_sensitive_flow: "Effectuez la vérification du site dans le navigateur, puis envoyez le formulaire si le site vous le demande.",
         mfa_prompt: "Le site a demandé l'authentification à deux facteurs.",
         passkey_prompt: "Le site a demandé une clé d'accès.",
         password_field: "Un champ de mot de passe doit être rempli par vous.",

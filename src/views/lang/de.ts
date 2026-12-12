@@ -4519,7 +4519,7 @@ export default {
         challenge_2fa: "Die Seite hat einen Bestätigungscode (2FA) verlangt — geben Sie ihn im Browserfenster ein.",
         login_expired: "Die gespeicherte Anmeldung ist abgelaufen.",
         captcha_sensitive_flow:
-          "Dieser Schritt braucht eine menschliche Bestätigung.",
+          "Schließen Sie die Überprüfung der Website im Browser ab und senden Sie das Formular, wenn Sie dazu aufgefordert werden.",
         mfa_prompt: "Die Seite hat eine Mehrfaktor-Authentifizierung verlangt.",
         passkey_prompt: "Die Seite hat einen Passkey verlangt.",
         password_field: "Ein Passwortfeld muss von Ihnen ausgefüllt werden.",

@@ -23,20 +23,24 @@ const requestHandoffMock = vi.hoisted(() =>
   vi.fn().mockResolvedValue({})
 );
 
+const observation = {
+  observationId: "obs-live",
+  pageRevision: 1,
+  url: "https://www.example.test/login",
+  origin: "https://www.example.test",
+  title: "Example",
+  state: "ready",
+  elements: [],
+  visibleText: "",
+  notices: [{ code: "sensitive_field_visible" }],
+  truncated: false,
+};
+const observeMock = vi.fn().mockResolvedValue(observation);
+
 vi.mock("@/modules/ManagedBrowserModule", () => ({
   getDefaultManagedBrowserModule: () => ({
-    observe: vi.fn().mockResolvedValue({
-      observationId: "obs-live",
-      pageRevision: 1,
-      url: "https://www.example.test/login",
-      origin: "https://www.example.test",
-      title: "Example",
-      state: "ready",
-      elements: [],
-      visibleText: "",
-      notices: [],
-      truncated: false,
-    }),
+    observe: (...args: unknown[]): ReturnType<typeof observeMock> =>
+      observeMock(...args),
     getStatus: () => ({
       sessionId: "mb_signin0001",
       accountId: 0,
@@ -259,6 +263,38 @@ describe("account creation card", () => {
     fakeAccounts.length = 0;
   });
 
+  it("returns form_not_found before asking for credentials on a signup entry page", async (): Promise<void> => {
+    const conversationId = "conv-signup-entry";
+    const registry = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const cardPosted = new Promise<"card_posted">((resolve) => {
+      registry.setSink(() => resolve("card_posted"));
+    });
+    observeMock.mockResolvedValueOnce({
+      ...observation,
+      url: "https://www.example.test/enter",
+      notices: [{ code: "untrusted_content" }],
+    });
+
+    const controller = new AbortController();
+    const signIn = service.signIn({
+      sessionId: "mb_signupentry",
+      conversationId,
+      intent: "register",
+      signal: controller.signal,
+    });
+    try {
+      expect(await Promise.race([signIn, cardPosted])).toMatchObject({
+        status: "failed",
+        reasonCode: "form_not_found",
+      });
+    } finally {
+      controller.abort();
+      await signIn;
+      registry.setSink(() => undefined);
+    }
+  });
+
   it("asks for email and password on a register card, then fills the signup form", async (): Promise<void> => {
     const reg = getCredentialCardWaitRegistry();
     const service = new BrowserCredentialLoginService();
@@ -374,7 +410,7 @@ describe("account creation card", () => {
     fillLoginFormMock.mockResolvedValueOnce({
       outcome: "unknown",
       reasonCode: "captcha_in_form",
-      filledFieldStamps: [],
+      filledFieldStamps: ["username", "password"],
       recipe: null,
     });
     savedCredentials.length = 0;
@@ -402,9 +438,7 @@ describe("account creation card", () => {
         cancelled: false,
       });
     const result = await pendingPromise;
-    // The widget blocks the submit BEFORE the credential was typed — the
-    // dialog must name the CAPTCHA, not "the saved password was rejected",
-    // and the credential must not start a cooldown.
+    // The widget blocks submission, so the credential has yet to be verified.
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("captcha_in_form");
     expect(requestHandoffMock).toHaveBeenCalledWith(

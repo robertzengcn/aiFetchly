@@ -137,15 +137,15 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
     });
   });
 
-  // R-CAPTCHA-01: an unsolved human-verification widget inside the form
-  // must refuse BEFORE anything is typed (never a misleading
-  // "wrong password" handoff after a doomed submit).
-  test("refuses an unsolved captcha widget before typing", async ({ page }) => {
-    await page.goto(`${BASE}/login`);
+  test("prefills the signup form and leaves human verification to the user", async ({ page }) => {
+    await page.goto(`${BASE}/signup`);
+    const { count: countBefore } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
     // Inject a Turnstile-shaped widget with an EMPTY response token into
     // the login form (the same markup the production pages ship).
     await page.evaluate(() => {
-      const form = document.getElementById("login") as HTMLFormElement;
+      const form = document.getElementById("new_user") as HTMLFormElement;
       const widget = document.createElement("div");
       widget.className = "cf-turnstile";
       const token = document.createElement("input");
@@ -156,27 +156,27 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
     });
 
     const fillResult = (await page.evaluate(fillLoginPageFunction, {
-      mode: "login" as const,
+      mode: "register" as const,
       allowedDomainSuffixes: ["localhost"],
-      username: "e2e-user@example.test",
+      username: "e2e-user",
+      email: "e2e-user@example.test",
       password: SENTINEL,
       submitVia: "form" as const,
     })) as { ok: boolean; reasonCode?: string | null };
     expect(fillResult.ok).toBe(false);
     expect(fillResult.reasonCode).toBe("captcha_in_form");
 
-    // Nothing was typed into the credential fields and nothing was
-    // submitted (the count delta, not the last payload — earlier tests
-    // in the suite legitimately submitted the login form).
-    await expect(page.locator('input[name="password"]')).toHaveValue("");
-    const countBefore = (
-      await (await page.request.get(`${BASE}/__e2e__/submit-count`)).json()
-    ) as { count: number };
-    await page.waitForTimeout(300);
-    const countAfter = (
-      await (await page.request.get(`${BASE}/__e2e__/submit-count`)).json()
-    ) as { count: number };
-    expect(countAfter.count).toBe(countBefore.count);
+    await expect(page.locator('input[name="user[username]"]')).toHaveValue("e2e-user");
+    await expect(page.locator('input[name="user[email]"]')).toHaveValue("e2e-user@example.test");
+    const password = page.locator('input[name="user[password]"]');
+    await expect(password).toHaveValue(SENTINEL);
+    await expect(password).toHaveAttribute("data-mb-cred", "1");
+    await expect(page.locator('input[name="user[password_confirmation]"]')).toHaveValue(SENTINEL);
+    await expect(page.locator('input[name="cf-turnstile-response"]')).toHaveValue("");
+    const { count: countAfter } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
+    expect(countAfter).toBe(countBefore);
   });
 
   // F23 (documented boundary): the cooldown is enforced by

@@ -55,6 +55,7 @@ const i18n = createI18n({
           close: "Close",
           reasons: {
             login_required: "The site requires a login to continue.",
+            captcha_sensitive_flow: "Complete the site's verification in the browser.",
             user_requested: "You asked to take over this step.",
           },
         },
@@ -130,6 +131,14 @@ describe("ManagedBrowserHandoffDialog", () => {
     expect(
       wrapper.find("[data-testid='mb-handoff-countdown']").exists()
     ).toBe(false);
+  });
+
+  it("shows verification instructions during the CAPTCHA handoff", (): void => {
+    const wrapper = mountDialog({
+      status: status({ handoffReason: "captcha_sensitive_flow" }),
+    });
+    expect(wrapper.text()).toContain("Complete the site's verification in the browser.");
+    expect(wrapper.text()).not.toContain("Log in in the opened browser window.");
   });
 
   it("emits verify / extend / cancel from the receipt actions", async () => {

@@ -558,26 +558,6 @@ export function fillLoginPageFunction(input: {
     return { ok: false, reasonCode: "password_field_unsafe" };
   }
 
-  // R-CAPTCHA-01: an UNSOLVED human-verification widget inside THIS form
-  // means the submit can only be rejected server-side. Typing the
-  // credential into an unsubmitable form both wastes the attempt and
-  // mislabels the outcome ("wrong password" for a captcha rejection).
-  // Refuse BEFORE anything is typed; the widget's response token counts
-  // as solved (invisible/managed flows fill it programmatically).
-  const captchaWidgetInForm = ((): boolean => {
-    const widget = chosen.form.querySelector(
-      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
-    );
-    if (!widget) return false;
-    const token = chosen.form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-      'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
-    );
-    return !(token && token.value.length > 0);
-  })();
-  if (captchaWidgetInForm) {
-    return { ok: false, reasonCode: "captcha_in_form" };
-  }
-
   // T04: per-input length snapshot (NOT a sum) — prefilled usernames and
   // equal-and-opposite foreign changes are both detected.
   const allInputs = snapshotInputs();
@@ -826,6 +806,23 @@ export function fillLoginPageFunction(input: {
   pw.setAttribute("data-mb-cred", "1");
   for (const extra of extraPasswordInputs) {
     extra.setAttribute("data-mb-cred", "1");
+  }
+
+  // Keep the verified fields filled and masked while the user completes
+  // the site's own CAPTCHA. A response already issued by the site allows
+  // the normal submission path.
+  const hasUnsolvedCaptcha = (): boolean => {
+    const widget = chosen.form.querySelector(
+      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
+    );
+    if (!widget) return false;
+    const response = chosen.form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
+    );
+    return !response?.value;
+  };
+  if (hasUnsolvedCaptcha()) {
+    return { ok: false, reasonCode: "captcha_in_form", stamps };
   }
 
   // --- Submit through the password field's own form (A-FR-18) ----------------

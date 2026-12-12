@@ -539,13 +539,16 @@ export class BrowserCredentialLoginService {
     // A-FR-02: site identity comes from the LIVE page URL, never the LLM.
     // Refresh the observation first so the origin reflects the page NOW,
     // not a stale snapshot from before a redirect.
-    await browserModule.observe(input.sessionId).catch(() => undefined);
+    const observation = await browserModule.observe(input.sessionId).catch(() => undefined);
     const refreshed = browserModule.getStatus(input.sessionId);
     const origin = refreshed?.currentOrigin ?? status.currentOrigin;
     if (!origin || !origin.startsWith("https://")) {
       return { status: "failed", reasonCode: "insecure_page" };
     }
-    const prepared = await this.prepareSignInSite(input, origin);
+    const hasVisibleCredentialField = observation?.notices.some(
+      (notice) => notice.code === "sensitive_field_visible"
+    ) ?? false;
+    const prepared = await this.prepareSignInSite(input, origin, hasVisibleCredentialField);
     if ("result" in prepared) {
       return prepared.result;
     }
@@ -763,8 +766,14 @@ export class BrowserCredentialLoginService {
    */
   private async prepareSignInSite(
     input: BrowserSignInInput,
-    origin: string
+    origin: string,
+    hasVisibleCredentialField: boolean
   ): Promise<{ site: SiteMatch } | { result: BrowserSignInResult }> {
+    // Registration starts at the credential form. Entry pages may only
+    // offer links to the site's sign-in methods.
+    if (input.intent === "register" && !hasVisibleCredentialField) {
+      return { result: { status: "failed", reasonCode: "form_not_found" } };
+    }
     const siteModule = getDefaultBrowserSiteModule();
     let site: SiteMatch | null = await siteModule.matchByUrl(origin);
     if (!site && input.intent === "register") {
@@ -1243,9 +1252,8 @@ export class BrowserCredentialLoginService {
    * A-FR-10: which fill outcomes start the attempt cooldown. form_not_found
    * (the site's layout defeated us, not the credential), the challenge
    * handoff (2FA/CAPTCHA is not a credential failure), and an unsolved
-   * human-verification widget in the form (the submit was refused BEFORE
-   * the credential was typed — the credential was never tested, so
-   * marking it would poison an honest value) never start one.
+   * human-verification widget in the form (the credentials were filled
+   * and the form is still waiting for submission) never start one.
    */
   private static readonly SKIP_COOLDOWN_REASONS = new Set([
     "form_not_found",
@@ -1492,9 +1500,8 @@ export class BrowserCredentialLoginService {
       // NOT for reasons that must never start a cooldown: form_not_found
       // (the site's layout defeated us, not the credential), the
       // challenge handoff (2FA/CAPTCHA is not a credential failure), and
-      // an unsolved human-verification widget in the form (the submit
-      // was refused BEFORE the credential was typed — the credential was
-      // never tested, so marking it would poison an honest value).
+      // an unsolved human-verification widget in the form (the site has
+      // yet to receive and check the credentials).
       const failureReason = result.reasonCode ?? result.outcome;
       const startsCooldown = this.fillOutcomeStartsCooldown(result);
       if (credential.accountId !== null && startsCooldown) {

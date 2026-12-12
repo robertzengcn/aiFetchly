@@ -4271,7 +4271,7 @@ export default {
         login_required: "保存的密码被拒绝——网站要求登录。请在浏览器窗口中自行输入。",
         challenge_2fa: "网站要求验证码（2FA）——请在浏览器窗口中输入。",
         login_expired: "已保存的登录会话已过期。",
-        captcha_sensitive_flow: "此步骤需要人工确认。",
+        captcha_sensitive_flow: "请在浏览器中完成网站验证，并在网站提示时提交表单。",
         mfa_prompt: "站点要求多因素认证。",
         passkey_prompt: "站点要求使用通行密钥。",
         password_field: "密码输入框需要由您填写。",

@@ -4496,7 +4496,7 @@ export default {
         login_required: "The saved password was rejected — the site is asking for a login. Type it yourself in the browser window.",
         challenge_2fa: "The site asked for a verification code (2FA) — enter it in the browser window.",
         login_expired: "The saved login session has expired.",
-        captcha_sensitive_flow: "This step needs a human confirmation.",
+        captcha_sensitive_flow: "Complete the site's verification in the browser, then submit the form if prompted.",
         mfa_prompt: "The site asked for multi-factor authentication.",
         passkey_prompt: "The site asked for a passkey.",
         password_field: "A password field needs to be filled by you.",
