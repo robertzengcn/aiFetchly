@@ -64,13 +64,15 @@
       Security: artifact HTML renders ONLY in this sandboxed iframe.
       sandbox="" disables scripts, forms, popups, same-origin, and top
       navigation. NEVER add allow-same-origin, NEVER use v-html for content.
-      referrerpolicy=no-referrer blocks referrer leakage.
+      referrerpolicy=no-referrer blocks referrer leakage. The srcdoc carries a
+      frame-local strict CSP (UCS-20) so injected markup cannot exfiltrate
+      data via remote images/links/CSS even inside the sandbox.
     -->
     <iframe
       class="ai-artifact-workspace__frame"
       sandbox=""
       referrerpolicy="no-referrer"
-      :srcdoc="artifact.content"
+      :srcdoc="cspWrappedContent"
     />
   </section>
 </template>
@@ -83,6 +85,7 @@ import AIContentReportButton from "@/views/components/aiContentReport/AIContentR
 import AIContentReportDialog from "@/views/components/aiContentReport/AIContentReportDialog.vue";
 import { buildArtifactDescriptor } from "@/views/components/aiContentReport/reportableOutput";
 import { AIFETCHLY_PRIVACY_POLICY_URL } from "@/config/appInfo";
+import { wrapArtifactSrcdocWithCsp } from "@/service/untrustedContent/wrapArtifactSrcdocWithCsp";
 
 const props = defineProps<{
   artifact: AIArtifactRecord;
@@ -101,6 +104,11 @@ const reportDialogOpen = ref(false);
 const reportSubmitted = ref(false);
 const reportDescriptor = computed(() =>
   buildArtifactDescriptor(props.artifact)
+);
+// UCS-20: the frame-local strict CSP meta is injected into the srcdoc so the
+// sandboxed artifact frame can never make outbound requests.
+const cspWrappedContent = computed(() =>
+  wrapArtifactSrcdocWithCsp(props.artifact.content)
 );
 </script>
 

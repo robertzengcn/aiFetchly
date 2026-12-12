@@ -1,5 +1,11 @@
 import { SearchModule } from "@/modules/SearchModule";
 import { log } from "@/modules/Logger";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
+import {
+  UntrustedUrlGuard,
+  turnHostTracker,
+  userNamedHostsFromSnapshot,
+} from "@/service/untrustedContent/UntrustedUrlGuard";
 import { SearchTaskStatus } from "@/model/SearchTask.model";
 import { TaskStatus } from "@/entityTypes/commonType";
 import { ToolExecutionService } from "@/service/ToolExecutionService";
@@ -372,7 +378,7 @@ export class ToolExecutor {
         return await this.executeWebsiteDirectAnalysis(toolParams);
 
       case "read_url_content":
-        return await this.executeReadUrlContent(toolParams);
+        return await this.executeReadUrlContent(toolParams, conversationId);
 
       case "generate_keywords":
         return await this.executeGenerateKeywords(toolParams);
@@ -1245,9 +1251,12 @@ export class ToolExecutor {
 
   /**
    * Execute read_url_content: fetch page by URL and return markdown.
+   * §11.1: after conversation taint, URLs must be grounded and must not
+   * smuggle data through long/high-entropy/base64 query strings.
    */
   private static async executeReadUrlContent(
-    toolParams: Record<string, unknown>
+    toolParams: Record<string, unknown>,
+    conversationId?: string
   ): Promise<Record<string, unknown>> {
     const url = typeof toolParams.url === "string" ? toolParams.url.trim() : "";
     if (!url) {
@@ -1264,6 +1273,40 @@ export class ToolExecutor {
       };
     }
 
+    if (conversationId) {
+      try {
+        const snapshot = await new AIChatTaintModule().getSnapshot(conversationId);
+        const guard = new UntrustedUrlGuard();
+        const decision = guard.check({
+          url,
+          snapshot,
+          turnHosts: turnHostTracker.getHosts(conversationId),
+          userNamedHosts: userNamedHostsFromSnapshot(snapshot),
+        });
+        if (!decision.ok) {
+          log.info(
+            `[untrusted-url-guard] ${JSON.stringify({
+              event: "untrusted_url_guard_blocked",
+              targetHost: new URL(url).hostname,
+              reason: decision.reason,
+            })}`
+          );
+          return {
+            success: false,
+            error: "url_not_grounded_after_taint",
+            message: decision.message,
+          };
+        }
+      } catch (error) {
+        // Ledger read failure must not break basic reads; log and proceed.
+        // (Fail-closed enforcement applies to sinks, not to reads.)
+        log.warn(
+          "[untrusted-url-guard] taint snapshot unavailable; skipping URL provenance check:",
+          error
+        );
+      }
+    }
+
     let maxLength: number | undefined;
     if (typeof toolParams.max_length === "number") {
       const clamped = Math.max(1000, Math.min(200_000, toolParams.max_length));
@@ -1276,6 +1319,14 @@ export class ToolExecutor {
           url,
           maxLength !== undefined ? { maxLength } : undefined
         );
+
+      if (conversationId) {
+        try {
+          turnHostTracker.recordFetch(conversationId, new URL(url).hostname);
+        } catch {
+          // never fail the fetch over tracker bookkeeping
+        }
+      }
 
       return {
         success: true,
