@@ -84,6 +84,14 @@ export interface CreateAiMessageTaskRequest {
   readonly maxContinueCalls?: number;
   /** Absolute folder the scheduled AI message may read and write. */
   readonly workspacePath?: string | null;
+  /**
+   * UCS-15/16: UI-only typed opt-in. Validated (phrase + sink list) and the
+   * binding hash computed main-process-side; AI tools can never supply it.
+   */
+  readonly untrustedSinkOptIn?: {
+    readonly confirmedPhrase: string;
+    readonly sinkTools: readonly string[];
+  } | null;
 }
 
 /** Update-task request payload from the frontend. */
@@ -103,6 +111,15 @@ export interface UpdateAiMessageTaskRequest {
   readonly status?: AiMessageTaskStatus;
   /** Absolute folder, or null to clear the scheduled workspace. */
   readonly workspacePath?: string | null;
+  /** UCS-15/16: fresh UI-only opt-in (validated); see CreateAiMessageTaskRequest. */
+  readonly untrustedSinkOptIn?: {
+    readonly confirmedPhrase: string;
+    readonly sinkTools: readonly string[];
+  } | null;
+}
+
+export interface UpdateAiMessageTaskResult {
+  readonly optInCleared: boolean;
 }
 
 /** Summary of a schedulable built-in tool for the UI catalog. */

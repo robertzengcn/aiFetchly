@@ -82,6 +82,7 @@ export class AiMessageTaskModel extends BaseDb {
     entity.max_continue_calls = input.maxContinueCalls;
     entity.status = "active";
     entity.source_type = input.sourceType;
+    entity.untrusted_sink_opt_in_json = input.untrustedSinkOptInJson ?? null;
     const saved = await this.repository.save(entity);
     return saved.id;
   }

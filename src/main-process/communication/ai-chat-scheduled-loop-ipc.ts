@@ -66,6 +66,13 @@ const createSchema = z.object({
   allowSkills: z.boolean().optional(),
   allowMcp: z.boolean().optional(),
   allowSubagents: z.boolean().optional(),
+  untrustedSinkOptIn: z
+    .object({
+      confirmedPhrase: z.string().min(1).max(32),
+      sinkTools: z.array(z.string().min(1)).max(50),
+    })
+    .nullable()
+    .optional(),
 });
 
 const conversationSchema = z.object({

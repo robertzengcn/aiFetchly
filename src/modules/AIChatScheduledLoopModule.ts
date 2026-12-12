@@ -7,6 +7,10 @@ import { AiMessageTaskRunModel } from "@/model/AiMessageTaskRun.model";
 import { ScheduledLoopRunRegistry } from "@/service/ScheduledLoopRunRegistry";
 import { ScheduledLoopEngineRegistry } from "@/service/ScheduledLoopEngineRegistry";
 import {
+  buildOptInRecord,
+  validateOptInRequest,
+} from "@/service/untrustedContent/ScheduledLoopOptInService";
+import {
   SCHEDULED_LOOP_MAX_ALLOWED_TOOLS,
   validateScheduledLoopAllowedTools,
 } from "@/service/ScheduledAiToolPolicy";
@@ -243,6 +247,11 @@ export class AIChatScheduledLoopModule extends BaseModule {
         maxRuntimeMs: 300_000,
         maxContinueCalls: 10,
         sourceType: "chat_scheduled_loop",
+        untrustedSinkOptInJson: this.resolveOptInJson(request, requestedTools, {
+          allowSkills,
+          allowMcp,
+          allowSubagents,
+        }),
       });
       scheduleId = await this.scheduleModel.createIntervalSchedule({
         name: `scheduled-loop-${conversationId}`,
@@ -470,6 +479,47 @@ export class AIChatScheduledLoopModule extends BaseModule {
         /* best effort */
       });
     }
+  }
+
+  /**
+   * UCS-15/16: validate the renderer-supplied typed opt-in and produce the
+   * persisted record JSON. The binding hash is computed HERE (main process);
+   * the phrase allowlist and the non-escalation sink constraint are enforced
+   * server-side. Throws BLOCKED_BY_POLICY on any validation failure.
+   */
+  private resolveOptInJson(
+    request: CreateScheduledLoopRequest,
+    requestedTools: readonly string[],
+    caps: { allowSkills: boolean; allowMcp: boolean; allowSubagents: boolean }
+  ): string | null {
+    const optIn = request.untrustedSinkOptIn;
+    if (!optIn) {
+      return null;
+    }
+    if (optIn.sinkTools.length === 0) {
+      return null;
+    }
+    const validation = validateOptInRequest({
+      confirmedPhrase: optIn.confirmedPhrase,
+      sinkTools: optIn.sinkTools,
+      allowedTools: requestedTools,
+    });
+    if (!validation.ok) {
+      throw new ScheduledLoopError(
+        "BLOCKED_BY_POLICY",
+        `Untrusted opt-in rejected: ${validation.reason}`
+      );
+    }
+    const record = buildOptInRecord({
+      confirmedPhrase: optIn.confirmedPhrase,
+      sinkTools: optIn.sinkTools,
+      allowedTools: requestedTools,
+      prompt: request.prompt,
+      allowSkills: caps.allowSkills,
+      allowMcp: caps.allowMcp,
+      allowSubagents: caps.allowSubagents,
+    });
+    return JSON.stringify(record);
   }
 
   private async toView(

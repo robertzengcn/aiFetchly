@@ -118,35 +118,41 @@ export const listScheduleExecutionsSchema = z.object({
   triggered_by: triggerTypeEnumSchema.optional(),
 });
 
-export const createScheduleSchema = z.object({
-  name: z.string().trim().min(1).max(255),
-  description: z.string().trim().max(1000).optional(),
-  task_type: aiMessageTaskTypeSchema,
-  task_id: scheduleIdSchema,
-  cron_expression: z.string().trim().min(1).max(100),
-  is_active: z.boolean().default(false),
-  trigger_type: triggerTypeEnumSchema.default(TriggerType.CRON),
-  parent_schedule_id: scheduleIdSchema.optional(),
-  dependency_condition: dependencyConditionEnumSchema.optional(),
-  delay_minutes: z.number().int().min(0).max(1440).default(0),
-  workspace_path: z.string().trim().min(1).max(1024).optional(),
-});
+export const createScheduleSchema = z
+  .object({
+    name: z.string().trim().min(1).max(255),
+    description: z.string().trim().max(1000).optional(),
+    task_type: aiMessageTaskTypeSchema,
+    task_id: scheduleIdSchema,
+    cron_expression: z.string().trim().min(1).max(100),
+    is_active: z.boolean().default(false),
+    trigger_type: triggerTypeEnumSchema.default(TriggerType.CRON),
+    parent_schedule_id: scheduleIdSchema.optional(),
+    dependency_condition: dependencyConditionEnumSchema.optional(),
+    delay_minutes: z.number().int().min(0).max(1440).default(0),
+    workspace_path: z.string().trim().min(1).max(1024).optional(),
+  })
+  // UCS-16: strict — the AI can never set or keep an untrusted opt-in.
+  .strict();
 
-export const updateScheduleSchema = z.object({
-  schedule_id: scheduleIdSchema,
-  name: z.string().trim().min(1).max(255).optional(),
-  description: z.string().trim().max(1000).optional(),
-  task_type: aiMessageTaskTypeSchema.optional(),
-  task_id: scheduleIdSchema.optional(),
-  cron_expression: z.string().trim().min(1).max(100).optional(),
-  is_active: z.boolean().optional(),
-  status: z.nativeEnum(ScheduleStatus).optional(),
-  trigger_type: triggerTypeEnumSchema.optional(),
-  parent_schedule_id: scheduleIdSchema.nullable().optional(),
-  dependency_condition: dependencyConditionEnumSchema.optional(),
-  delay_minutes: z.number().int().min(0).max(1440).optional(),
-  workspace_path: z.string().trim().min(1).max(1024).nullable().optional(),
-});
+export const updateScheduleSchema = z
+  .object({
+    schedule_id: scheduleIdSchema,
+    name: z.string().trim().min(1).max(255).optional(),
+    description: z.string().trim().max(1000).optional(),
+    task_type: aiMessageTaskTypeSchema.optional(),
+    task_id: scheduleIdSchema.optional(),
+    cron_expression: z.string().trim().min(1).max(100).optional(),
+    is_active: z.boolean().optional(),
+    status: z.nativeEnum(ScheduleStatus).optional(),
+    trigger_type: triggerTypeEnumSchema.optional(),
+    parent_schedule_id: scheduleIdSchema.nullable().optional(),
+    dependency_condition: dependencyConditionEnumSchema.optional(),
+    delay_minutes: z.number().int().min(0).max(1440).optional(),
+    workspace_path: z.string().trim().min(1).max(1024).nullable().optional(),
+  })
+  // UCS-16: strict — see createScheduleSchema.
+  .strict();
 
 export const deleteScheduleSchema = z.object({
   schedule_id: scheduleIdSchema,

@@ -79,24 +79,27 @@ export interface SafeAiMessageTaskSummary {
 // Tool input schemas
 // ---------------------------------------------------------------------------
 
-export const createAiMessageTaskSchema = z.object({
-  name: z.string().trim().min(1).max(255),
-  message: z.string().trim().min(1).max(AI_MESSAGE_TASK_MESSAGE_MAX_CHARS),
-  description: z.string().trim().max(1000).optional(),
-  system_prompt: z.string().trim().max(4000).optional(),
-  model: z.string().trim().max(100).optional(),
-  allowed_tools: z.array(z.string().trim().min(1)).max(50).optional(),
-  auto_approve_tools: z.boolean().default(false),
-  max_tool_calls: z.coerce.number().int().min(1).max(50).default(10),
-  max_runtime_ms: z.coerce
-    .number()
-    .int()
-    .min(1000)
-    .max(3600000)
-    .default(300000),
-  max_continue_calls: z.coerce.number().int().min(0).max(50).default(10),
-  workspace_path: z.string().trim().min(1).max(1024).optional(),
-});
+export const createAiMessageTaskSchema = z
+  .object({
+    name: z.string().trim().min(1).max(255),
+    message: z.string().trim().min(1).max(AI_MESSAGE_TASK_MESSAGE_MAX_CHARS),
+    description: z.string().trim().max(1000).optional(),
+    system_prompt: z.string().trim().max(4000).optional(),
+    model: z.string().trim().max(100).optional(),
+    allowed_tools: z.array(z.string().trim().min(1)).max(50).optional(),
+    auto_approve_tools: z.boolean().default(false),
+    max_tool_calls: z.coerce.number().int().min(1).max(50).default(10),
+    max_runtime_ms: z.coerce
+      .number()
+      .int()
+      .min(1000)
+      .max(3600000)
+      .default(300000),
+    max_continue_calls: z.coerce.number().int().min(0).max(50).default(10),
+    workspace_path: z.string().trim().min(1).max(1024).optional(),
+  })
+  // UCS-16: strict — the AI can never smuggle opt-in (or any unknown) fields.
+  .strict();
 
 export const listAiMessageTasksSchema = z.object({
   page: z.coerce.number().int().min(0).default(0),
@@ -139,6 +142,8 @@ export const updateAiMessageTaskSchema = z
     workspace_path: z.string().trim().min(1).max(1024).nullable().optional(),
     status: z.enum(["active", "inactive"]).optional(),
   })
+  // UCS-16: strict — any attempt by the LLM to pass opt-in fields fails here.
+  .strict()
   .superRefine((value, ctx) => {
     const hasFind = value.message_find !== undefined;
     const hasReplace = value.message_replace !== undefined;

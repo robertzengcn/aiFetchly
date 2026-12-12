@@ -6,11 +6,16 @@ import {
   AI_MESSAGE_TASK_DEFAULTS,
   type CreateAiMessageTaskRequest,
   type UpdateAiMessageTaskRequest,
+  type UpdateAiMessageTaskResult,
 } from "@/entityTypes/aiMessageTaskTypes";
 import {
   bindApprovedWorkspace,
   clearApprovedWorkspace,
 } from "@/service/AiMessageTaskWorkspace";
+import {
+  buildOptInRecord,
+  validateOptInRequest,
+} from "@/service/untrustedContent/ScheduledLoopOptInService";
 
 export class AiMessageTaskModule extends BaseModule {
   private model: AiMessageTaskModel;
@@ -63,10 +68,42 @@ export class AiMessageTaskModule extends BaseModule {
       workspace_path: workspacePath,
     };
 
+    // UCS-15/16: validate and persist the UI-only typed opt-in. The binding
+    // hash is computed here (main process), never accepted from the renderer.
+    const taskPolicy = {
+      prompt: entity.message ?? "",
+      allowedTools,
+      allowSkills: false,
+      allowMcp: false,
+      allowSubagents: false,
+    };
+    if (request.untrustedSinkOptIn !== undefined && request.untrustedSinkOptIn !== null) {
+      const validation = validateOptInRequest({
+        confirmedPhrase: request.untrustedSinkOptIn.confirmedPhrase,
+        sinkTools: request.untrustedSinkOptIn.sinkTools,
+        allowedTools,
+      });
+      if (!validation.ok) {
+        throw new Error(`Invalid untrusted opt-in: ${validation.reason}`);
+      }
+      const record = buildOptInRecord({
+        confirmedPhrase: request.untrustedSinkOptIn.confirmedPhrase,
+        sinkTools: request.untrustedSinkOptIn.sinkTools,
+        allowedTools,
+        prompt: taskPolicy.prompt,
+        allowSkills: taskPolicy.allowSkills,
+        allowMcp: taskPolicy.allowMcp,
+        allowSubagents: taskPolicy.allowSubagents,
+      });
+      entity.untrusted_sink_opt_in_json = JSON.stringify(record);
+    }
+
     return this.model.create(entity);
   }
 
-  async updateTask(request: UpdateAiMessageTaskRequest): Promise<void> {
+  async updateTask(
+    request: UpdateAiMessageTaskRequest,
+  ): Promise<UpdateAiMessageTaskResult> {
     await this.ensureConnection();
 
     const existing = await this.model.getById(request.id);
@@ -111,7 +148,55 @@ export class AiMessageTaskModule extends BaseModule {
       }
     }
 
+    // UCS-15/16: whenever the loop's prompt, allowed tools, or capability
+    // switches change without a fresh renderer-validated opt-in, the opt-in
+    // is cleared so the user must confirm again (scheduledLoop.untrusted.cleared).
+    const bindingChanged =
+      (request.message !== undefined &&
+        request.message.trim() !== (existing.message ?? "").trim()) ||
+      request.allowedTools !== undefined ||
+      request.autoApproveTools !== undefined;
+    let optInCleared = false;
+    if (bindingChanged || request.untrustedSinkOptIn !== undefined) {
+      const nextPolicy = {
+        prompt: (updates.message ?? existing.message ?? "").trim(),
+        allowedTools: request.allowedTools ?? this.parseAllowedTools(existing),
+        allowSkills: existing.allow_skills ?? false,
+        allowMcp: existing.allow_mcp ?? false,
+        allowSubagents: existing.allow_subagents ?? false,
+      };
+      if (
+        request.untrustedSinkOptIn !== undefined &&
+        request.untrustedSinkOptIn !== null
+      ) {
+        const validation = validateOptInRequest({
+          confirmedPhrase: request.untrustedSinkOptIn.confirmedPhrase,
+          sinkTools: request.untrustedSinkOptIn.sinkTools,
+          allowedTools: nextPolicy.allowedTools,
+        });
+        if (!validation.ok) {
+          throw new Error(`Invalid untrusted opt-in: ${validation.reason}`);
+        }
+        const record = buildOptInRecord({
+          confirmedPhrase: request.untrustedSinkOptIn.confirmedPhrase,
+          sinkTools: request.untrustedSinkOptIn.sinkTools,
+          allowedTools: nextPolicy.allowedTools,
+          prompt: nextPolicy.prompt,
+          allowSkills: nextPolicy.allowSkills,
+          allowMcp: nextPolicy.allowMcp,
+          allowSubagents: nextPolicy.allowSubagents,
+        });
+        updates.untrusted_sink_opt_in_json = JSON.stringify(record);
+      } else {
+        if (existing.untrusted_sink_opt_in_json) {
+          updates.untrusted_sink_opt_in_json = null;
+          optInCleared = true;
+        }
+      }
+    }
+
     await this.model.update(request.id, updates);
+    return { optInCleared };
   }
 
   private ensureConversationId(existing: string | null | undefined): string {

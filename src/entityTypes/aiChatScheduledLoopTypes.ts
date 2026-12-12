@@ -103,6 +103,14 @@ export interface CreateScheduledLoopRequest {
   readonly allowMcp?: boolean;
   /** run_subagent may run unattended. Defaults to true. */
   readonly allowSubagents?: boolean;
+  /**
+   * UCS-15/16: UI-only typed opt-in from the loop approval dialog. Validated
+   * (phrase + non-escalation sink list) and hashed main-process-side.
+   */
+  readonly untrustedSinkOptIn?: {
+    readonly confirmedPhrase: string;
+    readonly sinkTools: readonly string[];
+  } | null;
 }
 
 /** Renderer-safe schedule view (no raw tool output, secrets, or stacks). */
@@ -272,6 +280,8 @@ export interface CreateChatScheduledTaskRecord {
   readonly maxRuntimeMs: number;
   readonly maxContinueCalls: number;
   readonly sourceType: "chat_scheduled_loop";
+  /** UCS-15/16: pre-validated, main-process-hashed opt-in record (JSON). */
+  readonly untrustedSinkOptInJson?: string | null;
 }
 
 /** Input for atomically claiming a due interval occurrence. */

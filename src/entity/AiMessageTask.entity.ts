@@ -45,6 +45,25 @@ export class AiMessageTaskEntity extends AuditableEntity {
   @Column("boolean", { default: false })
   allow_subagents!: boolean;
 
+  // ----- Untrusted-content-safety opt-in (technical-design §12.1, UCS-15/16) -----
+  /**
+   * Explicit user opt-in allowing listed sink tools to run unattended after
+   * untrusted content has been read. Null means NOT opted in (sinks pause
+   * for interactive permission after taint). Written ONLY by renderer UI
+   * flows; rejected on AI tools and cleared automatically whenever the
+   * prompt, allowed tools, or capability switches change.
+   */
+  @Column("text", { nullable: true })
+  untrusted_sink_opt_in_json!: string | null;
+
+  /** Per-run cap on email sends/replies after taint (default 20). */
+  @Column("integer", { default: 20 })
+  max_untrusted_email_actions_per_run!: number;
+
+  /** Per-run cap on file writes/edits after taint (default 20). */
+  @Column("integer", { default: 20 })
+  max_untrusted_file_writes_per_run!: number;
+
   @Column("integer", { default: 10 })
   max_tool_calls!: number;
 
