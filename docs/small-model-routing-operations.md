@@ -22,15 +22,16 @@ Normal interactive chat, tool use, plan execution, agents, and image inputs are 
 
 - **Environment variable:** `AIFETCHLY_SMALL_MODEL_ROUTING_ENABLED`
 - **Accepted values (case-insensitive):** `true` / `1` to enable; `false` / `0` to disable.
-- **Default when absent:** **DISABLED.** An invalid value is logged once and resolves to disabled (an operator typo cannot unexpectedly enable new routing).
+- **Default when absent:** **ENABLED** (UCS-22, untrusted-content-safety PRD §1.4). An invalid value is logged once and resolves to the default (enabled). `false`/`0` remains the operator kill switch.
 - **Read time:** the value is read when the shared lightweight service is constructed. Changing it requires an app restart.
-- **When disabled:** every lightweight workload uses the provider-normal path; all small-specific retry, cooldown, and fallback behavior is bypassed. Auto-dream's own enablement settings are unchanged.
-- **Why default OFF:** the design's Phase 1 says the kill switch "remains off in production during code-only validation if server readiness is incomplete." Routing is fully built and tested but inert until an operator verifies the server has an `is_small_model` setting and flips the flag. This is a deliberate, safer deviation from tech-design §8.3 ("default enabled").
+- **When disabled:** every lightweight workload uses the provider-normal path; all small-specific retry, cooldown, and fallback behavior is bypassed. Auto-dream's own enablement settings are unchanged. Quarantined extraction (`untrusted_content_extract`) still runs tool-free on the normal route.
+- **History:** Phase 1 shipped with the default OFF until server readiness gates passed. With the quarantined reader (untrusted-content-safety §4.1) the default flipped to ENABLED per PRD §9 ("Small-model routing is enabled by default. The production hosted server reports an available `is_small_model` route before rollout; otherwise extraction uses the normal route, and the release notes say so.").
+- **Workload allowlist (5):** `user_auto_dream`, `workspace_auto_dream`, `session_memory_summary`, `conversation_compact`, `untrusted_content_extract` (foreground_tool — cooldown routes it straight to the normal model with routeReason `small_route_cooldown`).
 
-To enable after server verification:
+To disable (kill switch):
 
 ```bash
-export AIFETCHLY_SMALL_MODEL_ROUTING_ENABLED=true
+export AIFETCHLY_SMALL_MODEL_ROUTING_ENABLED=false
 ```
 
 ## 3. Server-side prerequisites (Phase 0)
