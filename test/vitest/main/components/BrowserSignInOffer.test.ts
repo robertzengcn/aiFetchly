@@ -1,4 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
+import type { GlobalMountOptions } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
@@ -14,9 +15,13 @@ const harness = vi.hoisted(() => {
   const listeners = new Set<(request: unknown) => void>();
   return {
     listeners,
-    listPending: vi.fn(async (): Promise<unknown[]> => []),
+    listPending: vi.fn(
+      async (_conversationId: string): Promise<unknown[]> => []
+    ),
     submit: vi.fn(
-      async (): Promise<{ accepted: boolean }> => ({ accepted: true })
+      async (_input: unknown): Promise<{ accepted: boolean }> => ({
+        accepted: true,
+      })
     ),
   };
 });
@@ -93,10 +98,7 @@ function emitRequest(): void {
   }
 }
 
-function offerGlobal(): {
-  plugins: unknown[];
-  stubs: Record<string, unknown>;
-} {
+function offerGlobal(): GlobalMountOptions {
   return {
     plugins: [i18n],
     stubs: {

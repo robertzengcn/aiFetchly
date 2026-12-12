@@ -629,6 +629,7 @@ export class BrowserCredentialLoginService {
         return this.fillWithSessionReservation(input, site, {
           username: submitted.username,
           password: submitted.password,
+          email: submitted.email,
           accountId: null,
         });
       }
@@ -642,6 +643,7 @@ export class BrowserCredentialLoginService {
       return this.fillWithSessionReservation(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: newAccountId,
       });
     } else {
@@ -893,6 +895,7 @@ export class BrowserCredentialLoginService {
       return this.fillWithSessionReservation(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: null,
       });
     }
@@ -906,6 +909,7 @@ export class BrowserCredentialLoginService {
     return this.fillWithSessionReservation(input, site, {
       username: submitted.username,
       password: submitted.password,
+      email: submitted.email,
       accountId: newAccountId,
     });
   }
@@ -922,6 +926,7 @@ export class BrowserCredentialLoginService {
     },
     submitted: {
       readonly username: string;
+      readonly email: string;
       readonly password: string;
       readonly save: boolean;
       readonly cancelled: boolean;
@@ -967,6 +972,7 @@ export class BrowserCredentialLoginService {
       {
         username: submitted.username.trim(),
         password: submitted.password,
+        email: submitted.email,
         accountId,
         fromStoredCredential: accountId !== null,
       }
@@ -1014,6 +1020,7 @@ export class BrowserCredentialLoginService {
     credential: {
       readonly username: string;
       readonly password: string;
+      readonly email?: string;
       readonly accountId: number | null;
     }
   ): Promise<BrowserSignInResult> {
@@ -1143,6 +1150,7 @@ export class BrowserCredentialLoginService {
           return this.fillWithSessionReservation(input, site, {
             username: submitted.username,
             password: submitted.password,
+            email: submitted.email,
             accountId: null,
           });
         }
@@ -1189,6 +1197,7 @@ export class BrowserCredentialLoginService {
           return this.fillAndAssess(input, site, {
             username: submitted.username,
             password: submitted.password,
+            email: submitted.email,
             accountId: chosen.id,
             // R08: the card value was just SAVED as the stored credential
             // (updatePasswordForAccount above) — its rejection marks it.
@@ -1211,6 +1220,7 @@ export class BrowserCredentialLoginService {
       return this.fillAndAssess(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: chosen.id,
         // R08 + P03/A-FR-10: the card value counts as the STORED
         // credential ONLY when it was actually saved — a ONE-TIME
@@ -1227,6 +1237,74 @@ export class BrowserCredentialLoginService {
       // R08: the decrypted saved credential — rejections mark its ledger.
       fromStoredCredential: true,
     });
+  }
+
+  /**
+   * A-FR-10: which fill outcomes start the attempt cooldown. form_not_found
+   * (the site's layout defeated us, not the credential), the challenge
+   * handoff (2FA/CAPTCHA is not a credential failure), and an unsolved
+   * human-verification widget in the form (the submit was refused BEFORE
+   * the credential was typed — the credential was never tested, so
+   * marking it would poison an honest value) never start one.
+   */
+  private static readonly SKIP_COOLDOWN_REASONS = new Set([
+    "form_not_found",
+    "ambiguous_password_field",
+    "captcha_in_form",
+  ]);
+
+  private fillOutcomeStartsCooldown(result: {
+    readonly outcome: string;
+    readonly reasonCode: string | null;
+  }): boolean {
+    const failureReason = result.reasonCode ?? result.outcome;
+    return (
+      result.outcome !== "challenge" &&
+      !BrowserCredentialLoginService.SKIP_COOLDOWN_REASONS.has(failureReason)
+    );
+  }
+
+  /**
+   * R08/A-FR-10: TRUE only when the REJECTED value is the account's
+   * STORED credential — a one-time (non-stored) value's rejection marks
+   * nothing (the stored credential is innocent).
+   */
+  private isRejectedSavedCredential(
+    credential: { readonly fromStoredCredential?: boolean },
+    result: { readonly outcome: string; readonly reasonCode: string | null }
+  ): boolean {
+    return (
+      credential.fromStoredCredential === true &&
+      (result.outcome === "wrong_credential" ||
+        result.reasonCode === "wrong_password")
+    );
+  }
+
+  /**
+   * A-FR-09/E18/R-CAPTCHA-01: the handoff dialog reason matches the
+   * failure — a rejected password is NOT a generic login wall; 2FA is
+   * NOT a CAPTCHA; an unsolved human-verification widget in the form
+   * needs the USER, and the dialog must say so (the old code surfaced
+   * the site's later rejection as "the saved password was rejected",
+   * which reads as if the typed credential were wrong).
+   */
+  private static handoffReasonForFill(result: {
+    readonly outcome: string;
+    readonly reasonCode: string | null;
+  }): "login_required" | "captcha_sensitive_flow" {
+    if (result.reasonCode === "captcha_in_form") {
+      return "captcha_sensitive_flow";
+    }
+    if (
+      result.outcome === "wrong_credential" ||
+      result.reasonCode === "wrong_password"
+    ) {
+      return "login_required";
+    }
+    if (result.reasonCode === "challenge_2fa" || result.reasonCode === "otp") {
+      return "login_required";
+    }
+    return "captcha_sensitive_flow";
   }
 
   /**
@@ -1275,6 +1353,7 @@ export class BrowserCredentialLoginService {
     credential: {
       readonly username: string;
       readonly password: string;
+      readonly email?: string;
       readonly accountId: number | null;
       /**
        * R08/A-FR-10: TRUE only when the typed password IS the account's
@@ -1329,7 +1408,15 @@ export class BrowserCredentialLoginService {
         recipe,
         username: credential.username,
         password: credential.password,
+        ...(credential.email && credential.email.trim().length > 0
+          ? { email: credential.email }
+          : {}),
       });
+      // R-VERIFY-01 (worker-side): the worker re-checks an unclassified
+      // outcome with the site adapter before reporting — see
+      // WorkerSession.fillLoginForm. A verified authentication arrives
+      // here as a normal success; a still-unknown result keeps the old
+      // failed + cooldown bookkeeping below.
       if (result.outcome === "success") {
         await getDefaultBrowserSiteModule().markVerified(site.siteId);
         // T21: save the learned login recipe (fingerprints only).
@@ -1403,15 +1490,13 @@ export class BrowserCredentialLoginService {
       }
       // A-FR-10: record the failure with a reason (cooldown + UI) — but
       // NOT for reasons that must never start a cooldown: form_not_found
-      // (the site's layout defeated us, not the credential) and the
-      // challenge handoff (2FA/CAPTCHA is not a credential failure).
-      const SKIP_COOLDOWN_REASONS = new Set([
-        "form_not_found",
-        "ambiguous_password_field",
-      ]);
+      // (the site's layout defeated us, not the credential), the
+      // challenge handoff (2FA/CAPTCHA is not a credential failure), and
+      // an unsolved human-verification widget in the form (the submit
+      // was refused BEFORE the credential was typed — the credential was
+      // never tested, so marking it would poison an honest value).
       const failureReason = result.reasonCode ?? result.outcome;
-      const startsCooldown =
-        result.outcome !== "challenge" && !SKIP_COOLDOWN_REASONS.has(failureReason);
+      const startsCooldown = this.fillOutcomeStartsCooldown(result);
       if (credential.accountId !== null && startsCooldown) {
         // R08/A-FR-10: a REJECTED STORED credential records the dedicated
         // marker bound to the EXACT rejected value's digest — a later
@@ -1419,10 +1504,10 @@ export class BrowserCredentialLoginService {
         // and a credential replacement automatically unblocks (the
         // digest no longer matches). A one-time (non-stored) value's
         // rejection marks NOTHING: the stored credential is innocent.
-        const isRejectedSavedCredential =
-          credential.fromStoredCredential === true &&
-          (result.outcome === "wrong_credential" ||
-            result.reasonCode === "wrong_password");
+        const isRejectedSavedCredential = this.isRejectedSavedCredential(
+          credential,
+          result
+        );
         if (isRejectedSavedCredential) {
           // P03: the KEYED verifier (HMAC over the value with the
           // account encryption key) — never a bare unkeyed, truncated
@@ -1461,6 +1546,7 @@ export class BrowserCredentialLoginService {
         "unexpected_field_change",
         "challenge_2fa",
         "wrong_password",
+        "captcha_in_form",
       ]);
       if (
         result.outcome === "wrong_credential" ||
@@ -1469,16 +1555,10 @@ export class BrowserCredentialLoginService {
           SAFETY_FAILURE_REASONS.has(result.reasonCode))
       ) {
         // A-FR-09: hand off with a clear reason; never retry automatically.
-        // E18/A-FR-09: the dialog reason matches the failure — a rejected
-        // password is NOT a generic login wall; 2FA is NOT a CAPTCHA.
-        const handoffReason =
-          result.outcome === "wrong_credential" ||
-          result.reasonCode === "wrong_password"
-            ? ("login_required" as const)
-            : result.reasonCode === "challenge_2fa" ||
-                result.reasonCode === "otp"
-              ? ("login_required" as const)
-              : ("captcha_sensitive_flow" as const);
+        // E18/A-FR-09: the dialog reason matches the failure.
+        const handoffReason = BrowserCredentialLoginService.handoffReasonForFill(
+          result
+        );
         await browserModule
           .requestHandoff(input.sessionId, handoffReason)
           .catch(() => undefined);

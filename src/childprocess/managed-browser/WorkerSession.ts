@@ -883,6 +883,7 @@ export class WorkerSession {
       recipe: WorkerLoginRecipe | null;
       username: string;
       password: string;
+      email?: string;
     }
   ): Promise<void> {
     const page = this.requirePage(requestId);
@@ -918,6 +919,8 @@ export class WorkerSession {
         passwordField: firstStep?.passwordField ?? null,
         username: input.username,
         password: input.password,
+        // R-REG-01: the card's companion email (never logged).
+        ...(input.email !== undefined ? { email: input.email } : {}),
         // F10: every round re-checks the command matrix so a user
         // takeover mid-fill stops further credential rounds.
         shouldAbort: () =>
@@ -926,11 +929,24 @@ export class WorkerSession {
             "FILL_LOGIN_FORM"
           ).ok,
       });
+      // R-VERIFY-01: the bounded probe could not classify the outcome —
+      // slow/proxied POST→redirect→render exceeds its window, and the
+      // old behavior reported `failed` + cooldown, so the assistant
+      // handed the browser to the user for a MANUAL sign-in with a
+      // credential that had very likely just WORKED. Ask the SITE
+      // ADAPTER before giving up: an authenticated assessment IS the
+      // signed-in outcome (its cookie capture also persists the fresh
+      // session exactly like the manual-login verification does).
+      const verifiedResult =
+        result.outcome === "unknown" &&
+        result.reasonCode === "login_outcome_unknown"
+          ? await this.assessFillOutcomeAfterUnknown(requestId, result)
+          : result;
       this.send({
         ...this.base(requestId),
         type: "LOGIN_FORM_RESULT",
-        outcome: result.outcome,
-        reasonCode: result.reasonCode ?? null,
+        outcome: verifiedResult.outcome,
+        reasonCode: verifiedResult.reasonCode ?? null,
         // B04/A-FR-15: field-history stamps carry PAGE-AUTHORED field
         // names/ids — the same outbound scrubbing invariant (a planted
         // name never survives as-is); the 128-char wire cap is
@@ -960,7 +976,39 @@ export class WorkerSession {
       // runtime cannot provide it.
       input.password = "";
       input.username = "";
+      // R-REG-01: the companion email is wiped with the credential.
+      if (input.email !== undefined) {
+        input.email = "";
+      }
     }
+  }
+
+  /**
+   * R-VERIFY-01: re-classify an unclassified fill outcome with the SITE
+   * ADAPTER before the main process reports a failure. Only a confirmed
+   * `authenticated` assessment upgrades the result (the fresh cookies are
+   * captured + sent like the manual-login verification does); challenge
+   * and unauthenticated keep the original unknown outcome so the normal
+   * failure bookkeeping (cooldown + honest reason) runs unchanged.
+   */
+  private async assessFillOutcomeAfterUnknown(
+    requestId: string,
+    result: Awaited<ReturnType<LoginFormFiller["fill"]>>
+  ): Promise<Awaited<ReturnType<LoginFormFiller["fill"]>>> {
+    if (!this.page) {
+      return result;
+    }
+    const assessment = await this.assess().catch(() => null);
+    if (assessment?.state !== "authenticated") {
+      return result;
+    }
+    await this.captureAndSendRefreshedCookies(requestId);
+    return {
+      outcome: "success",
+      reasonCode: "adapter_verified",
+      filledFieldStamps: result.filledFieldStamps,
+      ...(result.recipe != null ? { recipe: result.recipe } : {}),
+    };
   }
 
   /**

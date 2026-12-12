@@ -459,7 +459,7 @@ function consumeServerCandidates(params: {
     fromAddress?: string | null;
     subject?: string | null;
     date: string | null;
-    seen?: boolean;
+    seen?: boolean | null;
   }>;
   folder: string;
   pageSize: number;

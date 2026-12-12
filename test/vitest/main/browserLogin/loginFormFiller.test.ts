@@ -19,11 +19,11 @@ interface FakeDom {
   passwordVisible: boolean;
   visiblePasswordCount: number;
   usernameVisible: boolean;
-  /** Outcome probe results after submit. */
+  /** Outcome probe results after submit (R-PROBE-01: form-scoped error). */
   probe: {
     passwordStillVisible: boolean;
     onLoginPath: boolean;
-    errorText: string;
+    formErrorText: string;
     url: string;
   };
 }
@@ -34,18 +34,13 @@ function makePage(
   calls: { submitted: boolean; filled: number };
 } {
   const calls = { submitted: false, filled: 0 };
-  const evaluate: PageScript = async (script, arg) => {
+  const evaluate: PageScript = async (script, _arg) => {
     const source = String(script);
     if (source.includes("passwordStillVisible")) {
       return dom.probe;
     }
     if (source.includes("requestSubmit")) {
       // The main fill script — emulate the in-page rules deterministically.
-      const input = arg as {
-        mode: string;
-        username: string;
-        password: string;
-      };
       if (dom.protocol !== "https:") {
         return { ok: false, reasonCode: "insecure_page" };
       }
@@ -123,12 +118,12 @@ describe("LoginFormFiller Layer A/B (A-FR-16..21)", () => {
     expect(serialized).not.toContain("sentinel-password-123");
   });
 
-  it("classifies a visible error region as wrong_credential", async () => {
+  it("classifies a form-scoped error region as wrong_credential", async () => {
     const dom = freshDom();
     dom.probe = {
       passwordStillVisible: true,
       onLoginPath: true,
-      errorText: "Incorrect password",
+      formErrorText: "Incorrect password",
       url: "https://example.test/login",
     };
     const page = makePage(dom);
@@ -142,7 +137,7 @@ describe("LoginFormFiller Layer A/B (A-FR-16..21)", () => {
     dom.probe = {
       passwordStillVisible: false,
       onLoginPath: true,
-      errorText: "",
+      formErrorText: "",
       url: "https://example.test/login/verify",
     };
     const page = makePage(dom);
@@ -151,12 +146,15 @@ describe("LoginFormFiller Layer A/B (A-FR-16..21)", () => {
     expect(result.reasonCode).toBe("challenge_2fa");
   });
 
+  // R-PROBE-01: the destination page's OWN banners/alerts (beyond the
+  // form's container) must never block success — the probe only consults
+  // error text while the password field is still visible.
   it("reports success when the password field is gone and the URL left the login path", async () => {
     const dom = freshDom();
     dom.probe = {
       passwordStillVisible: false,
       onLoginPath: false,
-      errorText: "",
+      formErrorText: "",
       url: "https://example.test/feed",
     };
     const page = makePage(dom);
@@ -179,7 +177,7 @@ function freshDom(): FakeDom {
     probe: {
       passwordStillVisible: false,
       onLoginPath: false,
-      errorText: "",
+      formErrorText: "",
       url: "https://example.test/feed",
     },
   };
@@ -196,9 +194,10 @@ describe("F10: takeover aborts a multi-round fill", () => {
     let round = 0;
     const filler = new LoginFormFiller();
     const page = {
-      url: () => "https://www.example.test/login",
-      evaluate: async (script: unknown, arg?: unknown) => {
+      url: (): string => "https://www.example.test/login",
+      evaluate: async (script: unknown, arg?: unknown): Promise<unknown> => {
         void script;
+        void arg;
         round += 1;
         if (round === 1) {
           return { ok: true, reasonCode: null, stamps: ["user"], usernameOnlySubmitted: true };
@@ -229,8 +228,8 @@ describe("F10: takeover aborts a multi-round fill", () => {
     let round = 0;
     const filler = new LoginFormFiller();
     const page = {
-      url: () => "https://www.example.test/login",
-      evaluate: async (script: unknown, arg?: unknown) => {
+      url: (): string => "https://www.example.test/login",
+      evaluate: async (script: unknown, arg?: unknown): Promise<unknown> => {
         void script;
         void arg;
         round += 1;

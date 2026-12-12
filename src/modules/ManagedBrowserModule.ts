@@ -2677,6 +2677,8 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       recipe: WorkerLoginRecipe | null;
       username: string;
       password: string;
+      /** R-REG-01: the credential card's companion email (optional). */
+      email?: string;
     }
   ): Promise<{
     outcome: "success" | "wrong_credential" | "challenge" | "unknown";
@@ -2698,6 +2700,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         recipe: input.recipe,
         username: input.username,
         password: input.password,
+        ...(input.email !== undefined ? { email: input.email } : {}),
       },
       MANAGED_BROWSER_TIMEOUTS.initialVerificationMs,
       (m) => m.type === "LOGIN_FORM_RESULT" || m.type === "HANDOFF_REQUIRED"

@@ -24,6 +24,9 @@ vi.mock("@/service/AiFeatureGate", () => ({
 const browserModuleSpies = {
   setStatusSink: vi.fn(),
   setNoticeSink: vi.fn(),
+  // B6d6a997a: the password-field card offer hook (a visible password
+  // field offers the sign-in card outside browser_sign_in).
+  setPasswordFieldCardOffer: vi.fn(),
   setProgressSink: vi.fn(),
   setApprovalSink: vi.fn(),
   listEligibleAccounts: vi.fn(async () => [
@@ -211,6 +214,8 @@ describe("managed-browser-ipc", () => {
   it("wires the renderer event bridge from the singletons", () => {
     expect(browserModuleSpies.setStatusSink).toHaveBeenCalledTimes(1);
     expect(browserModuleSpies.setNoticeSink).toHaveBeenCalledTimes(1);
+    // The password-field card offer routes through the credential service.
+    expect(browserModuleSpies.setPasswordFieldCardOffer).toHaveBeenCalledTimes(1);
     expect(cacheModuleSpies.setNoticeSink).toHaveBeenCalledTimes(1);
     expect(cacheModuleSpies.setProgressSink).toHaveBeenCalledTimes(1);
 

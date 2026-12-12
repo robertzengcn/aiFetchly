@@ -1,7 +1,4 @@
-import type {
-  AuthenticationAssessment,
-  BrowserChallengeKind,
-} from "@/entityTypes/managedBrowserTypes";
+import type { AuthenticationAssessment } from "@/entityTypes/managedBrowserTypes";
 import {
   detectChallengeFromPage,
   type AdapterPageLike,
@@ -101,15 +98,27 @@ const GENERIC_AUTH_ASSESS_SCRIPT = `(() => {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
-  const passwordVisible =
-    Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+  const password = Array.from(
+    document.querySelectorAll('input[type="password"]')
+  ).find(visible);
+  const passwordVisible = password !== undefined;
   const path = location.pathname.toLowerCase();
   const onLoginPath = /login|signin|sign-in|auth|session|register/.test(path);
-  const errorRegion = document.querySelector(
-    '[class*="error" i], [role="alert"], [class*="alert" i]'
-  );
-  const errorText = errorRegion && visible(errorRegion)
-    ? (errorRegion.textContent || "").trim().slice(0, 200)
-    : "";
+  // R-PROBE-01: the error region is scoped to the login form's container
+  // and only consulted while a password field is still visible — a
+  // page-wide alert on the DESTINATION page (banner, a11y container,
+  // cookie notice) must never classify a successful redirect as a
+  // rejected credential.
+  let errorText = "";
+  if (password) {
+    const form = password.closest("form");
+    const scope = form?.parentElement ?? form ?? document;
+    const errorRegion = scope.querySelector(
+      '[class*="error" i], [role="alert"], [class*="alert" i]'
+    );
+    errorText = errorRegion && visible(errorRegion)
+      ? (errorRegion.textContent || "").trim().slice(0, 200)
+      : "";
+  }
   return { passwordVisible, onLoginPath, errorText, url: location.href };
 })()`;

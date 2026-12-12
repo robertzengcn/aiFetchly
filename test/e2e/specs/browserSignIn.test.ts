@@ -85,6 +85,100 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
     expect(bodyText).not.toContain(SENTINEL);
   });
 
+  // R-REG-01: a dev.to-SHAPED signup form (bare Username field BEFORE an
+  // Email field with autocomplete="email"; two password fields) must place
+  // the username value in the USERNAME field and the companion email in
+  // the EMAIL field — the old autocomplete-first ranking typed the
+  // username into the email box, and the site rejected the form (which
+  // surfaced as a wrong-password handoff asking the user to sign in
+  // manually right after they had just typed their credentials).
+  test("places the username and email in their own signup fields", async ({
+    page,
+  }) => {
+    await page.goto(`${BASE}/signup`);
+
+    const fillResult = (await page.evaluate(fillLoginPageFunction, {
+      mode: "register" as const,
+      allowedDomainSuffixes: ["localhost"],
+      username: "aifetchly",
+      password: SENTINEL,
+      email: "david@aiagentlnc.com",
+      submitVia: "form" as const,
+    })) as { ok: boolean; stamps?: string[] };
+    expect(fillResult.ok).toBe(true);
+    expect(fillResult.stamps).toEqual([
+      "user[username]",
+      "user[email]",
+      "user[password]",
+      "user[password_confirmation]",
+    ]);
+
+    await expect(page.locator('input[name="user[username]"]')).toHaveValue(
+      "aifetchly"
+    );
+    await expect(page.locator('input[name="user[email]"]')).toHaveValue(
+      "david@aiagentlnc.com"
+    );
+    await expect(page.locator('input[name="user[password]"]')).toHaveValue(
+      SENTINEL
+    );
+    await expect(
+      page.locator('input[name="user[password_confirmation]"]')
+    ).toHaveValue(SENTINEL);
+    await expect(page.locator('input[name="user[name]"]')).toHaveValue("");
+
+    // The submitted request carries the SEPARATE values (never merged).
+    const submitted = await page.request.get(`${BASE}/__e2e__/last-submit`);
+    expect(await submitted.json()).toMatchObject({
+      username: "aifetchly",
+      email: "david@aiagentlnc.com",
+      password: SENTINEL,
+      passwordConfirmation: SENTINEL,
+    });
+  });
+
+  // R-CAPTCHA-01: an unsolved human-verification widget inside the form
+  // must refuse BEFORE anything is typed (never a misleading
+  // "wrong password" handoff after a doomed submit).
+  test("refuses an unsolved captcha widget before typing", async ({ page }) => {
+    await page.goto(`${BASE}/login`);
+    // Inject a Turnstile-shaped widget with an EMPTY response token into
+    // the login form (the same markup the production pages ship).
+    await page.evaluate(() => {
+      const form = document.getElementById("login") as HTMLFormElement;
+      const widget = document.createElement("div");
+      widget.className = "cf-turnstile";
+      const token = document.createElement("input");
+      token.type = "hidden";
+      token.name = "cf-turnstile-response";
+      widget.appendChild(token);
+      form.prepend(widget);
+    });
+
+    const fillResult = (await page.evaluate(fillLoginPageFunction, {
+      mode: "login" as const,
+      allowedDomainSuffixes: ["localhost"],
+      username: "e2e-user@example.test",
+      password: SENTINEL,
+      submitVia: "form" as const,
+    })) as { ok: boolean; reasonCode?: string | null };
+    expect(fillResult.ok).toBe(false);
+    expect(fillResult.reasonCode).toBe("captcha_in_form");
+
+    // Nothing was typed into the credential fields and nothing was
+    // submitted (the count delta, not the last payload — earlier tests
+    // in the suite legitimately submitted the login form).
+    await expect(page.locator('input[name="password"]')).toHaveValue("");
+    const countBefore = (
+      await (await page.request.get(`${BASE}/__e2e__/submit-count`)).json()
+    ) as { count: number };
+    await page.waitForTimeout(300);
+    const countAfter = (
+      await (await page.request.get(`${BASE}/__e2e__/submit-count`)).json()
+    ) as { count: number };
+    expect(countAfter.count).toBe(countBefore.count);
+  });
+
   // F23 (documented boundary): the cooldown is enforced by
   // BrowserCredentialLoginService (app process, A-FR-10) — driving it E2E
   // requires the Electron-launch harness with the app's account store.

@@ -45,6 +45,14 @@ export interface LoginFillTarget {
   readonly username: string;
   readonly password: string;
   /**
+   * R-REG-01: the email the credential card collected. When present AND
+   * the form has a DISTINCT email input, it is typed into that field —
+   * the username value alone must never land in an email-only field
+   * (autocomplete="email" otherwise wins over a bare Username field and
+   * corrupts the email, which the site then rejects).
+   */
+  readonly email?: string;
+  /**
    * F10: invoked before EVERY round — a user takeover mid-fill must
    * stop further credential rounds from running.
    */
@@ -83,21 +91,15 @@ export function fillLoginPageFunction(input: {
   allowedDomainSuffixes: string[];
   username: string;
   password: string;
+  /** R-REG-01: optional companion email (see LoginFillTarget.email). */
+  email?: string | null;
   submitVia: "form" | "enter";
   /** T21: saved recipe field fingerprints (name/id/autocomplete). */
   usernameField?: string | null;
   passwordField?: string | null;
   /** T21: the username round already submitted (two-step login step 2). */
   usernameFilled?: boolean;
-}): {
-  ok: boolean;
-  reasonCode?: string | null;
-  stamps?: string[];
-  /** T21: form action for recipe learning. */
-  formAction?: string | null;
-  filledFields?: { username: string; password: string };
-  usernameOnlySubmitted?: boolean;
-} {
+}): LoginFillPageResult {
   // B08: realm-safe type checks — a same-origin iframe's elements come
   // from a DIFFERENT DOM realm; `el instanceof topWindow.Element` fails
   // for them. Every check consults the element's own realm.
@@ -293,6 +295,8 @@ export function fillLoginPageFunction(input: {
     form: HTMLFormElement;
     passwordInput: HTMLInputElement;
     usernameInput: HTMLInputElement;
+    /** R-REG-01: the distinct email input reserved for the email value. */
+    emailInput: HTMLInputElement | null;
     passwordOnly?: boolean;
   }> = [];
   const matchByFingerprint = (
@@ -314,6 +318,25 @@ export function fillLoginPageFunction(input: {
     const a = (el.getAttribute("autocomplete") ?? "").toLowerCase();
     return values.includes(a);
   };
+  // R-REG-01: SEMANTIC username/email detection. Autocomplete attributes
+  // alone mis-rank fields: a bare Username input (no autocomplete) loses
+  // to a later Email input (autocomplete="email"), so the USERNAME value
+  // is typed into the EMAIL field and the site rejects the form. Names,
+  // ids, and aria-labels carry the field's intent just as strongly.
+  // CAREFUL: a bare `user_name`/`user[name]` is the PROFILE-NAME field in
+  // common Rails/Django schemes — the marker must be "username" (or a
+  // handle), never a bare "name".
+  const fieldTextIs = (el: HTMLInputElement, re: RegExp): boolean =>
+    re.test(el.name ?? "") ||
+    re.test(el.id ?? "") ||
+    re.test(el.getAttribute("aria-label") ?? "");
+  const isUsernameField = (el: HTMLInputElement): boolean =>
+    autocompleteIs(el, "username") ||
+    fieldTextIs(el, /username|user[_-]?handle|\bhandle\b|screen[_-]?name/i);
+  const isEmailField = (el: HTMLInputElement): boolean =>
+    (el.getAttribute("type") ?? "").toLowerCase() === "email" ||
+    autocompleteIs(el, "email") ||
+    fieldTextIs(el, /e-?mail/i);
   const selectPasswordInput = (
     passwordInputs: HTMLInputElement[]
   ): HTMLInputElement => {
@@ -328,6 +351,81 @@ export function fillLoginPageFunction(input: {
       if (created) return created;
     }
     return passwordInputs[0]!;
+  };
+  // T21/F09: the TWO-STEP step-1 branch — a visible username input with
+  // NO password input is filled + submitted so the orchestrator can run
+  // the password round on the page that follows. The SAME deterministic
+  // selection as the password-bearing branch (recipe fingerprint first,
+  // then autocomplete evidence): an earlier unrelated search form must
+  // never receive the credential, and equally eligible forms are
+  // refused. Returns null when no username-only form exists.
+  const fillUsernameOnlyForm = (): LoginFillPageResult | null => {
+    const usernameOnly: Array<{
+      form: HTMLFormElement;
+      usernameInput: HTMLInputElement;
+    }> = [];
+    for (const form of forms) {
+      const hasPassword =
+        Array.from(form.querySelectorAll('input[type="password"]')).filter(
+          (el) => isVisible(el)
+        ).length > 0;
+      if (hasPassword) continue;
+      const eligible = Array.from(
+        form.querySelectorAll<HTMLInputElement>(
+          'input[type="email"], input[type="text"], input[type="tel"]'
+        )
+      ).filter(
+        (el) => isVisible(el) && !el.disabled && !el.readOnly
+      );
+      const usernameInput =
+        eligible.find((el) => matchByFingerprint(el, input.usernameField)) ??
+        eligible.find((el) => autocompleteIs(el, "username", "email")) ??
+        eligible[0];
+      if (!usernameInput) continue;
+      usernameOnly.push({ form, usernameInput });
+    }
+    if (usernameOnly.length > 1) {
+      const scoreOnly = (c: (typeof usernameOnly)[number]): number =>
+        (matchByFingerprint(c.usernameInput, input.usernameField) ? 4 : 0) +
+        (autocompleteIs(c.usernameInput, "username", "email") ? 2 : 0);
+      const best = Math.max(...usernameOnly.map(scoreOnly));
+      const tied = usernameOnly.filter((c) => scoreOnly(c) === best);
+      if (tied.length > 1) {
+        return { ok: false, reasonCode: "ambiguous_login_form" };
+      }
+      usernameOnly.length = 0;
+      usernameOnly.push(tied[0]!);
+    }
+    const only = usernameOnly[0];
+    if (!only) {
+      return null;
+    }
+    // F09: a form already submitted in THIS document means the page
+    // never transitioned — never resubmit the same username form.
+    if (only.form.getAttribute("data-mb-submitted") === "1") {
+      return { ok: false, reasonCode: "two_step_no_transition" };
+    }
+    only.form.setAttribute("data-mb-submitted", "1");
+    // B08: the username-only branch uses the SAME verified fill — native
+    // setter, then the focus-verified keystroke fallback; a mismatch
+    // CLEARS the field and refuses (never submits a partially filled
+    // username forward).
+    if (!setValueWithFallback(only.usernameInput, input.username)) {
+      setNativeValue(only.usernameInput, "");
+      return {
+        ok: false,
+        reasonCode: "fill_readback_mismatch",
+        stamps: [stampOf(only.usernameInput)],
+      };
+    }
+    only.form.requestSubmit();
+    return {
+      ok: true,
+      reasonCode: null,
+      stamps: [stampOf(only.usernameInput)],
+      usernameOnlySubmitted: true,
+      formAction: only.form.getAttribute("action"),
+    };
   };
   let registrationFormSeen = false;
   for (const form of forms) {
@@ -357,15 +455,29 @@ export function fillLoginPageFunction(input: {
     ).filter(
       (el) => isVisible(el) && !el.disabled && !el.readOnly
     );
-    // F09: prefer autocomplete="username" or "email" to avoid decoy
-    // search/text boxes that happen to appear first in the DOM.
+    // R-REG-01: when a companion email was collected, the email input is
+    // RESERVED for it — the username must go to a DIFFERENT field.
+    const providedEmail = (input.email ?? "").trim();
+    const emailTarget =
+      providedEmail.length > 0
+        ? (eligibleUsernames.find((el) => isEmailField(el)) ?? null)
+        : null;
+    // F09 + R-REG-01: recipe fingerprint, then the SEMANTIC username
+    // field, then autocomplete="username"; the email input is consumed
+    // by the email value, so it is only a username FALLBACK when no
+    // companion email exists (a username-only login page).
     const usernameInput =
       eligibleUsernames.find((el) =>
         matchByFingerprint(el, input.usernameField)
       ) ??
-      eligibleUsernames.find((el) =>
-        autocompleteIs(el, "username", "email")
+      eligibleUsernames.find((el) => isUsernameField(el)) ??
+      eligibleUsernames.find(
+        (el) => autocompleteIs(el, "username") && el !== emailTarget
       ) ??
+      (emailTarget === null
+        ? (eligibleUsernames.find((el) => autocompleteIs(el, "email")) ?? null)
+        : null) ??
+      eligibleUsernames.find((el) => el !== emailTarget) ??
       eligibleUsernames[0];
     // T21: two-step login — step 2 (password-only) pages are valid when
     // the username was already submitted in a previous round.
@@ -374,6 +486,7 @@ export function fillLoginPageFunction(input: {
         form,
         passwordInput: passwordInputs[0]!,
         usernameInput: null as unknown as HTMLInputElement,
+        emailInput: null,
         passwordOnly: true,
       });
       continue;
@@ -384,6 +497,13 @@ export function fillLoginPageFunction(input: {
       form,
       passwordInput,
       usernameInput,
+      // The email target only matters when it is a DIFFERENT field — a
+      // username-only page whose login box IS the email input must keep
+      // receiving the username value.
+      emailInput:
+        emailTarget !== null && emailTarget !== usernameInput
+          ? emailTarget
+          : null,
     });
   }
   if (candidates.length === 0) {
@@ -395,76 +515,11 @@ export function fillLoginPageFunction(input: {
     // T21: two-step login step 1 — a visible username input with NO
     // password input: fill + submit, report so the orchestrator can run
     // the password round on the next page (bounded, max 3 pages).
-    // F09: the SAME deterministic selection as the password-bearing
-    // branch — recipe fingerprint first, then autocomplete evidence;
-    // an earlier unrelated search form must never receive the
-    // credential, and equally eligible forms are refused.
-    const usernameOnly: Array<{
-      form: HTMLFormElement;
-      usernameInput: HTMLInputElement;
-    }> = [];
-    for (const form of forms) {
-      const hasPassword =
-        Array.from(form.querySelectorAll('input[type="password"]')).filter(
-          (el) => isVisible(el)
-        ).length > 0;
-      if (hasPassword) continue;
-      const eligible = Array.from(
-        form.querySelectorAll<HTMLInputElement>(
-          'input[type="email"], input[type="text"], input[type="tel"]'
-        )
-      ).filter(
-        (el) => isVisible(el) && !el.disabled && !el.readOnly
-      );
-      const usernameInput =
-        eligible.find((el) => matchByFingerprint(el, input.usernameField)) ??
-        eligible.find((el) => autocompleteIs(el, "username", "email")) ??
-        eligible[0];
-      if (!usernameInput) continue;
-      usernameOnly.push({ form, usernameInput });
+    const usernameOnlyResult = fillUsernameOnlyForm();
+    if (usernameOnlyResult !== null) {
+      return usernameOnlyResult;
     }
-    if (usernameOnly.length === 0) {
-      return { ok: false, reasonCode: "form_not_found" };
-    }
-    if (usernameOnly.length > 1) {
-      const scoreOnly = (c: (typeof usernameOnly)[number]): number =>
-        (matchByFingerprint(c.usernameInput, input.usernameField) ? 4 : 0) +
-        (autocompleteIs(c.usernameInput, "username", "email") ? 2 : 0);
-      const best = Math.max(...usernameOnly.map(scoreOnly));
-      const tied = usernameOnly.filter((c) => scoreOnly(c) === best);
-      if (tied.length > 1) {
-        return { ok: false, reasonCode: "ambiguous_login_form" };
-      }
-      usernameOnly.length = 0;
-      usernameOnly.push(tied[0]!);
-    }
-    const only = usernameOnly[0]!;
-    // F09: a form already submitted in THIS document means the page
-    // never transitioned — never resubmit the same username form.
-    if (only.form.getAttribute("data-mb-submitted") === "1") {
-      return { ok: false, reasonCode: "two_step_no_transition" };
-    }
-    only.form.setAttribute("data-mb-submitted", "1");
-    // B08: the username-only branch uses the SAME verified fill — native
-    // setter, then the focus-verified keystroke fallback; a mismatch
-    // CLEARS the field and refuses (never submits a partially filled
-    // username forward).
-    if (!setValueWithFallback(only.usernameInput, input.username)) {
-      setNativeValue(only.usernameInput, "");
-      return {
-        ok: false,
-        reasonCode: "fill_readback_mismatch",
-        stamps: [stampOf(only.usernameInput)],
-      };
-    }
-    only.form.requestSubmit();
-    return {
-      ok: true,
-      reasonCode: null,
-      stamps: [stampOf(only.usernameInput)],
-      usernameOnlySubmitted: true,
-      formAction: only.form.getAttribute("action"),
-    };
+    return { ok: false, reasonCode: "form_not_found" };
   }
   // F09: multiple password-bearing forms never reduce to [0]. Score by
   // recipe and autocomplete evidence; equally eligible forms are
@@ -496,9 +551,31 @@ export function fillLoginPageFunction(input: {
   }
   const chosen = candidates[0]!;
   const pw = chosen.passwordInput;
+  // R-REG-01: the distinct email field (null when none was reserved).
+  const emailField = chosen.emailInput;
 
   if (!passwordSafe(pw)) {
     return { ok: false, reasonCode: "password_field_unsafe" };
+  }
+
+  // R-CAPTCHA-01: an UNSOLVED human-verification widget inside THIS form
+  // means the submit can only be rejected server-side. Typing the
+  // credential into an unsubmitable form both wastes the attempt and
+  // mislabels the outcome ("wrong password" for a captcha rejection).
+  // Refuse BEFORE anything is typed; the widget's response token counts
+  // as solved (invisible/managed flows fill it programmatically).
+  const captchaWidgetInForm = ((): boolean => {
+    const widget = chosen.form.querySelector(
+      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
+    );
+    if (!widget) return false;
+    const token = chosen.form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
+    );
+    return !(token && token.value.length > 0);
+  })();
+  if (captchaWidgetInForm) {
+    return { ok: false, reasonCode: "captcha_in_form" };
   }
 
   // T04: per-input length snapshot (NOT a sum) — prefilled usernames and
@@ -548,6 +625,9 @@ export function fillLoginPageFunction(input: {
     if (chosen.usernameInput) {
       clearField(chosen.usernameInput);
     }
+    if (emailField) {
+      clearField(emailField);
+    }
     clearField(pw);
     for (const extra of extraPasswordInputs) {
       clearField(extra);
@@ -573,6 +653,36 @@ export function fillLoginPageFunction(input: {
     }
   }
 
+  // --- R-REG-01: the companion email goes to its OWN field -------------------
+  // Typed with the same verified fill (native setter + keystroke fallback).
+  const fillEmailField = (): LoginFillPageResult | null => {
+    if (!emailField || chosen.passwordOnly) {
+      return null;
+    }
+    const emailValue = (input.email ?? "").trim();
+    if (emailValue.length === 0) {
+      return null;
+    }
+    if (!setValueWithFallback(emailField, emailValue)) {
+      clearTouched();
+      return {
+        ok: false,
+        reasonCode: "fill_readback_mismatch",
+        stamps: [stampOf(emailField)],
+      };
+    }
+    stamps.push(stampOf(emailField));
+    if (emailField.value.length !== emailValue.length) {
+      clearTouched();
+      return { ok: false, reasonCode: "fill_readback_mismatch", stamps };
+    }
+    return null;
+  };
+  const emailFailure = fillEmailField();
+  if (emailFailure !== null) {
+    return emailFailure;
+  }
+
   // --- T03: REVALIDATE the password target AFTER the username set -----------
   const pwAfterUsername = chosen.form.querySelector<HTMLInputElement>(
     'input[type="password"]'
@@ -595,6 +705,9 @@ export function fillLoginPageFunction(input: {
     // must never land in the mutated target. Clear and abort.
     if (chosen.usernameInput) {
       clearField(chosen.usernameInput);
+    }
+    if (emailField) {
+      clearField(emailField);
     }
     clearField(pw);
     return { ok: false, reasonCode: "password_field_mutated", stamps };
@@ -640,44 +753,59 @@ export function fillLoginPageFunction(input: {
     clearTouched();
     return { ok: false, reasonCode: "recipient_set_changed", stamps };
   }
-  const lengthsAfter = snapshotInputs();
-  const tampered: HTMLInputElement[] = [];
-  for (const el of lengthsAfter) {
-    const before = lengthsBefore.get(el);
-    if (before === undefined) {
-      // F09: newly inserted input since the snapshot — a potential
-      // recipient injected by a page event handler.
-      if (isHtmlInputOfOwnRealm(el) && el.value.length > 0) {
+  // F09: T04 tamper detection — per-input length deltas plus the
+  // sentinel scan (LENGTH checks cannot catch a copied secret that
+  // replaced an equal-length placeholder). Extracted so the fill body
+  // reads as the safety sequence it is.
+  const collectLengthChanged = (): HTMLInputElement[] => {
+    const tampered: HTMLInputElement[] = [];
+    const lengthsAfter = snapshotInputs();
+    for (const el of lengthsAfter) {
+      const before = lengthsBefore.get(el);
+      if (before === undefined) {
+        // F09: newly inserted input since the snapshot — a potential
+        // recipient injected by a page event handler.
+        if (isHtmlInputOfOwnRealm(el) && el.value.length > 0) {
+          tampered.push(el);
+        }
+        continue;
+      }
+      if (el.value.length === before) continue;
+      const isChosenUsername = el === chosen.usernameInput;
+      const isChosenPassword = el === pw || extraPasswordInputs.includes(el);
+      const isChosenEmail = el === emailField;
+      if (isChosenUsername || isChosenPassword || isChosenEmail) continue;
+      if (isHtmlInputOfOwnRealm(el)) {
         tampered.push(el);
       }
-      continue;
     }
-    if (el.value.length === before) continue;
-    const isChosenUsername = el === chosen.usernameInput;
-    const isChosenPassword = el === pw || extraPasswordInputs.includes(el);
-    if (isChosenUsername || isChosenPassword) continue;
-    if (isHtmlInputOfOwnRealm(el)) {
-      tampered.push(el);
+    return tampered;
+  };
+  // A-FR-16: the sentinel scan covers every scanned document (frames
+  // too). Any OTHER field holding the exact password value is a leaked
+  // recipient — a copy LENGTH checks cannot detect.
+  const collectSentinelRecipients = (): HTMLInputElement[] => {
+    const recipients: HTMLInputElement[] = [];
+    for (const el of docs.flatMap((doc) =>
+      Array.from(doc.querySelectorAll("input, textarea"))
+    )) {
+      if (el === pw || extraPasswordInputs.some((extra) => extra === el)) continue;
+      if (el === chosen.usernameInput && input.password === input.username) {
+        continue;
+      }
+      if (el === emailField && input.password === (input.email ?? "").trim()) {
+        continue;
+      }
+      if (
+        (isHtmlInputOfOwnRealm(el) || el instanceof HTMLTextAreaElement) &&
+        el.value === input.password
+      ) {
+        recipients.push(el as HTMLInputElement);
+      }
     }
-  }
-  // F09: sentinel-aware scan — LENGTH checks cannot catch a copied
-  // secret that replaced an equal-length placeholder. Any OTHER field
-  // holding the exact password value is a leaked recipient.
-  // A-FR-16: the sentinel scan covers every scanned document (frames too).
-  for (const el of docs.flatMap((doc) =>
-    Array.from(doc.querySelectorAll("input, textarea"))
-  )) {
-    if (el === pw || extraPasswordInputs.some((extra) => extra === el)) continue;
-    if (el === chosen.usernameInput && input.password === input.username) {
-      continue;
-    }
-    if (
-      (isHtmlInputOfOwnRealm(el) || el instanceof HTMLTextAreaElement) &&
-      el.value === input.password
-    ) {
-      tampered.push(el as HTMLInputElement);
-    }
-  }
+    return recipients;
+  };
+  const tampered = collectLengthChanged().concat(collectSentinelRecipients());
   if (tampered.length > 0) {
     clearTouched();
     for (const el of tampered) {
@@ -691,6 +819,9 @@ export function fillLoginPageFunction(input: {
   // (type=text) fields the sanitizer alone would not mask.
   if (chosen.usernameInput) {
     chosen.usernameInput.setAttribute("data-mb-cred", "1");
+  }
+  if (emailField) {
+    emailField.setAttribute("data-mb-cred", "1");
   }
   pw.setAttribute("data-mb-cred", "1");
   for (const extra of extraPasswordInputs) {
@@ -747,11 +878,23 @@ export function fillLoginPageFunction(input: {
   };
 }
 
+/** The fill body's result — carried to the worker verbatim (values never). */
+export interface LoginFillPageResult {
+  ok: boolean;
+  reasonCode?: string | null;
+  stamps?: string[];
+  /** T21: form action for recipe learning. */
+  formAction?: string | null;
+  filledFields?: { username: string; password: string };
+  usernameOnlySubmitted?: boolean;
+}
+
 /** Outcome probe — also a real function (T02). */
 export function loginOutcomeProbePageFunction(): {
   passwordStillVisible: boolean;
   onLoginPath: boolean;
-  errorText: string;
+  /** R-PROBE-01: error text scoped to the LOGIN FORM, not the page. */
+  formErrorText: string;
   url: string;
 } {
   const visible = (el: Element): boolean => {
@@ -759,22 +902,35 @@ export function loginOutcomeProbePageFunction(): {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
-  const passwordStillVisible = Array.from(
+  const password = Array.from(
     document.querySelectorAll('input[type="password"]')
-  ).some(visible);
+  ).find(visible);
+  const passwordStillVisible = password !== undefined;
+  // R-PROBE-01: the error region is searched AROUND THE LOGIN FORM (the
+  // submitted form first, then its container) — a page-wide
+  // `[class*="error"]`/`[role="alert"]` element on the DESTINATION page
+  // (banners, a11y containers, cookie notices) must never classify a
+  // successful redirect as a rejected credential.
+  let formErrorText = "";
+  if (password) {
+    const form = password.closest("form");
+    const scope = (form?.parentElement ?? form ?? document) as
+      | Element
+      | Document;
+    const errorRegion = scope.querySelector(
+      '[class*="error" i], [role="alert"], [class*="alert" i]'
+    );
+    formErrorText =
+      errorRegion && visible(errorRegion)
+        ? (errorRegion.textContent || "").trim().slice(0, 200)
+        : "";
+  }
   const path = location.pathname.toLowerCase();
   const onLoginPath = /login|signin|sign-in|auth|session/.test(path);
-  const errorRegion = document.querySelector(
-    '[class*="error" i], [role="alert"], [class*="alert" i]'
-  );
-  const errorText =
-    errorRegion && visible(errorRegion)
-      ? (errorRegion.textContent || "").trim().slice(0, 200)
-      : "";
   return {
     passwordStillVisible,
     onLoginPath,
-    errorText,
+    formErrorText,
     url: location.href,
   };
 }
@@ -814,6 +970,8 @@ export class LoginFormFiller {
         allowedDomainSuffixes: [...target.allowedDomainSuffixes],
         username: target.username,
         password: target.password,
+        // R-REG-01: the companion email reaches the page function.
+        email: target.email ?? null,
         submitVia: target.recipeStep?.submitVia ?? "form",
         // R20: recipe fingerprints must reach the page function.
         usernameField: target.usernameField ?? target.recipeStep?.usernameField ?? null,
@@ -849,55 +1007,79 @@ export class LoginFormFiller {
         filledFieldStamps: fillResult.stamps ?? [],
       };
     }
+    return await classifyOutcome(page, fillResult);
+  }
+}
 
-    // Bounded outcome detection (A-FR-09): success is password field gone
-    // AND off the login path with no error text; wrong credential stays on
-    // the form with visible error; everything else hands off.
-    const deadline = Date.now() + 5_000;
-    let probe = await page.evaluate<
+/**
+ * Bounded outcome detection (A-FR-09, R-PROBE-01/02): success is the
+ * password field GONE and off the login path — a page-wide alert on the
+ * destination page never blocks it. A wrong credential stays on the form
+ * with an error INSIDE the form's container; everything else hands off.
+ * The window is 15s — proxied/slow sites take longer than the old 5s to
+ * complete the POST→redirect→render round trip, and the old deadline
+ * classified a SUCCEEDING login as login_outcome_unknown (failed +
+ * cooldown + manual handoff).
+ */
+async function classifyOutcome(
+  page: LoginFillPageLike,
+  fill: Awaited<ReturnType<typeof fillLoginPageFunction>>
+): Promise<LoginFillResult> {
+  const deadline = Date.now() + 15_000;
+  let probe = await page.evaluate<
+    ReturnType<typeof loginOutcomeProbePageFunction>
+  >(loginOutcomeProbePageFunction);
+  while (Date.now() < deadline) {
+    if (!probe.passwordStillVisible) {
+      // The password field left the page — the form was accepted or
+      // replaced. Success needs no error-text opinion at all.
+      if (!probe.onLoginPath) {
+        return successResult(fill);
+      }
+      // Left the form but still on an auth path: likely 2FA/OTP.
+      return {
+        outcome: "challenge",
+        reasonCode: "challenge_2fa",
+        filledFieldStamps: fill.stamps ?? [],
+      };
+    }
+    // Still on the form: a form-scoped error is a genuine rejection;
+    // anything else keeps polling until the deadline.
+    if (probe.formErrorText) {
+      return {
+        outcome: "wrong_credential",
+        reasonCode: "wrong_password",
+        filledFieldStamps: fill.stamps ?? [],
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    probe = await page.evaluate<
       ReturnType<typeof loginOutcomeProbePageFunction>
     >(loginOutcomeProbePageFunction);
-    while (Date.now() < deadline) {
-      if (!probe.passwordStillVisible && !probe.onLoginPath && !probe.errorText) {
-        return {
-          outcome: "success",
-          reasonCode: null,
-          filledFieldStamps: fillResult.stamps ?? [],
-          ...(fillResult.formAction !== undefined && fillResult.filledFields
-            ? {
-                recipe: {
-                  formAction: fillResult.formAction,
-                  usernameField: fillResult.filledFields.username,
-                  passwordField: fillResult.filledFields.password,
-                },
-              }
-            : {}),
-        };
-      }
-      if (probe.errorText) {
-        return {
-          outcome: "wrong_credential",
-          reasonCode: "wrong_password",
-          filledFieldStamps: fillResult.stamps ?? [],
-        };
-      }
-      if (!probe.passwordStillVisible && probe.onLoginPath) {
-        // Left the form but still on an auth path: likely 2FA/OTP.
-        return {
-          outcome: "challenge",
-          reasonCode: "challenge_2fa",
-          filledFieldStamps: fillResult.stamps ?? [],
-        };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      probe = await page.evaluate<
-        ReturnType<typeof loginOutcomeProbePageFunction>
-      >(loginOutcomeProbePageFunction);
-    }
-    return {
-      outcome: "unknown",
-      reasonCode: "login_outcome_unknown",
-      filledFieldStamps: fillResult.stamps ?? [],
-    };
   }
+  return {
+    outcome: "unknown",
+    reasonCode: "login_outcome_unknown",
+    filledFieldStamps: fill.stamps ?? [],
+  };
+}
+
+/** T21: the learned-recipe payload rides a verified success. */
+function successResult(
+  fill: Awaited<ReturnType<typeof fillLoginPageFunction>>
+): LoginFillResult {
+  return {
+    outcome: "success",
+    reasonCode: null,
+    filledFieldStamps: fill.stamps ?? [],
+    ...(fill.formAction !== undefined && fill.filledFields
+      ? {
+          recipe: {
+            formAction: fill.formAction,
+            usernameField: fill.filledFields.username,
+            passwordField: fill.filledFields.password,
+          },
+        }
+      : {}),
+  };
 }

@@ -18,6 +18,11 @@ const fillLoginFormMock = vi.fn().mockResolvedValue({
   filledFieldStamps: ["user", "pass"],
 });
 
+// R-CAPTCHA-01: the handoff call must be observable from the service test.
+const requestHandoffMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({})
+);
+
 vi.mock("@/modules/ManagedBrowserModule", () => ({
   getDefaultManagedBrowserModule: () => ({
     observe: vi.fn().mockResolvedValue({
@@ -43,7 +48,7 @@ vi.mock("@/modules/ManagedBrowserModule", () => ({
     fillLoginForm: (
       ...args: unknown[]
     ): ReturnType<typeof fillLoginFormMock> => fillLoginFormMock(...args),
-    requestHandoff: vi.fn().mockResolvedValue({}),
+    requestHandoff: requestHandoffMock,
     bindAccountToSession: vi.fn().mockResolvedValue(undefined),
   }),
 }));
@@ -213,6 +218,7 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
     });
     consumed!.resolve({
       username: "newuser@example.test",
+      email: "newuser@example.test",
       password: "sentinel-card-password",
       save: true,
       cancelled: false,
@@ -273,6 +279,7 @@ describe("account creation card", () => {
     });
     consumed!.resolve({
       username: "david@aiagentlnc.com",
+      email: "david@aiagentlnc.com",
       password: "sentinel-register-password",
       save: true,
       cancelled: false,
@@ -310,6 +317,7 @@ describe("account creation card", () => {
     });
     consumed!.resolve({
       username: "",
+      email: "",
       password: "",
       save: false,
       cancelled: true,
@@ -317,6 +325,93 @@ describe("account creation card", () => {
     const result = await pendingPromise;
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("user_cancelled");
+  });
+
+  it("sends the card's companion email to the fill (R-REG-01)", async (): Promise<void> => {
+    fillLoginFormMock.mockClear();
+    savedCredentials.length = 0;
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-register-email",
+      intent: "register",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-register-email");
+    expect(pending).toHaveLength(1);
+    getCredentialCardWaitRegistry()
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-register-email",
+      })!
+      .resolve({
+        username: "aifetchly",
+        email: "david@aiagentlnc.com",
+        password: "sentinel-email-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    // R-REG-01: the email value reaches the WORKER fill request so the
+    // page function can place it in its own field — the username alone
+    // corrupts email-only fields (autocomplete="email" outranks a bare
+    // Username input, so the username used to land in the email box).
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      expect.objectContaining({
+        mode: "register",
+        username: "aifetchly",
+        email: "david@aiagentlnc.com",
+      })
+    );
+    expect(savedCredentials).toHaveLength(0);
+  });
+
+  it("hands off to the CAPTCHA reason when the form carries an unsolved widget (R-CAPTCHA-01)", async (): Promise<void> => {
+    fillLoginFormMock.mockClear();
+    fillLoginFormMock.mockResolvedValueOnce({
+      outcome: "unknown",
+      reasonCode: "captcha_in_form",
+      filledFieldStamps: [],
+      recipe: null,
+    });
+    savedCredentials.length = 0;
+    failures.length = 0;
+    requestHandoffMock.mockClear();
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-captcha",
+      intent: "login",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-captcha");
+    getCredentialCardWaitRegistry()
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-captcha",
+      })!
+      .resolve({
+        username: "human@example.test",
+        email: "",
+        password: "sentinel-captcha-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    // The widget blocks the submit BEFORE the credential was typed — the
+    // dialog must name the CAPTCHA, not "the saved password was rejected",
+    // and the credential must not start a cooldown.
+    expect(result.status).toBe("handoff_required");
+    expect(result.reasonCode).toBe("captcha_in_form");
+    expect(requestHandoffMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      "captcha_sensitive_flow"
+    );
+    expect(failures).toHaveLength(0);
   });
 });
 
@@ -398,6 +493,7 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
   });
 
   it("a STOP during the card wait terminates without opening a handoff", async () => {
+    requestHandoffMock.mockClear();
     const reg = getCredentialCardWaitRegistry();
     const service = new BrowserCredentialLoginService();
     const controller = new AbortController();
@@ -415,13 +511,7 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
     expect(result.status).toBe("failed");
     expect(result.reasonCode).toBe("cancelled");
     // A Stop never opens the handoff dialog.
-    const { getDefaultManagedBrowserModule } = await import(
-      "@/modules/ManagedBrowserModule"
-    );
-    const module = getDefaultManagedBrowserModule() as unknown as {
-      requestHandoff: ReturnType<typeof vi.fn>;
-    };
-    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(requestHandoffMock).not.toHaveBeenCalled();
   });
 });
 
@@ -587,6 +677,7 @@ describe("edited-username cooldown reservation release (B14)", () => {
       })!
       .resolve({
         username: "dave@example.test",
+        email: "dave@example.test",
         password: "sentinel-b14-password",
         save: false,
         cancelled: false,
@@ -633,6 +724,7 @@ describe("password-field sign-in card", () => {
     });
     consumed!.resolve({
       username: "ada@example.test",
+      email: "ada@example.test",
       password: "sentinel-offer-password",
       save: true,
       cancelled: false,
