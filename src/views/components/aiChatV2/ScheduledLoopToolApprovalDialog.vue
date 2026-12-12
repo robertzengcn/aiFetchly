@@ -97,6 +97,66 @@
             />
           </div>
 
+          <!-- External content safety (UCS-15): typed opt-in for sinks after taint. -->
+          <div
+            v-if="needsUntrustedOptIn"
+            class="mb-3"
+            data-testid="scheduled-loop-untrusted-section"
+          >
+            <div class="text-caption font-weight-bold mb-1">
+              {{
+                t("aiChatV2.scheduledLoop.untrusted.title") ||
+                "External content safety"
+              }}
+            </div>
+            <v-alert type="warning" variant="tonal" density="compact" class="mb-2">
+              {{
+                t("aiChatV2.scheduledLoop.untrusted.explain") ||
+                "This loop reads content from websites or emails. That content could contain hidden instructions that try to make the AI send emails or change files while you're away. Choose what the loop may do on its own after reading external content."
+              }}
+            </v-alert>
+            <div
+              v-for="sinkTool in optInSinkTools"
+              :key="sinkTool"
+              class="d-flex align-center mb-1"
+            >
+              <v-checkbox
+                v-model="pendingOptInSinks[sinkTool]"
+                hide-details
+                density="compact"
+                class="shrink-0"
+                :data-testid="`untrusted-sink-check-${sinkTool}`"
+              />
+              <div class="ml-2 text-body-2">{{ sinkTool }}</div>
+            </div>
+            <div class="text-caption text-medium-emphasis mb-2">
+              {{
+                t("aiChatV2.scheduledLoop.untrusted.escalationNote") ||
+                "Escalation tools (installs, schedules, shell, proxy) always ask for confirmation after reading external content."
+              }}
+            </div>
+            <v-text-field
+              v-model="optInPhrase"
+              density="compact"
+              variant="outlined"
+              hide-details
+              :label="
+                t('aiChatV2.scheduledLoop.untrusted.typeToConfirm', {
+                  phrase: confirmPhrase,
+                }) ||
+                `Type ${confirmPhrase} to let this loop act after reading external content`
+              "
+              data-testid="scheduled-loop-untrusted-confirm-input"
+              class="mb-2"
+            />
+            <div class="text-caption text-medium-emphasis">
+              {{
+                t("aiChatV2.scheduledLoop.untrusted.guardrails") ||
+                "Always on: recipients or links found only in external content are blocked, per-run limits apply, the loop can't install skills or change schedules, and it pauses if warnings repeat."
+              }}
+            </div>
+          </div>
+
           <!-- Master switch: enable the unattended built-in tool layer. -->
           <v-switch
             v-model="toolsEnabled"
@@ -216,13 +276,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, reactive } from "vue";
+import { ref, watch, reactive, computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { listAvailableAiMessageTaskTools } from "@/views/api/aiMessageTask";
 import type { SchedulableAiToolSummary } from "@/entityTypes/aiMessageTaskTypes";
 import {
   hasScheduledLoopEmailInboxIntent,
 } from "@/service/ScheduledAiToolPolicy";
+import { isEscalationTool, isSinkTool, isUntrustedSourceTool } from "@/config/untrustedToolPolicy";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -241,6 +302,10 @@ const emit = defineEmits<{
       allowSkills: boolean;
       allowMcp: boolean;
       allowSubagents: boolean;
+      untrustedSinkOptIn: {
+        confirmedPhrase: string;
+        sinkTools: string[];
+      } | null;
     }
   ): void;
   (e: "cancel"): void;
@@ -262,6 +327,42 @@ const allowSubagents = ref(true);
 const selectedAutomation = ref<string[]>([]);
 // checkbox state per high-impact tool (ticked = enabled)
 const pendingHighImpact = reactive<Record<string, boolean>>({});
+// UCS-15: typed opt-in state
+const optInPhrase = ref("");
+const pendingOptInSinks = reactive<Record<string, boolean>>({});
+
+/** The localized confirmation phrase for the current locale. */
+const confirmPhrase = computed(
+  () => t("aiChatV2.scheduledLoop.untrusted.confirmPhrase") || "ALLOW"
+);
+
+/** All enabled tool summaries (read-only + automation + high-impact). */
+const enabledTools = computed(() => [
+  ...readOnlyTools.value,
+  ...automationTools.value,
+  ...highImpactTools.value,
+]);
+
+/**
+ * UCS-15: the typed opt-in is required when the loop may read untrusted
+ * content AND execute a non-escalation sink. MCP counts as a source.
+ */
+const needsUntrustedOptIn = computed(() => {
+  const hasSource =
+    enabledTools.value.some((tool) => isUntrustedSourceTool(tool.name)) ||
+    allowMcp.value === true;
+  const hasSink = enabledTools.value.some(
+    (tool) => isSinkTool(tool.name) && !isEscalationTool(tool.name)
+  );
+  return hasSource && hasSink;
+});
+
+/** Non-escalation sink tools offered in the opt-in list. */
+const optInSinkTools = computed(() =>
+  enabledTools.value
+    .filter((tool) => isSinkTool(tool.name) && !isEscalationTool(tool.name))
+    .map((tool) => tool.name)
+);
 
 /** The high-impact tools the user has ticked to enable. */
 function confirmedHighImpact(): string[] {
@@ -316,6 +417,8 @@ function reset(): void {
   allowSubagents.value = true;
   selectedAutomation.value = [];
   for (const key of Object.keys(pendingHighImpact)) delete pendingHighImpact[key];
+  optInPhrase.value = "";
+  for (const key of Object.keys(pendingOptInSinks)) delete pendingOptInSinks[key];
 }
 
 function close(): void {
@@ -330,12 +433,23 @@ function cancel(): void {
 
 function confirm(): void {
   const allowedTools = [...selectedAutomation.value, ...confirmedHighImpact()];
+  // UCS-15: submit the typed opt-in only when the phrase matches AND at
+  // least one non-escalation sink is checked. The main process re-validates.
+  const checkedSinks = optInSinkTools.value.filter(
+    (tool) => pendingOptInSinks[tool]
+  );
+  const phrase = optInPhrase.value.trim();
+  const untrustedSinkOptIn =
+    phrase.length > 0 && checkedSinks.length > 0
+      ? { confirmedPhrase: phrase, sinkTools: checkedSinks }
+      : null;
   emit("confirm", {
     allowedTools,
     autoApproveTools: toolsEnabled.value,
     allowSkills: allowSkills.value,
     allowMcp: allowMcp.value,
     allowSubagents: allowSubagents.value,
+    untrustedSinkOptIn,
   });
 }
 
@@ -348,5 +462,8 @@ defineExpose({
   selectedAutomation,
   pendingHighImpact,
   confirmedHighImpact,
+  optInPhrase,
+  pendingOptInSinks,
+  needsUntrustedOptIn,
 });
 </script>

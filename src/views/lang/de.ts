@@ -2848,6 +2848,24 @@ export default {
       autoApproveWarning:
         "Diese Tools werden bei jedem Durchlauf automatisch ausgeführt, solange die Schleife aktiv ist.",
       createLoop: "Schleife planen",
+      untrusted: {
+        title: "Sicherheit externer Inhalte",
+        explain:
+          "Diese Schleife liest Inhalte von Websites oder E-Mails. Diese Inhalte könnten versteckte Anweisungen enthalten, die versuchen, die KI in Ihrer Abwesenheit E-Mails senden oder Dateien ändern zu lassen. Wählen Sie, was die Schleife nach dem Lesen externer Inhalte selbstständig tun darf.",
+        typeToConfirm:
+          "Tippen Sie {phrase}, um dieser Schleife zu erlauben, nach dem Lesen externer Inhalte zu handeln",
+        guardrails:
+          "Immer aktiv: Empfänger oder Links, die nur in externem Inhalt vorkommen, werden blockiert, Limits pro Lauf gelten, die Schleife kann keine Skills installieren oder Zeitpläne ändern, und sie pausiert bei wiederholten Warnungen.",
+        cleared:
+          "Der Prompt oder die Tools der Schleife haben sich geändert, die Erlaubnis, nach dem Lesen externer Inhalte zu handeln, wurde deaktiviert. Bestätigen Sie erneut, um sie wiederherzustellen.",
+        escalationNote:
+          "Eskalations-Tools (Installationen, Zeitpläne, Shell, Proxy) verlangen nach dem Lesen externer Inhalte immer eine Bestätigung.",
+        confirmPhrase: "ERLAUBEN",
+      },
+      safetySummary:
+        "Sicherheitszusammenfassung: {sources} Quellen gelesen, {warnings} Warnungen, {executed} Aktionen ausgeführt, {blocked} blockiert",
+      circuitBreaker:
+        "Schleife pausiert: Externer Inhalt hat wiederholt versucht, die KI zu instruieren.",
       enableTools: "Integrierte Tools unbeaufsichtigt ausführen erlauben",
       extendedCapabilities: "Erweiterte Fähigkeiten",
       allowSkills: "Importierte Skills erlauben",
@@ -3407,6 +3425,20 @@ export default {
     scope_invalid: "Ungültiger Verlaufsbereich. Bitte erneut versuchen.",
     load_error: "Verlauf konnte nicht geladen werden. {message}",
     empty: "Noch kein archivierter Verlauf für diese Unterhaltung.",
+  },
+  untrustedContent: {
+    extracting: "Wird sicher extrahiert…",
+    viewRaw: "Seiteninhalt anzeigen",
+    injectionBadge:
+      "Diese Seite enthielt Anweisungen an die KI. Diese wurden ignoriert.",
+    highTaintBanner:
+      "Externaler Inhalt wurde in diesen Chat geladen. Aktionen erfordern eine Bestätigung.",
+    approval: {
+      reason:
+        "Vorgeschlagen nach dem Lesen von {count} externen Quelle(n): {hosts}",
+      untrustedArg: "Aus externem Inhalt",
+      allowOnce: "Nur diesmal erlauben",
+    },
   },
   aiChatCompaction: {
     status_idle: "Inaktiv",

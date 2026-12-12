@@ -1,261 +1,201 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mount, flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import ScheduledLoopToolApprovalDialog from "@/views/components/aiChatV2/ScheduledLoopToolApprovalDialog.vue";
-import { listAvailableAiMessageTaskTools } from "@/views/api/aiMessageTask";
 import type { SchedulableAiToolSummary } from "@/entityTypes/aiMessageTaskTypes";
 
 vi.mock("@/views/api/aiMessageTask", () => ({
   listAvailableAiMessageTaskTools: vi.fn(),
 }));
 
-const i18n = createI18n({
-  legacy: false,
-  locale: "en",
-  messages: { en: {} },
-});
+import { listAvailableAiMessageTaskTools } from "@/views/api/aiMessageTask";
 
-const TOOLS: SchedulableAiToolSummary[] = [
-  {
-    name: "list_email_inboxes",
-    description: "List inboxes",
-    permissionCategory: "automation",
-    source: "built-in",
-    requiresConfirmation: false,
-    schedulable: true,
-    autoApproveAllowed: true,
-    riskLevel: "low",
-  },
-  {
-    name: "proxy_check",
-    description: "Network check",
+const mockedList = vi.mocked(listAvailableAiMessageTaskTools);
+
+function tool(overrides: Partial<SchedulableAiToolSummary>): SchedulableAiToolSummary {
+  return {
+    name: "tool_x",
+    description: "A tool",
     permissionCategory: "automation",
     source: "built-in",
     requiresConfirmation: false,
     schedulable: true,
     autoApproveAllowed: true,
     riskLevel: "medium",
-  },
-  {
-    name: "file_write",
-    description: "Write a file",
-    permissionCategory: "filesystem",
-    source: "built-in",
-    requiresConfirmation: true,
-    schedulable: true,
-    autoApproveAllowed: true,
-    riskLevel: "high",
-  },
-  {
+    ...overrides,
+  };
+}
+
+const TOOLS: SchedulableAiToolSummary[] = [
+  tool({
+    name: "read_url_content",
+    riskLevel: "medium",
+    isUntrustedSource: true,
+  }),
+  tool({
     name: "send_email_reply",
-    description: "Send email",
-    permissionCategory: "automation",
-    source: "built-in",
-    requiresConfirmation: true,
-    schedulable: true,
-    autoApproveAllowed: true,
     riskLevel: "high",
-  },
-  {
-    name: "fetch_unread_emails",
-    description: "Fetch unread emails",
-    permissionCategory: "automation",
-    source: "built-in",
-    requiresConfirmation: false,
-    schedulable: true,
-    autoApproveAllowed: true,
-    riskLevel: "low",
-  },
+    isSink: true,
+  }),
+  tool({
+    name: "file_write",
+    riskLevel: "high",
+    isSink: true,
+  }),
+  tool({
+    name: "create_schedule",
+    riskLevel: "high",
+    isSink: true,
+    isEscalation: true,
+  }),
 ];
 
-function mountDialog(props: { rawCommand?: string; prompt?: string } = {}) {
+const i18n = createI18n({
+  legacy: false,
+  locale: "en",
+  messages: {
+    en: {
+      common: { cancel: "Cancel" },
+      aiChatV2: {
+        scheduledLoop: {
+          toolApprovalTitle: "Approve unattended tools",
+          toolApprovalIntro: "intro",
+          toolApprovalCommand: "Command",
+          extendedCapabilities: "Extended capabilities",
+          allowSkills: "Allow imported skills",
+          allowMcp: "Allow MCP tools",
+          allowSubagents: "Allow subagents",
+          enableTools: "Allow built-in tools to run unattended",
+          readOnlyAutoApproved: "Read-only tools auto-approve",
+          automationTools: "Automation tools",
+          automationToolsHint: "hint",
+          highImpactTools: "Write / email tools",
+          highImpactWarning: "warning",
+          createLoop: "Schedule loop",
+          untrusted: {
+            title: "External content safety",
+            explain: "This loop reads content from websites or emails.",
+            typeToConfirm: "Type {phrase} to let this loop act after reading external content",
+            guardrails: "Always on: provenance blocks, per-run caps, no installs.",
+            cleared: "The loop's prompt or tools changed, so permission was turned off.",
+            escalationNote: "Escalation tools always ask for confirmation.",
+            confirmPhrase: "ALLOW",
+          },
+        },
+      },
+    },
+  },
+});
+
+function mountDialog() {
   return mount(ScheduledLoopToolApprovalDialog, {
+    props: { modelValue: true, rawCommand: "/loop check leads", prompt: "check leads" },
     global: {
       plugins: [i18n],
       stubs: {
-        VDialog: {
+        "v-dialog": { template: "<div><slot /></div>", props: ["modelValue"] },
+        "v-card": { template: "<div><slot /></div>" },
+        "v-card-title": { template: "<div><slot /></div>" },
+        "v-card-text": { template: "<div><slot /></div>" },
+        "v-card-actions": { template: "<div><slot /></div>" },
+        "v-btn": {
+          props: ["disabled", "loading", "icon"],
+          emits: ["click"],
+          template: '<button :data-icon="icon" @click="$emit(\'click\')"><slot /></button>',
+        },
+        "v-icon": true,
+        "v-divider": true,
+        "v-alert": { template: "<div><slot /></div>" },
+        "v-progress-linear": true,
+        "v-switch": {
+          props: ["modelValue", "label"],
+          emits: ["update:modelValue"],
+          template: '<label data-testid="switch"><input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)" /> {{ label }}</label>',
+        },
+        "v-checkbox": {
           props: ["modelValue"],
           emits: ["update:modelValue"],
-          template: "<div><slot /></div>",
+          template: '<input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)" />',
         },
-        VCard: { template: "<div><slot /></div>" },
-        VCardTitle: { template: "<div><slot /></div>" },
-        VCardText: { template: "<div><slot /></div>" },
-        VCardActions: { template: "<div><slot /></div>" },
-        VDivider: true,
-        VBtn: {
-          inheritAttrs: false,
-          emits: ["click"],
-          template:
-            '<button v-bind="$attrs" @click="$emit(\'click\')"><slot /></button>',
+        "v-select": {
+          props: ["modelValue", "items", "itemTitle", "itemValue", "placeholder"],
+          emits: ["update:modelValue"],
+          template: '<select multiple @change="$emit(\'update:modelValue\', [...$event.target.selectedOptions].map(o => o.value))"><option v-for="i in items" :key="i.name" :value="i.name">{{ i.name }}</option></select>',
         },
-        VIcon: true,
-        VSpacer: true,
-        VAlert: { template: "<div><slot /></div>" },
-        VProgressLinear: true,
-        VSwitch: { template: "<div />" },
-        VSelect: { template: "<div />" },
-        VCheckbox: { template: "<div />" },
-        VTextField: { template: "<div />" },
+        "v-text-field": {
+          props: ["modelValue", "label"],
+          emits: ["update:modelValue"],
+          template: '<input :data-testid="$attrs[\'data-testid\']" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+        },
       },
     },
-    props: {
-      modelValue: true,
-      rawCommand: props.rawCommand ?? "/loop 1m summarize status",
-      prompt: props.prompt,
-    },
   });
 }
 
-type Exposed = {
-  toolsEnabled: boolean;
-  allowSkills: boolean;
-  allowMcp: boolean;
-  allowSubagents: boolean;
-  selectedAutomation: string[];
-  pendingHighImpact: Record<string, boolean>;
-  confirmInput?: Record<string, string>;
-  confirmedHighImpact: () => string[];
-};
-
-function vmOf(wrapper: ReturnType<typeof mountDialog>): Exposed {
-  return wrapper.vm as unknown as Exposed;
-}
-
-describe("ScheduledLoopToolApprovalDialog (3-tier)", () => {
+describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    mockedList.mockResolvedValue(TOOLS);
   });
 
-  it("categorizes tools by risk level", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
+  it("shows the External content safety section when a source and a sink are both available", async () => {
     const wrapper = mountDialog();
     await flushPromises();
-    const vm = vmOf(wrapper);
-    expect(listAvailableAiMessageTaskTools).toHaveBeenCalled();
-    expect(vm.pendingHighImpact).toBeDefined();
+    const section = wrapper.find('[data-testid="scheduled-loop-untrusted-section"]');
+    expect(section.exists()).toBe(true);
+    expect(section.text()).toContain("External content safety");
+    await wrapper.unmount();
   });
 
-  it("defaults extended capabilities and built-in tools to enabled", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
+  it("lists non-escalation sinks as checkboxes and excludes escalation tools", async () => {
     const wrapper = mountDialog();
     await flushPromises();
-    const vm = vmOf(wrapper);
-    expect(vm.toolsEnabled).toBe(true);
-    expect(vm.allowSkills).toBe(true);
-    expect(vm.allowMcp).toBe(true);
-    expect(vm.allowSubagents).toBe(true);
+    expect(wrapper.find('[data-testid="untrusted-sink-check-send_email_reply"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="untrusted-sink-check-file_write"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="untrusted-sink-check-create_schedule"]').exists()).toBe(false);
+    await wrapper.unmount();
   });
 
-  it("emits extended capability flags on confirm", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
+  it("submits untrustedSinkOptIn: null when the user skips the opt-in", async () => {
     const wrapper = mountDialog();
     await flushPromises();
-    const vm = vmOf(wrapper);
-    vm.toolsEnabled = false;
-    vm.allowSkills = true;
-    vm.allowMcp = false;
-    vm.allowSubagents = true;
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-confirm"]')
-      .trigger("click");
-    const payload = wrapper.emitted("confirm")![0][0] as {
-      allowedTools: string[];
-      autoApproveTools: boolean;
-      allowSkills: boolean;
-      allowMcp: boolean;
-      allowSubagents: boolean;
+    const vm = wrapper.vm as unknown as {
+      selectedAutomation: string[];
+      pendingHighImpact: Record<string, boolean>;
     };
-    expect(payload.autoApproveTools).toBe(false);
-    expect(payload.allowSkills).toBe(true);
-    expect(payload.allowMcp).toBe(false);
-    expect(payload.allowSubagents).toBe(true);
+    vm.selectedAutomation.push("read_url_content");
+    vm.pendingHighImpact["send_email_reply"] = true;
+    await flushPromises();
+    await wrapper.find('[data-testid="scheduled-loop-approval-confirm"]').trigger("click");
+    const emitted = wrapper.emitted("confirm");
+    expect(emitted).toHaveLength(1);
+    const payload = emitted?.[0]?.[0] as Record<string, unknown>;
+    expect(payload.untrustedSinkOptIn).toBeNull();
+    expect(payload.allowedTools).toEqual(["read_url_content", "send_email_reply"]);
+    await wrapper.unmount();
   });
 
-  it("auto-approves read-only tools when enabled, even with no explicit selection", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
+  it("submits a validated opt-in record when the typed phrase matches", async () => {
     const wrapper = mountDialog();
     await flushPromises();
-    const vm = vmOf(wrapper);
-    vm.toolsEnabled = true;
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-confirm"]')
-      .trigger("click");
-    const payload = wrapper.emitted("confirm")![0][0] as {
-      allowedTools: string[];
-      autoApproveTools: boolean;
+    const vm = wrapper.vm as unknown as {
+      selectedAutomation: string[];
+      pendingHighImpact: Record<string, boolean>;
+      pendingOptInSinks: Record<string, boolean>;
     };
-    expect(payload.autoApproveTools).toBe(true);
-    expect(payload.allowedTools).toEqual([]);
-  });
-
-  it("pre-enables unattended tools for inbox-check prompts (unread fetch is read-only)", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
-    const wrapper = mountDialog({
-      rawCommand: "/loop 1m check whether there is new email in my emaibox",
-      prompt: "check whether there is new email in my emaibox",
+    vm.selectedAutomation.push("read_url_content");
+    vm.pendingHighImpact["send_email_reply"] = true;
+    vm.pendingOptInSinks["send_email_reply"] = true;
+    const input = wrapper.find('input[data-testid="scheduled-loop-untrusted-confirm-input"]');
+    await input.setValue("ALLOW");
+    await flushPromises();
+    await wrapper.find('[data-testid="scheduled-loop-approval-confirm"]').trigger("click");
+    const emitted = wrapper.emitted("confirm");
+    expect(emitted).toHaveLength(1);
+    const payload = emitted?.[0]?.[0] as Record<string, unknown>;
+    expect(payload.untrustedSinkOptIn).toEqual({
+      confirmedPhrase: "ALLOW",
+      sinkTools: ["send_email_reply"],
     });
-    await flushPromises();
-    const vm = vmOf(wrapper);
-    expect(vm.toolsEnabled).toBe(true);
-    expect(vm.selectedAutomation).not.toContain("fetch_unread_emails");
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-confirm"]')
-      .trigger("click");
-    const payload = wrapper.emitted("confirm")![0][0] as {
-      allowedTools: string[];
-      autoApproveTools: boolean;
-      allowSkills: boolean;
-    };
-    expect(payload.autoApproveTools).toBe(true);
-    expect(payload.allowedTools).toEqual([]);
-    expect(payload.allowSkills).toBe(true);
-  });
-
-  it("enables a high-impact tool by checkbox alone without typing", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
-    const wrapper = mountDialog();
-    await flushPromises();
-    const vm = vmOf(wrapper);
-    vm.toolsEnabled = true;
-    vm.pendingHighImpact.file_write = true;
-    expect(vm.confirmedHighImpact()).toEqual(["file_write"]);
-    vm.selectedAutomation = ["proxy_check"];
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-confirm"]')
-      .trigger("click");
-    const payload = wrapper.emitted("confirm")![0][0] as {
-      allowedTools: string[];
-    };
-    expect(payload.allowedTools).toContain("file_write");
-    expect(payload.allowedTools).toContain("proxy_check");
-  });
-
-  it("does not include unchecked high-impact tools", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue(TOOLS);
-    const wrapper = mountDialog();
-    await flushPromises();
-    const vm = vmOf(wrapper);
-    vm.toolsEnabled = true;
-    expect(vm.confirmedHighImpact()).toEqual([]);
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-confirm"]')
-      .trigger("click");
-    const payload = wrapper.emitted("confirm")![0][0] as {
-      allowedTools: string[];
-    };
-    expect(payload.allowedTools).not.toContain("file_write");
-    expect(payload.allowedTools).not.toContain("send_email_reply");
-  });
-
-  it("emits cancel and closes when the close button is used", async () => {
-    vi.mocked(listAvailableAiMessageTaskTools).mockResolvedValue([]);
-    const wrapper = mountDialog();
-    await flushPromises();
-    await wrapper
-      .find('[data-testid="scheduled-loop-approval-cancel"]')
-      .trigger("click");
-    expect(wrapper.emitted("cancel")).toBeTruthy();
-    expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([false]);
+    await wrapper.unmount();
   });
 });

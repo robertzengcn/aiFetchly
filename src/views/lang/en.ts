@@ -2875,6 +2875,24 @@ export default {
         "These run unattended on every occurrence. Injected content could overwrite files or send email as you. Tick each tool to enable.",
       typeToConfirm: "Type {name} to confirm",
       createLoop: "Schedule loop",
+      untrusted: {
+        title: "External content safety",
+        explain:
+          "This loop reads content from websites or emails. That content could contain hidden instructions that try to make the AI send emails or change files while you're away. Choose what the loop may do on its own after reading external content.",
+        typeToConfirm:
+          "Type {phrase} to let this loop act after reading external content",
+        guardrails:
+          "Always on: recipients or links found only in external content are blocked, per-run limits apply, the loop can't install skills or change schedules, and it pauses if warnings repeat.",
+        cleared:
+          "The loop's prompt or tools changed, so permission to act after reading external content was turned off. Confirm again to restore it.",
+        escalationNote:
+          "Escalation tools (installs, schedules, shell, proxy) always ask for confirmation after reading external content.",
+        confirmPhrase: "ALLOW",
+      },
+      safetySummary:
+        "Safety summary: {sources} sources read, {warnings} warnings, {executed} actions run, {blocked} blocked",
+      circuitBreaker:
+        "Loop paused: external content repeatedly tried to instruct the AI.",
       errors: {
         INVALID_LOOP_SYNTAX: "The /loop command could not be parsed.",
         INVALID_INTERVAL: "The interval must be between 1 minute and 24 hours.",
@@ -3412,6 +3430,19 @@ export default {
     scope_invalid: "Invalid history scope. Please retry.",
     load_error: "Failed to load history. {message}",
     empty: "No archived history yet for this conversation.",
+  },
+  untrustedContent: {
+    extracting: "Extracting safely…",
+    viewRaw: "View page content",
+    injectionBadge:
+      "This page contained instructions aimed at AI. They were ignored.",
+    highTaintBanner:
+      "External content was loaded into this chat. Actions will ask for confirmation.",
+    approval: {
+      reason: "Proposed after reading {count} external source(s): {hosts}",
+      untrustedArg: "From external content",
+      allowOnce: "Allow this once",
+    },
   },
   aiChatCompaction: {
     status_idle: "Idle",

@@ -2863,6 +2863,24 @@ export default {
       autoApproveWarning:
         "Estas herramientas se ejecutarán automáticamente en cada ocurrencia mientras el bucle esté activo.",
       createLoop: "Programar bucle",
+      untrusted: {
+        title: "Seguridad de contenido externo",
+        explain:
+          "Este bucle lee contenido de sitios web o correos. Ese contenido podría contener instrucciones ocultas que intenten que la IA envíe correos o modifique archivos mientras no estás. Elige lo que el bucle puede hacer por sí solo tras leer contenido externo.",
+        typeToConfirm:
+          "Escribe {phrase} para permitir que este bucle actúe tras leer contenido externo",
+        guardrails:
+          "Siempre activo: los destinatarios o enlaces que solo aparecen en contenido externo se bloquean, se aplican límites por ejecución, el bucle no puede instalar habilidades ni cambiar programaciones, y se pausa si las advertencias se repiten.",
+        cleared:
+          "El mensaje o las herramientas del bucle cambiaron, así que el permiso para actuar tras leer contenido externo se desactivó. Confirma de nuevo para restaurarlo.",
+        escalationNote:
+          "Las herramientas de escalada (instalaciones, programaciones, shell, proxy) siempre piden confirmación tras leer contenido externo.",
+        confirmPhrase: "PERMITIR",
+      },
+      safetySummary:
+        "Resumen de seguridad: {sources} fuentes leídas, {warnings} avisos, {executed} acciones ejecutadas, {blocked} bloqueadas",
+      circuitBreaker:
+        "Bucle pausado: el contenido externo intentó instruir a la IA repetidamente.",
       enableTools: "Permitir herramientas integradas sin supervisión",
       extendedCapabilities: "Capacidades extendidas",
       allowSkills: "Permitir skills importadas",
@@ -3416,6 +3434,19 @@ export default {
     scope_invalid: "Ámbito de historial no válido. Reintente.",
     load_error: "Error al cargar el historial. {message}",
     empty: "Aún no hay historial archivado para esta conversación.",
+  },
+  untrustedContent: {
+    extracting: "Extrayendo de forma segura…",
+    viewRaw: "Ver contenido de la página",
+    injectionBadge:
+      "Esta página contenía instrucciones dirigidas a la IA. Fueron ignoradas.",
+    highTaintBanner:
+      "Se cargó contenido externo en este chat. Las acciones pedirán confirmación.",
+    approval: {
+      reason: "Propuesto tras leer {count} fuente(s) externa(s): {hosts}",
+      untrustedArg: "De contenido externo",
+      allowOnce: "Permitir solo esta vez",
+    },
   },
   aiChatCompaction: {
     status_idle: "Inactivo",

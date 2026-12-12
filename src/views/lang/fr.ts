@@ -2841,6 +2841,24 @@ export default {
       autoApproveWarning:
         "Ces outils s'exécuteront automatiquement à chaque occurrence tant que la boucle est active.",
       createLoop: "Planifier la boucle",
+      untrusted: {
+        title: "Sécurité du contenu externe",
+        explain:
+          "Cette boucle lit du contenu de sites web ou d'e-mails. Ce contenu peut contenir des instructions cachées qui tentent de faire envoyer des e-mails ou modifier des fichiers par l'IA en votre absence. Choisissez ce que la boucle peut faire seule après avoir lu du contenu externe.",
+        typeToConfirm:
+          "Saisissez {phrase} pour permettre à cette boucle d'agir après la lecture de contenu externe",
+        guardrails:
+          "Toujours actifs : les destinataires ou liens présents uniquement dans du contenu externe sont bloqués, des limites par exécution s'appliquent, la boucle ne peut pas installer de compétences ni modifier de planifications, et elle se met en pause si les avertissements se répètent.",
+        cleared:
+          "Le prompt ou les outils de la boucle ont changé, l'autorisation d'agir après lecture de contenu externe a été désactivée. Confirmez à nouveau pour la rétablir.",
+        escalationNote:
+          "Les outils d'escalade (installations, planifications, shell, proxy) demandent toujours une confirmation après lecture de contenu externe.",
+        confirmPhrase: "AUTORISER",
+      },
+      safetySummary:
+        "Résumé de sécurité : {sources} sources lues, {warnings} avertissements, {executed} actions exécutées, {blocked} bloquées",
+      circuitBreaker:
+        "Boucle en pause : le contenu externe a tenté d'instruire l'IA à plusieurs reprises.",
       enableTools: "Autoriser les outils intégrés sans surveillance",
       extendedCapabilities: "Capacités étendues",
       allowSkills: "Autoriser les compétences importées",
@@ -3395,6 +3413,19 @@ export default {
     scope_invalid: "Portée de l'historique invalide. Veuillez réessayer.",
     load_error: "Échec du chargement de l'historique. {message}",
     empty: "Aucun historique archivé pour cette conversation.",
+  },
+  untrustedContent: {
+    extracting: "Extraction sécurisée…",
+    viewRaw: "Voir le contenu de la page",
+    injectionBadge:
+      "Cette page contenait des instructions destinées à l'IA. Elles ont été ignorées.",
+    highTaintBanner:
+      "Du contenu externe a été chargé dans cette conversation. Les actions demanderont une confirmation.",
+    approval: {
+      reason: "Proposé après la lecture de {count} source(s) externe(s) : {hosts}",
+      untrustedArg: "Issu d'un contenu externe",
+      allowOnce: "Autoriser cette fois",
+    },
   },
   aiChatCompaction: {
     status_idle: "Inactif",

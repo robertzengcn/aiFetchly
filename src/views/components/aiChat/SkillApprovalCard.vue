@@ -8,6 +8,23 @@
           : t('skills.approval_title')
       }}</span>
     </div>
+    <!-- UCS-14: provenance banner naming the external sources read. -->
+    <v-alert
+      v-if="taintProvenance"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="mb-2"
+      data-testid="taint-provenance-banner"
+    >
+      {{
+        t('untrustedContent.approval.reason', {
+          count: taintProvenance.sourceCount,
+          hosts: taintProvenance.sourceOrigins.join(', '),
+        }) ||
+        `Proposed after reading ${taintProvenance.sourceCount} external source(s): ${taintProvenance.sourceOrigins.join(', ')}`
+      }}
+    </v-alert>
     <div class="approval-body">
       <div class="skill-info">
         <v-chip size="small" color="primary" variant="tonal" class="mr-2">
@@ -24,6 +41,23 @@
             : t('skills.approval_description')
         }}
       </p>
+      <!-- UCS-14: highlighted untrusted-origin argument chips. -->
+      <div
+        v-if="taintProvenance && taintProvenance.untrustedArgs.length > 0"
+        class="mt-2"
+      >
+        <div
+          v-for="finding in taintProvenance.untrustedArgs"
+          :key="finding.argPath"
+          class="d-flex align-center mb-1"
+          :data-testid="`untrusted-arg-chip-${finding.argPath.replace(/[[\].]/g, '_')}`"
+        >
+          <v-chip size="x-small" color="orange" variant="tonal" class="mr-2">
+            {{ t('untrustedContent.approval.untrustedArg') || 'From external content' }}
+          </v-chip>
+          <code class="text-caption">{{ finding.value }}</code>
+        </div>
+      </div>
       <!-- Filesystem workspace preview -->
       <div v-if="workspaceRoot" class="skill-approval__fs mt-2">
         <v-icon size="small" start>mdi-folder</v-icon>
@@ -90,9 +124,15 @@
         data-testid="ai-chat-permission-allow-once"
         @click="handleAllowOnce"
       >
-        {{ t('skills.approval_allow_once') }}
+        {{
+          oneShotOnly
+            ? t('untrustedContent.approval.allowOnce') || 'Allow this once'
+            : t('skills.approval_allow_once')
+        }}
       </v-btn>
+      <!-- UCS-14: "Always allow" must never be offered on a taint-escalated card. -->
       <v-btn
+        v-if="!oneShotOnly"
         size="small"
         variant="flat"
         color="primary"
@@ -110,6 +150,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import type { TaintPermissionPreview } from "@/entityTypes/untrustedContentTypes";
 
 const { t } = useI18n();
 
@@ -143,6 +184,10 @@ interface Props {
   relativePath?: string;
   disabled?: boolean;
   loading?: boolean;
+  /** UCS-14: taint-escalated approval payload (reason + untrusted args). */
+  taintProvenance?: TaintPermissionPreview;
+  /** UCS-14: one-shot only — hide "Always allow", label primary "Allow this once". */
+  oneShotOnly?: boolean;
 }
 
 const props = defineProps<Props>();

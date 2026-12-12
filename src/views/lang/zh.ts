@@ -2722,6 +2722,24 @@ export default {
       autoApprove: "自动运行已批准的工具",
       autoApproveWarning: "在循环激活期间，这些工具将在每次执行时自动运行。",
       createLoop: "创建定时循环",
+      untrusted: {
+        title: "外部内容安全",
+        explain:
+          "此循环会读取网站或邮件内容。这些内容可能包含隐藏指令，试图在你离开时让 AI 发送邮件或修改文件。请选择循环在读取外部内容后可以自主执行的操作。",
+        typeToConfirm:
+          "输入 {phrase} 以允许此循环在读取外部内容后执行操作",
+        guardrails:
+          "始终生效：仅出现在外部内容中的收件人或链接会被阻止，单次运行有上限，循环不能安装技能或修改计划，警告重复时自动暂停。",
+        cleared:
+          "循环的提示词或工具已更改，读取外部内容后执行操作的权限已关闭。请重新确认以恢复。",
+        escalationNote:
+          "升级类工具（安装、计划、shell、代理）在读取外部内容后始终需要确认。",
+        confirmPhrase: "允许",
+      },
+      safetySummary:
+        "安全摘要：读取 {sources} 个来源，{warnings} 次警告，执行 {executed} 个操作，{blocked} 个被阻止",
+      circuitBreaker:
+        "循环已暂停：外部内容多次试图指示 AI。",
       enableTools: "允许内置工具无人值守运行",
       extendedCapabilities: "扩展能力",
       allowSkills: "允许导入技能",
@@ -3234,6 +3252,17 @@ export default {
     scope_invalid: "历史范围无效，请重试。",
     load_error: "加载历史失败。{message}",
     empty: "此对话暂无归档历史。",
+  },
+  untrustedContent: {
+    extracting: "正在安全提取…",
+    viewRaw: "查看页面内容",
+    injectionBadge: "该页面包含针对 AI 的指令，已被忽略。",
+    highTaintBanner: "外部内容已载入此对话，相关操作将请求确认。",
+    approval: {
+      reason: "在读取 {count} 个外部来源后发起：{hosts}",
+      untrustedArg: "来自外部内容",
+      allowOnce: "仅本次允许",
+    },
   },
   aiChatCompaction: {
     status_idle: "空闲",

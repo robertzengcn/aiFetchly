@@ -142,6 +142,12 @@ export interface SchedulableAiToolSummary {
   readonly autoApproveAllowed: boolean;
   readonly blockedReason?: string;
   readonly riskLevel: "low" | "medium" | "high" | "blocked";
+  /** UCS-15: output contains third-party content (taint source). */
+  readonly isUntrustedSource?: boolean;
+  /** UCS-15: side-effect tool that may run unattended after taint. */
+  readonly isSink?: boolean;
+  /** UCS-17b: capability-changing tool — never auto-approved after taint. */
+  readonly isEscalation?: boolean;
 }
 
 /** Runtime decision for a single tool call in scheduled mode. */

@@ -3736,6 +3736,10 @@ async function onScheduledLoopApprovalConfirm(payload: {
   allowSkills: boolean;
   allowMcp: boolean;
   allowSubagents: boolean;
+  untrustedSinkOptIn?: {
+    confirmedPhrase: string;
+    sinkTools: string[];
+  } | null;
 }): Promise<void> {
   const staged = pendingScheduledLoop.value;
   if (!staged) {
