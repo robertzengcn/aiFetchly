@@ -262,7 +262,10 @@ describe("Email reply draft/send AI tools", () => {
   it("send_email_reply directs the user to card approval without sending", async () => {
     const skill = SkillRegistry.getSkill("send_email_reply");
     expect(skill).not.toBeNull();
-    expect(skill!.requiresConfirmation).toBe(false);
+    // §9.2: send_email_reply is a sink tool — requiresConfirmation flipped
+    // to true so taint gating and provenance apply to its callers. The
+    // compat tool still never sends by itself (behavioral check below).
+    expect(skill!.requiresConfirmation).toBe(true);
     expect(skill!.description).toContain("Approve and send");
     const result = await skill!.execute({ draft_id: 3 }, { conversationId: "chat", toolCallId: "reply" });
     expect(result.success).toBe(false);
