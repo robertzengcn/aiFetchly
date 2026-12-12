@@ -1,5 +1,17 @@
-import { expect, test } from "@playwright/test";
-import { fillLoginPageFunction } from "@/childprocess/managed-browser/LoginFormFiller";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  fillLoginPageFunction,
+  LoginFormFiller,
+  type LoginFillPageLike,
+} from "@/childprocess/managed-browser/LoginFormFiller";
+
+function workerPage(page: Page): LoginFillPageLike {
+  return {
+    url: (): string => page.url(),
+    evaluate: <T>(script: unknown, ...args: unknown[]): Promise<T> =>
+      page.evaluate(script as (input: unknown) => T, args[0]),
+  };
+}
 
 /**
  * T28 A-AC-02/03/04: deterministic sign-in E2E against a local fake site.
@@ -155,15 +167,15 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
       form.prepend(widget);
     });
 
-    const fillResult = (await page.evaluate(fillLoginPageFunction, {
+    const fillResult = await new LoginFormFiller().fill(workerPage(page), {
       mode: "register" as const,
       allowedDomainSuffixes: ["localhost"],
       username: "e2e-user",
       email: "e2e-user@example.test",
       password: SENTINEL,
-      submitVia: "form" as const,
-    })) as { ok: boolean; reasonCode?: string | null };
-    expect(fillResult.ok).toBe(false);
+      recipeStep: null,
+    });
+    expect(fillResult.outcome).toBe("unknown");
     expect(fillResult.reasonCode).toBe("captcha_in_form");
 
     await expect(page.locator('input[name="user[username]"]')).toHaveValue("e2e-user");
@@ -177,6 +189,44 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
       await page.request.get(`${BASE}/__e2e__/submit-count`)
     ).json()) as { count: number };
     expect(countAfter).toBe(countBefore);
+  });
+
+  test("submits once when the site completes automatic verification shortly after sign-in starts", async ({ page }): Promise<void> => {
+    await page.goto(`${BASE}/login`);
+    const { count: countBefore } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
+    await page.evaluate((): void => {
+      const form = document.querySelector<HTMLFormElement>("#login")!;
+      const widget = document.createElement("div");
+      widget.className = "cf-turnstile";
+      const response = document.createElement("input");
+      response.type = "hidden";
+      response.name = "cf-turnstile-response";
+      widget.appendChild(response);
+      form.prepend(widget);
+      // Simulate a response issued asynchronously by this local test site.
+      window.setTimeout(() => { response.value = "fixture-issued"; }, 600);
+      form.addEventListener("submit", () => {
+        form.remove();
+        history.replaceState(null, "", "/welcome");
+      });
+    });
+
+    const fillResult = await new LoginFormFiller().fill(workerPage(page), {
+      mode: "login",
+      allowedDomainSuffixes: ["localhost"],
+      recipeStep: null,
+      username: "e2e-user@example.test",
+      password: SENTINEL,
+    });
+
+    expect(fillResult.outcome).toBe("success");
+    await expect.poll(async (): Promise<number> => {
+      const result = await page.request.get(`${BASE}/__e2e__/submit-count`);
+      const { count } = (await result.json()) as { count: number };
+      return count;
+    }).toBe(countBefore + 1);
   });
 
   // F23 (documented boundary): the cooldown is enforced by

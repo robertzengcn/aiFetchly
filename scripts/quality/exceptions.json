@@ -19628,22 +19628,17 @@
     {
       "path": "src/childprocess/managed-browser/LoginFormFiller.ts",
       "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 2,
-      "reason": "Re-pinned 2026-12-12 (browser sign-in card fixes): the page function and the fill loop were decomposed (the fill outcome probe moved into classifyOutcome); both findings SHRANK (81: 100 -> 71, 787: 35 -> 19) and only the line identities moved. Counts and per-function ceilings match the current file and may only shrink.",
+      "maxCount": 1,
+      "reason": "The page function retains its original ceiling. The fill loop and its verification wait now meet the standard limit.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 71,
-      "maxTotalComplexity": 90,
+      "maxTotalComplexity": 71,
       "functions": [
         {
           "line": 89,
           "column": 17,
           "maxComplexity": 71
-        },
-        {
-          "line": 940,
-          "column": 16,
-          "maxComplexity": 19
         }
       ]
     },

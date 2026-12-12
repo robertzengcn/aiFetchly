@@ -34,7 +34,10 @@ function makePage(
   calls: { submitted: boolean; filled: number };
 } {
   const calls = { submitted: false, filled: 0 };
-  const evaluate: PageScript = async (script, _arg) => {
+  const evaluate: PageScript = async (script, arg) => {
+    if ((arg as { probeSiteVerification?: boolean } | undefined)?.probeSiteVerification) {
+      return { ok: false, reasonCode: null };
+    }
     const source = String(script);
     if (source.includes("passwordStillVisible")) {
       return dom.probe;
@@ -197,7 +200,9 @@ describe("F10: takeover aborts a multi-round fill", () => {
       url: (): string => "https://www.example.test/login",
       evaluate: async (script: unknown, arg?: unknown): Promise<unknown> => {
         void script;
-        void arg;
+        if ((arg as { probeSiteVerification?: boolean } | undefined)?.probeSiteVerification) {
+          return { ok: false, reasonCode: null };
+        }
         round += 1;
         if (round === 1) {
           return { ok: true, reasonCode: null, stamps: ["user"], usernameOnlySubmitted: true };
@@ -231,7 +236,9 @@ describe("F10: takeover aborts a multi-round fill", () => {
       url: (): string => "https://www.example.test/login",
       evaluate: async (script: unknown, arg?: unknown): Promise<unknown> => {
         void script;
-        void arg;
+        if ((arg as { probeSiteVerification?: boolean } | undefined)?.probeSiteVerification) {
+          return { ok: false, reasonCode: null };
+        }
         round += 1;
         if (round === 1) {
           return { ok: true, reasonCode: null, stamps: ["user"], usernameOnlySubmitted: true };

@@ -99,6 +99,8 @@ export function fillLoginPageFunction(input: {
   passwordField?: string | null;
   /** T21: the username round already submitted (two-step login step 2). */
   usernameFilled?: boolean;
+  /** Read the site's verification state before any credentials are sent. */
+  probeSiteVerification?: boolean;
 }): LoginFillPageResult {
   // B08: realm-safe type checks — a same-origin iframe's elements come
   // from a DIFFERENT DOM realm; `el instanceof topWindow.Element` fails
@@ -187,13 +189,14 @@ export function fillLoginPageFunction(input: {
     isVisible(pw) &&
     hitTestable(pw);
 
-  // Layer A: page-level rules BEFORE anything is typed.
-  if (location.protocol !== "https:") {
-    return { ok: false, reasonCode: "insecure_page" };
-  }
-  // T03: the TOP frame is also an input frame — it must be on-domain.
-  if (!hostAllowed()) {
-    return { ok: false, reasonCode: "origin_mismatch" };
+  const pageFailure = (): string | null => {
+    if (location.protocol !== "https:") return "insecure_page";
+    return hostAllowed() ? null : "origin_mismatch";
+  };
+  // Layer A also applies to the top frame.
+  const failure = pageFailure();
+  if (failure !== null) {
+    return { ok: false, reasonCode: failure };
   }
 
   // F09: STABLE field identity for stamps and saved recipes — the
@@ -287,6 +290,24 @@ export function fillLoginPageFunction(input: {
   const forms: HTMLFormElement[] = docs.flatMap((doc) =>
     Array.from(doc.querySelectorAll("form"))
   );
+  const hasPendingSiteVerification = (form: HTMLFormElement): boolean => {
+    const widget = form.querySelector(
+      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
+    );
+    if (!widget) return false;
+    const response = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
+    );
+    return !response?.value;
+  };
+  const probeSiteVerification = (): LoginFillPageResult => {
+    const pending = forms.some((form): boolean => {
+      const passwords = Array.from(form.querySelectorAll('input[type="password"]'));
+      return passwords.some(isVisible) && hasPendingSiteVerification(form);
+    });
+    return { ok: false, reasonCode: pending ? "captcha_in_form" : null };
+  };
+  if (input.probeSiteVerification) return probeSiteVerification();
   // A-FR-16: the tamper snapshot covers EVERY scanned document — a frame
   // input is as much a potential recipient as a top-page one.
   const snapshotInputs = (): HTMLInputElement[] =>
@@ -811,17 +832,7 @@ export function fillLoginPageFunction(input: {
   // Keep the verified fields filled and masked while the user completes
   // the site's own CAPTCHA. A response already issued by the site allows
   // the normal submission path.
-  const hasUnsolvedCaptcha = (): boolean => {
-    const widget = chosen.form.querySelector(
-      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
-    );
-    if (!widget) return false;
-    const response = chosen.form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-      'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
-    );
-    return !response?.value;
-  };
-  if (hasUnsolvedCaptcha()) {
+  if (hasPendingSiteVerification(chosen.form)) {
     return { ok: false, reasonCode: "captcha_in_form", stamps };
   }
 
@@ -953,28 +964,7 @@ export class LoginFormFiller {
       // F10: the takeover check runs before EVERY round — the entry
       // guard alone cannot protect an already accepted multi-round
       // login against a mid-fill takeover.
-      if (target.shouldAbort?.()) {
-        return {
-          outcome: "unknown",
-          reasonCode: "fill_aborted_user_control",
-          filledFieldStamps: [],
-        };
-      }
-      fillResult = await page.evaluate<
-        Awaited<ReturnType<typeof fillLoginPageFunction>>
-      >(fillLoginPageFunction, {
-        mode: target.mode,
-        allowedDomainSuffixes: [...target.allowedDomainSuffixes],
-        username: target.username,
-        password: target.password,
-        // R-REG-01: the companion email reaches the page function.
-        email: target.email ?? null,
-        submitVia: target.recipeStep?.submitVia ?? "form",
-        // R20: recipe fingerprints must reach the page function.
-        usernameField: target.usernameField ?? target.recipeStep?.usernameField ?? null,
-        passwordField: target.passwordField ?? target.recipeStep?.passwordField ?? null,
-        usernameFilled,
-      });
+      fillResult = await fillCurrentForm(page, target, usernameFilled);
       if (!fillResult.ok) {
         return {
           outcome: "unknown",
@@ -1006,6 +996,47 @@ export class LoginFormFiller {
     }
     return await classifyOutcome(page, fillResult);
   }
+}
+
+async function fillCurrentForm(
+  page: LoginFillPageLike,
+  target: LoginFillTarget,
+  usernameFilled: boolean
+): Promise<LoginFillPageResult> {
+  const url = page.url();
+  const deadline = Date.now() + 2_000;
+  const formOptions = {
+    mode: target.mode,
+    allowedDomainSuffixes: [...target.allowedDomainSuffixes],
+    submitVia: target.recipeStep?.submitVia ?? ("form" as const),
+    usernameField: target.usernameField ?? target.recipeStep?.usernameField ?? null,
+    passwordField: target.passwordField ?? target.recipeStep?.passwordField ?? null,
+    usernameFilled,
+  };
+  // A managed widget may finish on its own. Give it a short window while
+  // keeping credential entry and form submission in the normal fill path.
+  while (!target.shouldAbort?.() && page.url() === url) {
+    const probe = await page.evaluate<LoginFillPageResult>(fillLoginPageFunction, {
+      ...formOptions,
+      username: "",
+      password: "",
+      probeSiteVerification: true,
+    });
+    if (probe.reasonCode !== "captcha_in_form" || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 125));
+  }
+  if (target.shouldAbort?.()) {
+    return { ok: false, reasonCode: "fill_aborted_user_control" };
+  }
+  if (page.url() !== url) {
+    return { ok: false, reasonCode: "form_not_found" };
+  }
+  return page.evaluate<LoginFillPageResult>(fillLoginPageFunction, {
+    ...formOptions,
+    username: target.username,
+    password: target.password,
+    email: target.email ?? null,
+  });
 }
 
 /**
