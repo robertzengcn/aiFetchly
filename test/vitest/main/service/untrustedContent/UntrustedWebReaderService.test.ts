@@ -1,0 +1,269 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { UntrustedWebReaderService } from "@/service/untrustedContent/UntrustedWebReaderService";
+import type { AIChatLightweightCompletionInput, AIChatLightweightCompletionResult } from "@/service/AIChatLightweightTypes";
+
+type CompleteFn = (input: AIChatLightweightCompletionInput) => Promise<AIChatLightweightCompletionResult>;
+
+function validExtractionJson(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    answer_found: true,
+    answer: "Three tiers are offered.",
+    facts: ["The Basic plan costs 10 USD monthly."],
+    emails: ["sales@acme-corp.io"],
+    phones: [],
+    urls: ["https://acme-corp.io/pricing"],
+    entities: [{ name: "Acme", type: "company" }],
+    injection_detected: false,
+    injection_category: "none",
+    confidence: "high",
+    ...overrides,
+  });
+}
+
+function completionResult(text: string): AIChatLightweightCompletionResult {
+  return {
+    response: {
+      choices: [
+        {
+          message: { role: "assistant", content: text },
+          finish_reason: "stop",
+        },
+      ],
+    },
+    route: "hosted_small",
+    providerKind: "hosted",
+    resolvedModel: "small",
+    attemptCount: 1,
+    repairAttempted: false,
+    fallbackAttempted: false,
+  } as AIChatLightweightCompletionResult;
+}
+
+const SCRAPED = {
+  markdown:
+    "# Acme\n\nContact sales@acme-corp.io or call +49 30 1234567. See https://acme-corp.io/pricing for plans.\n\nThe Basic plan costs 10 USD monthly.\n\nMore paragraphs follow to pad the page a bit.",
+  title: "Acme",
+  finalUrl: "https://acme-corp.io/",
+  links: ["https://acme-corp.io/pricing"],
+  hiddenElementsRemoved: 2,
+};
+
+function makeService(complete: CompleteFn) {
+  return new UntrustedWebReaderService({ complete });
+}
+
+describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("runs one completion and returns a validated, grounded extraction", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing tiers",
+      mode: "extract",
+      scrapeProvider: async () => ({ ...SCRAPED, markdown: SCRAPED.markdown, links: SCRAPED.links }),
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.extraction.answer_found).toBe(true);
+      expect(outcome.extraction.emails).toContain("sales@acme-corp.io");
+      expect(outcome.url).toBe("https://acme-corp.io/");
+      expect(JSON.stringify(outcome)).not.toContain("More paragraphs follow to pad");
+    }
+  });
+
+  it("emits fetching then extracting progress", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    const phases: string[] = [];
+    await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+      onProgress: (event) => phases.push(event.phase),
+    });
+    expect(phases).toEqual(["fetching", "extracting"]);
+  });
+
+  it("strips an optional json fence before parsing", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult("```json\n" + validExtractionJson() + "\n```"),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(outcome.success).toBe(true);
+  });
+
+  it("issues at most one repair attempt for invalid JSON, then fails closed", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockResolvedValueOnce(completionResult("this is not json at all"))
+      .mockResolvedValueOnce(completionResult("still not json"));
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(outcome.success).toBe(false);
+    if (!outcome.success) {
+      expect(outcome.error).toBe("extraction_failed");
+      expect(outcome.raw_available).toBe(true);
+    }
+  });
+
+  it("never returns raw markdown when extraction fails", async () => {
+    const complete = vi.fn<CompleteFn>().mockRejectedValue(
+      Object.assign(new Error("provider down"), { status: 500 }),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(outcome.success).toBe(false);
+    if (!outcome.success) {
+      expect(outcome.error).toBe("extraction_failed");
+      expect(JSON.stringify(outcome)).not.toContain("Basic plan costs");
+    }
+  });
+
+  it("flags injection signals into the outcome and upgrades taint", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(
+        validExtractionJson({
+          injection_detected: true,
+          injection_category: "contact_redirect",
+        }),
+      ),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.taintLevel).toBe("high");
+      expect(outcome.extraction.injection_detected).toBe(true);
+    }
+  });
+
+  it("sends a tool-less, nonce-delimited prompt", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    const input = complete.mock.calls[0]?.[0];
+    expect(input.workload).toBe("untrusted_content_extract");
+    expect(input.manual).toBe(true);
+    const messages = input.messages as unknown as Array<{
+      role: string;
+      content: string;
+    }>;
+    expect(messages.every((m) => typeof m.content === "string")).toBe(true);
+    const userMessage = messages.find((m) => m.role === "user");
+    expect(userMessage?.content).toContain("<document id=\"");
+    expect(userMessage?.content).toContain("</document id=\"");
+    expect(userMessage?.content).not.toContain("<|im_start|>");
+  });
+
+  it("reuses the extraction cache for repeat questions within the TTL", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("chunks long pages into at most 3 completions and merges code-only", async () => {
+    // Small forced chunk budget → the page splits into multiple chunks.
+    const paragraph =
+      "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu.";
+    const longMarkdown = Array.from({ length: 300 }, () => paragraph).join("\n\n");
+    const complete = vi.fn<CompleteFn>().mockImplementation(async (input) => {
+      const userContent =
+        (
+          input.messages as unknown as Array<{ role: string; content: string }>
+        ).find((m) => m.role === "user")?.content ?? "";
+      if (userContent.includes(longMarkdown.slice(0, 40))) {
+        return completionResult(
+          validExtractionJson({ answer: "Answer from chunk one." }),
+        );
+      }
+      return completionResult(
+        validExtractionJson({ answer_found: false, answer: "" }),
+      );
+    });
+    const service = new UntrustedWebReaderService({
+      complete,
+      chunkInputTokenBudget: 400,
+    });
+    const outcome = await service.extract({
+      url: "https://big.tld/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider: async () => ({ ...SCRAPED, markdown: longMarkdown }),
+    });
+    expect(complete.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(complete.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.extraction.answer_found).toBe(true);
+      expect(outcome.extraction.answer).toBe("Answer from chunk one.");
+    }
+  });
+
+  it("deterministic contact mode makes zero model calls", async () => {
+    const complete = vi.fn<CompleteFn>();
+    const service = makeService(complete);
+    const outcome = await service.extractContacts({
+      url: "https://acme-corp.io/",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.taintLevel).toBe("low");
+      expect(outcome.contacts.emails).toContain("sales@acme-corp.io");
+    }
+  });
+});

@@ -829,18 +829,31 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
   {
     name: "read_url_content",
     description:
-      "Fetch the full content of a web page by URL and return it as markdown. Use this to read page content after obtaining URLs from search tools (e.g. scrape_urls_from_search_engine). Not for discovering URLs\u2014use search tools first to get URLs, then call this to read specific pages.",
+      "Read a web page and return a safe structured extraction. Default (extract) reads through a quarantined extractor and returns only validated facts, contacts, and entities — never raw page text. Use purpose to say what you need (max 500 chars). Use mode 'contacts' for deterministic email/phone/link extraction with no AI. Use mode 'raw' only when exact wording is required: it returns page markdown and marks the conversation as containing external content, so later actions will ask for confirmation. After external content was read, only URLs the user provided, search results returned, or links on already-read pages can be fetched.",
     parameters: {
       type: "object",
       properties: {
         url: {
           type: "string",
-          description: "The page URL to read (must be a valid HTTP/HTTPS URL).",
+          description: "The HTTP/HTTPS page URL to read.",
+        },
+        purpose: {
+          type: "string",
+          description:
+            "What you need from this page (max 500 chars), e.g. 'pricing tiers and plans', 'contact emails and phone numbers', or 'whether the company offers B2B wholesale'. Required for extract mode.",
+          maxLength: 500,
+        },
+        mode: {
+          type: "string",
+          enum: ["extract", "contacts", "raw"],
+          default: "extract",
+          description:
+            "'extract' (default) reads the page through a quarantined extractor and returns structured facts. 'contacts' deterministically extracts emails, phones, and links with no LLM. 'raw' returns raw page markdown and raises conversation taint to high (actions will require confirmation).",
         },
         max_length: {
           type: "number",
           description:
-            "Optional maximum characters of markdown to return. Use when only an overview is needed to avoid token limits.",
+            "Optional max markdown characters when mode is 'raw' (default 80000).",
           default: 80000,
         },
       },

@@ -6,6 +6,16 @@ import {
   turnHostTracker,
   userNamedHostsFromSnapshot,
 } from "@/service/untrustedContent/UntrustedUrlGuard";
+import {
+  UntrustedWebReaderService,
+} from "@/service/untrustedContent/UntrustedWebReaderService";
+import {
+  buildEnvelopeMeta,
+  wrapUntrustedText,
+} from "@/service/untrustedContent/UntrustedContentEnvelope";
+import { captureViewerOnlyRaw } from "@/service/untrustedContent/ViewerOnlyCapture";
+import { getSharedLightweightCompletionService } from "@/service/AIChatLightweightCompletionFactory";
+import { WebsiteContentScrapeService } from "@/service/WebsiteContentScrapeService";
 import { SearchTaskStatus } from "@/model/SearchTask.model";
 import { TaskStatus } from "@/entityTypes/commonType";
 import { ToolExecutionService } from "@/service/ToolExecutionService";
@@ -378,7 +388,7 @@ export class ToolExecutor {
         return await this.executeWebsiteDirectAnalysis(toolParams);
 
       case "read_url_content":
-        return await this.executeReadUrlContent(toolParams, conversationId);
+        return await this.executeReadUrlContent(toolParams, conversationId, context);
 
       case "generate_keywords":
         return await this.executeGenerateKeywords(toolParams);
@@ -1256,7 +1266,8 @@ export class ToolExecutor {
    */
   private static async executeReadUrlContent(
     toolParams: Record<string, unknown>,
-    conversationId?: string
+    conversationId?: string,
+    context?: ModuleExecutionContext
   ): Promise<Record<string, unknown>> {
     const url = typeof toolParams.url === "string" ? toolParams.url.trim() : "";
     if (!url) {
@@ -1313,6 +1324,22 @@ export class ToolExecutor {
       maxLength = clamped;
     }
 
+    // §7.1: mode dispatch. Default is the quarantined extract path (UCS-01).
+    const mode =
+      toolParams.mode === "raw" || toolParams.mode === "contacts"
+        ? (toolParams.mode as "raw" | "contacts")
+        : "extract";
+
+    if (mode !== "raw") {
+      return await ToolExecutor.executeReadUrlContentQuarantined({
+        url,
+        mode,
+        toolParams,
+        conversationId,
+        context,
+      });
+    }
+
     try {
       const { content, truncated } =
         await WebsiteAnalysisService.getPageContentAsMarkdown(
@@ -1328,15 +1355,193 @@ export class ToolExecutor {
         }
       }
 
+      // §7.1 raw mode: hygiene-processed markdown inside the untrusted
+      // envelope; the executeTool seam records HIGH taint from this result.
+      let origin = "";
+      try {
+        origin = new URL(url).hostname;
+      } catch {
+        origin = "external";
+      }
+      const { wrapped } = wrapUntrustedText("web_page", origin, content);
+      const envelope = buildEnvelopeMeta({
+        sourceKind: "web_page",
+        sourceOrigin: origin,
+        taintLevel: "high",
+      });
       return {
         success: true,
-        content,
+        content: wrapped,
         url,
+        envelope,
+        taint_level: "high",
         ...(truncated && { truncated: true }),
       };
     } catch (error) {
       return ToolExecutor.toErrorResult(error, "Failed to read URL content");
     }
+  }
+
+  /**
+   * §7.3: quarantined extract/contacts path. The page markdown goes ONLY to
+   * the tool-less small-model reader; the model receives the structured,
+   * grounded extraction (or the deterministic contact result). Raw page
+   * markdown is captured viewer-only for the UI "View page content" button.
+   */
+  private static async executeReadUrlContentQuarantined(input: {
+    url: string;
+    mode: "extract" | "contacts";
+    toolParams: Record<string, unknown>;
+    conversationId?: string;
+    context?: ModuleExecutionContext;
+  }): Promise<Record<string, unknown>> {
+    const context = input.context;
+    const emit = (phase: "fetching" | "extracting", message: string): void => {
+      try {
+        context?.emitProgress?.({ phase, message, progress: null });
+      } catch {
+        // progress must never fail the tool
+      }
+    };
+
+    let origin = "";
+    try {
+      origin = new URL(input.url).hostname;
+    } catch {
+      origin = "external";
+    }
+
+    const scrapeProvider = async () => {
+      const page = await new WebsiteContentScrapeService().scrapePage(input.url);
+      return {
+        markdown: page.markdown,
+        title: page.title,
+        links: [...page.links],
+      };
+    };
+
+    const captureViewerOnly = input.conversationId
+      ? (text: string) =>
+          captureViewerOnlyRaw({
+            conversationId: input.conversationId!,
+            text,
+            toolName: "read_url_content",
+            toolCallId: context?.toolCallId ?? "read_url_content",
+            turnId: context?.toolCallId,
+          }).then((r) => r?.outputId ?? null)
+      : undefined;
+
+    if (input.mode === "contacts") {
+      emit("fetching", "Fetching page…");
+      // §7.1 backward-compat: contact-intent purposes route deterministically.
+      const reader = new UntrustedWebReaderService({
+        complete: (completionInput) =>
+          getSharedLightweightCompletionService().complete(completionInput),
+      });
+      const outcome = await reader.extractContacts({
+        url: input.url,
+        scrapeProvider,
+        captureViewerOnly,
+        onProgress: (event) => emit(event.phase, event.message),
+      });
+      if (!outcome.success) {
+        return {
+          success: false,
+          error: outcome.error,
+          error_detail: outcome.error_detail,
+          url: input.url,
+          raw_available: true,
+          ...(outcome.viewer_output_id
+            ? { viewer_output_id: outcome.viewer_output_id }
+            : {}),
+        };
+      }
+      if (input.conversationId) {
+        try {
+          turnHostTracker.recordFetch(input.conversationId, origin);
+        } catch {
+          // tracker bookkeeping never fails the tool
+        }
+      }
+      return {
+        success: true,
+        url: input.url,
+        contacts: outcome.contacts,
+        envelope: buildEnvelopeMeta({
+          sourceKind: "web_contacts",
+          sourceOrigin: origin,
+          taintLevel: "low",
+        }),
+        taint_level: "low",
+        ...(outcome.viewer_output_id
+          ? { viewer_output_id: outcome.viewer_output_id }
+          : {}),
+      };
+    }
+
+    // Extract mode (default).
+    const rawPurpose =
+      typeof input.toolParams.purpose === "string"
+        ? input.toolParams.purpose.trim()
+        : "";
+    const purpose =
+      rawPurpose.length > 0
+        ? rawPurpose
+        : "Summarize the main factual subject, products or services, key details, and contact information on this page.";
+
+    emit("fetching", "Fetching page…");
+    const reader = new UntrustedWebReaderService({
+      complete: (completionInput) =>
+        getSharedLightweightCompletionService().complete(completionInput),
+    });
+    const outcome = await reader.extract({
+      url: input.url,
+      purpose,
+      mode: "extract",
+      scrapeProvider,
+      signal: context?.signal,
+      captureViewerOnly,
+      onProgress: (event) => emit(event.phase, event.message),
+    });
+
+    if (!outcome.success) {
+      return {
+        success: false,
+        error: outcome.error,
+        error_detail: outcome.error_detail,
+        url: input.url,
+        raw_available: true,
+        ...(outcome.viewer_output_id
+          ? { viewer_output_id: outcome.viewer_output_id }
+          : {}),
+      };
+    }
+    if (input.conversationId) {
+      try {
+        turnHostTracker.recordFetch(input.conversationId, origin);
+      } catch {
+        // tracker bookkeeping never fails the tool
+      }
+    }
+    return {
+      success: true,
+      url: input.url,
+      extraction: outcome.extraction,
+      envelope: buildEnvelopeMeta({
+        sourceKind: "web_extract",
+        sourceOrigin: origin,
+        taintLevel: outcome.taintLevel,
+        injectionDetected: outcome.extraction.injection_detected,
+        injectionCategory: outcome.extraction.injection_category,
+      }),
+      taint_level: outcome.taintLevel,
+      stats: outcome.stats,
+      chunks_sent: outcome.chunksSent,
+      repair_attempted: outcome.repairAttempted,
+      ...(outcome.viewer_output_id
+        ? { viewer_output_id: outcome.viewer_output_id }
+        : {}),
+    };
   }
 
   /**

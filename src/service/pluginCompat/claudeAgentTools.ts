@@ -509,8 +509,11 @@ function translateAliasArgs(
         cwd: asString(args.cwd),
       });
     case "WebFetch":
+      // §7.1: the Claude-compat prompt maps to read_url_content's purpose so
+      // the quarantined extractor knows what to look for.
       return compact({
         url: asString(args.url) ?? "",
+        purpose: asString(args.prompt) ?? undefined,
       });
     case "WebSearch":
       return compact({
