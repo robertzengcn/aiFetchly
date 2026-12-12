@@ -358,6 +358,8 @@ export function fillLoginPageFunction(input: {
     (el.getAttribute("type") ?? "").toLowerCase() === "email" ||
     autocompleteIs(el, "email") ||
     fieldTextIs(el, /e-?mail/i);
+  const identifierFor = (el: HTMLInputElement | null): string =>
+    el && isEmailField(el) ? input.email?.trim() || input.username : input.username;
   const selectPasswordInput = (
     passwordInputs: HTMLInputElement[]
   ): HTMLInputElement => {
@@ -431,7 +433,7 @@ export function fillLoginPageFunction(input: {
     // setter, then the focus-verified keystroke fallback; a mismatch
     // CLEARS the field and refuses (never submits a partially filled
     // username forward).
-    if (!setValueWithFallback(only.usernameInput, input.username)) {
+    if (!setValueWithFallback(only.usernameInput, identifierFor(only.usernameInput))) {
       setNativeValue(only.usernameInput, "");
       return {
         ok: false,
@@ -518,9 +520,8 @@ export function fillLoginPageFunction(input: {
       form,
       passwordInput,
       usernameInput,
-      // The email target only matters when it is a DIFFERENT field — a
-      // username-only page whose login box IS the email input must keep
-      // receiving the username value.
+      // When the email field is the primary identifier, identifierFor
+      // supplies its value. A separate field is filled below.
       emailInput:
         emailTarget !== null && emailTarget !== usernameInput
           ? emailTarget
@@ -636,10 +637,11 @@ export function fillLoginPageFunction(input: {
   };
 
   // --- Username (skipped on a two-step password-only page) -------------------
+  const usernameValue = identifierFor(chosen.usernameInput);
   if (!chosen.passwordOnly) {
     // A-FR-19: the native setter first, the VERIFIED keystroke fallback
     // when the framework ignores the programmatic set.
-    if (!setValueWithFallback(chosen.usernameInput, input.username)) {
+    if (!setValueWithFallback(chosen.usernameInput, usernameValue)) {
       clearTouched();
       return {
         ok: false,
@@ -648,7 +650,7 @@ export function fillLoginPageFunction(input: {
       };
     }
     stamps.push(stampOf(chosen.usernameInput));
-    if (chosen.usernameInput.value.length !== input.username.length) {
+    if (chosen.usernameInput.value.length !== usernameValue.length) {
       clearTouched();
       return { ok: false, reasonCode: "fill_readback_mismatch", stamps };
     }
@@ -791,7 +793,7 @@ export function fillLoginPageFunction(input: {
       Array.from(doc.querySelectorAll("input, textarea"))
     )) {
       if (el === pw || extraPasswordInputs.some((extra) => extra === el)) continue;
-      if (el === chosen.usernameInput && input.password === input.username) {
+      if (el === chosen.usernameInput && input.password === usernameValue) {
         continue;
       }
       if (el === emailField && input.password === (input.email ?? "").trim()) {
@@ -899,6 +901,7 @@ export interface LoginFillPageResult {
 
 /** Outcome probe — also a real function (T02). */
 export function loginOutcomeProbePageFunction(): {
+  documentLoading: boolean;
   passwordStillVisible: boolean;
   onLoginPath: boolean;
   /** R-PROBE-01: error text scoped to the LOGIN FORM, not the page. */
@@ -934,8 +937,9 @@ export function loginOutcomeProbePageFunction(): {
         : "";
   }
   const path = location.pathname.toLowerCase();
-  const onLoginPath = /login|signin|sign-in|auth|session/.test(path);
+  const onLoginPath = /login|sign[-_]?in|auth|session/.test(path);
   return {
+    documentLoading: document.readyState === "loading",
     passwordStillVisible,
     onLoginPath,
     formErrorText,
@@ -952,6 +956,7 @@ export class LoginFormFiller {
     page: LoginFillPageLike,
     target: LoginFillTarget
   ): Promise<LoginFillResult> {
+    const registrationUrl = target.mode === "register" ? page.url() : null;
     // T21/A-FR-21: bounded two-step login loop (max 3 pages). A
     // username-only page is submitted, then the password round runs on
     // the page that follows.
@@ -994,7 +999,29 @@ export class LoginFormFiller {
         filledFieldStamps: fillResult.stamps ?? [],
       };
     }
-    return await classifyOutcome(page, fillResult);
+    return this.finishFill(page, target, fillResult, registrationUrl);
+  }
+
+  private async finishFill(
+    page: LoginFillPageLike,
+    target: LoginFillTarget,
+    fillResult: LoginFillPageResult,
+    registrationUrl: string | null
+  ): Promise<LoginFillResult> {
+    const outcome = await classifyOutcome(page, fillResult, registrationUrl);
+    if ("loginUrl" in outcome) {
+      if (page.url() !== outcome.loginUrl) {
+        return { outcome: "unknown", reasonCode: "form_not_found", filledFieldStamps: [] };
+      }
+      return this.fill(page, {
+        ...target,
+        mode: "login",
+        recipeStep: null,
+        usernameField: null,
+        passwordField: null,
+      });
+    }
+    return outcome;
   }
 }
 
@@ -1051,45 +1078,71 @@ async function fillCurrentForm(
  */
 async function classifyOutcome(
   page: LoginFillPageLike,
-  fill: Awaited<ReturnType<typeof fillLoginPageFunction>>
-): Promise<LoginFillResult> {
+  fill: LoginFillPageResult,
+  registrationUrl: string | null
+): Promise<LoginFillResult | { loginUrl: string }> {
   const deadline = Date.now() + 15_000;
-  let probe = await page.evaluate<
-    ReturnType<typeof loginOutcomeProbePageFunction>
-  >(loginOutcomeProbePageFunction);
   while (Date.now() < deadline) {
-    if (!probe.passwordStillVisible) {
-      // The password field left the page — the form was accepted or
-      // replaced. Success needs no error-text opinion at all.
-      if (!probe.onLoginPath) {
-        return successResult(fill);
-      }
-      // Left the form but still on an auth path: likely 2FA/OTP.
-      return {
-        outcome: "challenge",
-        reasonCode: "challenge_2fa",
-        filledFieldStamps: fill.stamps ?? [],
-      };
-    }
-    // Still on the form: a form-scoped error is a genuine rejection;
-    // anything else keeps polling until the deadline.
-    if (probe.formErrorText) {
-      return {
-        outcome: "wrong_credential",
-        reasonCode: "wrong_password",
-        filledFieldStamps: fill.stamps ?? [],
-      };
+    const probe = await page.evaluate<LoginOutcomeProbe>(loginOutcomeProbePageFunction)
+      .catch((error: unknown): null => {
+        // A form submission can replace the execution context while this
+        // read-only probe is in flight. Probe the new page without resubmitting.
+        if (error instanceof Error && /execution context was destroyed|cannot find context with specified id/i.test(error.message)) {
+          return null;
+        }
+        throw error;
+      });
+    if (probe && !probe.documentLoading) {
+      const loginUrl = postRegistrationLoginUrl(registrationUrl, probe);
+      if (loginUrl) return { loginUrl };
+      const outcome = outcomeFromProbe(probe, fill);
+      if (outcome) return outcome;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
-    probe = await page.evaluate<
-      ReturnType<typeof loginOutcomeProbePageFunction>
-    >(loginOutcomeProbePageFunction);
   }
   return {
     outcome: "unknown",
     reasonCode: "login_outcome_unknown",
     filledFieldStamps: fill.stamps ?? [],
   };
+}
+
+type LoginOutcomeProbe = ReturnType<typeof loginOutcomeProbePageFunction>;
+
+function postRegistrationLoginUrl(
+  registrationUrl: string | null,
+  probe: LoginOutcomeProbe
+): string | null {
+  if (!registrationUrl || !probe.passwordStillVisible) return null;
+  const registration = new URL(registrationUrl);
+  const current = new URL(probe.url);
+  if (current.origin !== registration.origin || current.pathname === registration.pathname) {
+    return null;
+  }
+  // Only continue from a same-origin redirect to a plain sign-in route.
+  return /(?:^|\/)(?:log[-_]?in|sign[-_]?in)\/?$/i.test(current.pathname) ? probe.url : null;
+}
+
+function outcomeFromProbe(
+  probe: LoginOutcomeProbe,
+  fill: LoginFillPageResult
+): LoginFillResult | null {
+  if (!probe.passwordStillVisible) {
+    if (!probe.onLoginPath) return successResult(fill);
+    return {
+      outcome: "challenge",
+      reasonCode: "challenge_2fa",
+      filledFieldStamps: fill.stamps ?? [],
+    };
+  }
+  if (probe.formErrorText) {
+    return {
+      outcome: "wrong_credential",
+      reasonCode: "wrong_password",
+      filledFieldStamps: fill.stamps ?? [],
+    };
+  }
+  return null;
 }
 
 /** T21: the learned-recipe payload rides a verified success. */

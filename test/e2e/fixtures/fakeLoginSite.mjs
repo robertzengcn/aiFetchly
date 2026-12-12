@@ -103,6 +103,20 @@ const STATIC_PAGE_BUILDERS = new Map([
   ["/login", () => LOGIN_PAGE_HTML],
   ["/signup", () => SIGNUP_PAGE_HTML],
   ["/search", (q) => SEARCH_PAGE_HTML(q)],
+  ["/register-then-login", () => `
+    <form method="post">
+      <label>Username <input name="username" type="text"></label>
+      <label>Email <input name="email" type="email"></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+      <button>Register</button>
+    </form>`],
+  ["/users/sign_in", () => `
+    <form method="post">
+      <label>Email <input name="email" type="email"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <button>Sign in</button>
+    </form>`],
+  ["/dashboard", () => "<h1>Signed in</h1>"],
 ]);
 /**
  * @param {number} [requestedPort]
@@ -118,6 +132,21 @@ export function startFakeLoginSite(
   // F23: the seed the specs injected (account + site) — the app-hook layer
   // reads it back with GET /__e2e__/seed.
   let lastSeed = null;
+  let registeredEmail = null;
+  let registeredPassword = null;
+  const formRedirects = new Map([
+    ["/register-then-login", (form) => {
+      registeredEmail = form.get("email");
+      registeredPassword = form.get("password");
+      return "/users/sign_in";
+    }],
+    ["/users/sign_in", (form) => {
+      return registeredEmail && registeredPassword &&
+        form.get("email") === registeredEmail && form.get("password") === registeredPassword
+        ? "/dashboard"
+        : "/users/sign_in";
+    }],
+  ]);
   // F23: the read-only state endpoints, as a lookup — the request handler
   // stays flat as endpoints are added.
   const stateReads = new Map([
@@ -162,14 +191,15 @@ export function startFakeLoginSite(
         res.writeHead(code, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
       };
-      // Shared body collector: one bounded JSON read for every POST
-      // endpoint (malformed JSON is reported as null, never thrown).
-      const readJsonBody = (fallback, onBody) => {
+      const readBody = (onBody) => {
         let raw = "";
         req.on("data", (chunk) => {
           raw += String(chunk);
         });
-        req.on("end", () => {
+        req.on("end", () => onBody(raw));
+      };
+      const readJsonBody = (fallback, onBody) => {
+        readBody((raw) => {
           let parsed = null;
           try {
             parsed = JSON.parse(raw || fallback);
@@ -179,6 +209,15 @@ export function startFakeLoginSite(
           onBody(parsed);
         });
       };
+
+      const formRedirect = formRedirects.get(url.pathname);
+      if (req.method === "POST" && formRedirect) {
+        readBody((raw) => {
+          res.writeHead(303, { location: formRedirect(new URLSearchParams(raw)) });
+          res.end();
+        });
+        return;
+      }
 
       if (req.method === "POST" && url.pathname === "/__e2e__/mode") {
         readJsonBody("{}", (parsed) => {

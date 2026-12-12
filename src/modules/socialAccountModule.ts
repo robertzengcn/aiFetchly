@@ -485,7 +485,7 @@ export class SocialAccountModule extends BaseModule {
 
   /**
    * A-FR-07: the ONLY decrypting credential read used by sign-in. Returns
-   * the username + decrypted password ONLY when the stored site identity
+   * the username, email and decrypted password only when the stored site identity
    * matches the CURRENT page's registrable domain — the caller derives that
    * identity from the live page URL, never from the LLM.
    */
@@ -501,7 +501,7 @@ export class SocialAccountModule extends BaseModule {
      * so host-specific allowlists (accounts.google.com) can match. */
     currentHostname: string
   ): Promise<
-    | { ok: true; username: string; password: string }
+    | { ok: true; username: string; email: string; password: string }
     | {
         ok: false;
         reason:
@@ -544,7 +544,7 @@ export class SocialAccountModule extends BaseModule {
     if (!password || !account.user) {
       return { ok: false, reason: "credential_unavailable" };
     }
-    return { ok: true, username: account.user, password };
+    return { ok: true, username: account.user, email: account.email ?? "", password };
   }
 
   /** R21/A-FR-06: update the password of an existing account (encrypted). */

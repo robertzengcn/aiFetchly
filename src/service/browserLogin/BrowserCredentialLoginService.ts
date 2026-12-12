@@ -1241,6 +1241,7 @@ export class BrowserCredentialLoginService {
     }
     return this.fillAndAssess(input, site, {
       username: credentialResult.username,
+      email: credentialResult.email,
       password: credentialResult.password,
       accountId: chosen.id,
       // R08: the decrypted saved credential — rejections mark its ledger.

@@ -90,6 +90,21 @@ describe("BrowserActionRiskClassifier matrix", () => {
     ).toBe("auto");
   });
 
+  it("uses the URL route and parameter names to identify credential navigation", (): void => {
+    expect(classify({
+      actionType: "navigate",
+      url: "https://links.example.test/ls/click?upn=fixture2FAvalue",
+    }).routing).toBe("auto");
+    expect(classify({
+      actionType: "navigate",
+      url: "https://example.test/continue?otp=fixture",
+    }).routing).toBe("handoff");
+    expect(classify({
+      actionType: "navigate",
+      url: "https://example.test/signup?next=%2Fsettings%2Freset-password",
+    }).routing).toBe("handoff");
+  });
+
   it("classifies credential fields as handoff regardless of phrasing", () => {
     expect(
       classify({ actionType: "fill", targetName: "Password", targetRole: "textbox" })

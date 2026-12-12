@@ -229,6 +229,23 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
     }).toBe(countBefore + 1);
   });
 
+  test("signs in with the account email when registration leads to a login form", async ({ page }): Promise<void> => {
+    const loginEmail = "new-account@example.test";
+    await page.goto(`${BASE}/register-then-login`);
+
+    const result = await new LoginFormFiller().fill(workerPage(page), {
+      mode: "register",
+      allowedDomainSuffixes: ["localhost"],
+      recipeStep: null,
+      username: "new-account",
+      email: loginEmail,
+      password: SENTINEL,
+    });
+
+    expect(result.outcome).toBe("success");
+    await expect(page).toHaveURL(`${BASE}/dashboard`);
+  });
+
   // F23 (documented boundary): the cooldown is enforced by
   // BrowserCredentialLoginService (app process, A-FR-10) — driving it E2E
   // requires the Electron-launch harness with the app's account store.

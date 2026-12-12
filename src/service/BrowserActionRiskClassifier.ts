@@ -74,14 +74,33 @@ const ACCOUNT_CREATION_URL_PATTERN =
 const CREDENTIAL_CHALLENGE_URL_PATTERN =
   /(password|passkey|2fa|otp|mfa|recover|verify[-_]?identity)/i;
 
+const REDIRECT_PARAMETERS: ReadonlySet<string> = new Set([
+  "next", "continue", "redirect", "redirect_uri", "redirect_url",
+  "return_to", "return_url",
+]);
+
 function navigateRequiresCredentialHandoff(url: string): boolean {
+  const parsed = URL.parse(url);
+  if (!parsed) return CREDENTIAL_URL_PATTERN.test(url);
+
+  const fragmentRoute = parsed.hash.match(/^#!?(\/[^?]*)/)?.[1] ?? "";
+  const route = `${parsed.hostname}${parsed.pathname}${fragmentRoute}`;
+  // Tracking values are opaque, even when they happen to contain "otp" or
+  // "2fa". Named credential parameters and explicit redirect routes still
+  // provide evidence of an actual security flow.
+  for (const [name, value] of parsed.searchParams) {
+    if (CREDENTIAL_CHALLENGE_URL_PATTERN.test(name)) return true;
+    if (REDIRECT_PARAMETERS.has(name.toLowerCase()) && CREDENTIAL_URL_PATTERN.test(value)) {
+      return true;
+    }
+  }
   if (
-    ACCOUNT_CREATION_URL_PATTERN.test(url) &&
-    !CREDENTIAL_CHALLENGE_URL_PATTERN.test(url)
+    ACCOUNT_CREATION_URL_PATTERN.test(route) &&
+    !CREDENTIAL_CHALLENGE_URL_PATTERN.test(route)
   ) {
     return false;
   }
-  return CREDENTIAL_URL_PATTERN.test(url);
+  return CREDENTIAL_URL_PATTERN.test(route);
 }
 
 /** Field descriptors that identify credential/secret inputs. */

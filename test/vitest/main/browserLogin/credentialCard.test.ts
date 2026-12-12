@@ -456,6 +456,32 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
     fakeCoolingDown = () => false;
   });
 
+  it("reuses the email saved alongside a newly registered account for normal sign-in", async (): Promise<void> => {
+    fakeAccounts.push({ id: 101, user: "fixture-user" });
+    fakeCredential = {
+      ok: true,
+      username: "fixture-user",
+      email: "fixture@example.test",
+      password: "fixture-password",
+    };
+    fillLoginFormMock.mockClear();
+    requestHandoffMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    const result = await service.signIn({
+      sessionId: "mb_post_register",
+      conversationId: "conv-post-register",
+      intent: "login",
+      accountId: 101,
+    });
+
+    expect(result).toMatchObject({ status: "signed_in", accountId: 101 });
+    expect(fillLoginFormMock).toHaveBeenCalledExactlyOnceWith(
+      "mb_post_register",
+      expect.objectContaining({ mode: "login", email: "fixture@example.test" })
+    );
+    expect(requestHandoffMock).not.toHaveBeenCalled();
+  });
+
   it("reserves the account BEFORE the awaited cooldown check (no TOCTOU)", async () => {
     fakeAccounts.push({ id: 101, user: "user@example.test" });
     fakeCredential = {

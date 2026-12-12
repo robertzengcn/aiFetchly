@@ -5351,7 +5351,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "no saved AiFetchly account is required to open the browser. " +
         "Only supply a real existing account_id when the user needs its saved login (YouTube pilot). " +
         "Never refuse browser use because accounts are missing or the site needs login. " +
-        "Open the site first and hand control to the user for sign-in when needed. " +
+        "Open the site first and use browser_sign_in for login or registration forms. " +
+        "Use browser_request_handoff for a CAPTCHA or two-factor challenge that needs the user. " +
         "Never invent an account id. Preserve the requested hostname. " +
         "Returns a session_id used by every other browser_* tool. " +
         "Enabled by default in System Settings (unless manually turned off).",
@@ -5861,7 +5862,9 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "then call this again. If the result is form_not_found, open the correct form first. " +
         "If the result is captcha_in_form, the app already filled the form. Use " +
         "browser_request_handoff with reason captcha to wait for the user to verify in the browser. " +
-        "Do not ask for credentials again. The card confirms account creation.",
+        "After registration or email confirmation, observe the same session. If the site shows " +
+        "a sign-in form, call browser_sign_in with intent login and the newly created account_id " +
+        "when available. Use the existing authenticated session if the site signed the user in.",
       parameters: {
         type: "object",
         properties: {
