@@ -43,6 +43,25 @@ export class AiMessageTaskRunModule extends BaseModule {
     await this.model.updateStatus(runId, status, data);
   }
 
+  /** UCS-18: persist the run safety digest + circuit-breaker flag. */
+  async updateSafetyDigest(
+    runId: number,
+    digestJson: string | null,
+    hadSignal: boolean
+  ): Promise<void> {
+    await this.ensureConnection();
+    await this.model.updateSafetyDigest(runId, digestJson, hadSignal);
+  }
+
+  /** UCS-18: security-signaled runs for a task within the 24h window. */
+  async countSecuritySignaledRunsSince(
+    taskId: number,
+    since: Date
+  ): Promise<number> {
+    await this.ensureConnection();
+    return this.model.countSecuritySignaledRunsSince(taskId, since);
+  }
+
   async completeRun(
     runId: number,
     params: {

@@ -54,6 +54,15 @@ export interface AiMessageTaskToolPolicy {
   readonly maxToolCalls: number;
   readonly maxRuntimeMs: number;
   readonly maxContinueCalls: number;
+  /** Task id, for taint audit rows and opt-in binding recomputation. */
+  readonly taskId?: number;
+  /** Task prompt, for the §12.2 opt-in binding hash recomputation. */
+  readonly taskMessage?: string;
+  /** Raw UntrustedSinkOptInRecord JSON from the task row (§12.1). */
+  readonly untrustedSinkOptInJson?: string | null;
+  /** Per-run caps after taint (§12.1; defaults 20/20). */
+  readonly maxUntrustedEmailActionsPerRun?: number;
+  readonly maxUntrustedFileWritesPerRun?: number;
 }
 
 /** Default values for tool policy fields. */

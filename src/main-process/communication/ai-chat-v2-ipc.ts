@@ -61,7 +61,10 @@ import {
   decorateUntrustedToolResult,
   type UntrustedContentEnvelopeMeta,
 } from "@/service/untrustedContent/UntrustedContentEnvelope";
-import { AIChatTaintModule, extractIndicatorsFromText } from "@/modules/AIChatTaintModule";
+import {
+  recordUntrustedToolResult as sharedRecordUntrustedToolResult,
+} from "@/service/untrustedContent/UntrustedResultRecorder";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
 import type { AIChatQueryLoopDeps } from "@/service/AIChatQueryLoop";
@@ -244,84 +247,19 @@ let compactAgentDbPath: string | null = null;
  * taint ledger. Runs in the main process right after SkillExecutor.execute,
  * on both the live-loop and (via the scheduled factory) unattended paths.
  */
+/**
+ * UCS-10/11: decorates successful untrusted-source tool results with the
+ * shared envelope and records the source + indicators into the conversation
+ * taint ledger. Implementation lives in the shared UntrustedResultRecorder
+ * so the scheduled path reuses it.
+ */
 export async function recordUntrustedToolResult(
   toolName: string,
   args: Record<string, unknown>,
   result: ToolExecutionResult,
   context: { conversationId?: string }
 ): Promise<void> {
-  const conversationId = context.conversationId;
-  if (!conversationId || !isUntrustedSourceTool(toolName)) {
-    return;
-  }
-  if (result.success === false) {
-    return;
-  }
-  const payload = result.result as Record<string, unknown> | undefined;
-  if (!payload || typeof payload !== "object") {
-    return;
-  }
-  try {
-    const decorated = decorateUntrustedToolResult(toolName, payload, args);
-    if (decorated !== payload) {
-      result.result = decorated;
-    }
-    const envelope = isEnvelopeMeta(decorated.envelope) ? decorated.envelope : undefined;
-    const level = envelope?.taint_level ?? resolveDefaultTaintForTool(toolName, args);
-    const origin =
-      envelope?.source_origin ?? resolveUntrustedSourceOrigin(decorated) ?? "external";
-    const indicators = extractIndicatorsFromText(JSON.stringify(decorated));
-    const module = new AIChatTaintModule();
-    await module.recordUntrustedSource(conversationId, {
-      toolName,
-      sourceKind: resolveSourceKind(toolName),
-      origin,
-      level,
-      injectionDetected: envelope?.injection_detected ?? false,
-      injectionCategory: envelope?.injection_category,
-      indicators,
-      discoveredUrls: indicators.urls.slice(0, 30),
-    });
-  } catch (err) {
-    // Taint recording must never fail the tool result; the gate fails closed
-    // on its own reads.
-    console.warn("[ai-chat-v2] failed to record untrusted tool result:", err);
-  }
-}
-
-function resolveSourceKind(toolName: string): UntrustedSourceKind {
-  return UNTRUSTED_SOURCE_KIND_BY_TOOL[toolName] ??
-    (toolName.startsWith("mcp_") ? "mcp_tool" : "web_page");
-}
-
-function resolveUntrustedSourceOrigin(payload: Record<string, unknown>): string | null {
-  const direct = payload.source_origin ?? payload.envelopeSourceOrigin;
-  if (typeof direct === "string" && direct.length > 0) {
-    return direct;
-  }
-  const envelope = isEnvelopeMeta(payload.envelope) ? payload.envelope : undefined;
-  if (envelope && envelope.source_origin.length > 0) {
-    return envelope.source_origin;
-  }
-  const url = payload.url;
-  if (typeof url === "string" && url.length > 0) {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function isEnvelopeMeta(value: unknown): value is UntrustedContentEnvelopeMeta {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<UntrustedContentEnvelopeMeta>;
-  return (
-    candidate.content_trust === "untrusted_external" &&
-    typeof candidate.source_origin === "string" &&
-    typeof candidate.notice === "string"
-  );
+  return sharedRecordUntrustedToolResult(toolName, args, result, context);
 }
 
 /**

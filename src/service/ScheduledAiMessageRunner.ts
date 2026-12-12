@@ -10,6 +10,14 @@ import { createOwnerAdapterSink } from "@/service/AIChatRunOwnerAdapter";
 import { sharedSummaryBroadcaster } from "@/service/aiChatWorkspaceRuntime";
 import { Token } from "@/modules/token";
 import { log } from "@/modules/Logger";
+import { ScheduledRunSafetyTracker } from "@/service/untrustedContent/ScheduledRunSafetyTracker";
+import {
+  CIRCUIT_BREAKER_THRESHOLD,
+  CIRCUIT_BREAKER_WINDOW_MS,
+  DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+  DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+} from "@/config/untrustedToolPolicy";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import { USERSDBPATH } from "@/config/usersetting";
 import { AIProviderResolver } from "@/service/aiProvider/AIProviderResolver";
 import { AiMessageTaskModule } from "@/modules/AiMessageTaskModule";
@@ -439,6 +447,26 @@ export class ScheduledAiMessageRunner {
 
     let outcome: ScheduledTurnOutcome;
     let registeredEngine = false;
+    // UCS-17c/18: per-run safety tracker caps email/file sinks at the task's
+    // configured limits (defaults 20/20) and accumulates the safety digest.
+    const safetyTracker = new ScheduledRunSafetyTracker({
+      emailCap:
+        task.max_untrusted_email_actions_per_run ??
+        DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+      fileCap:
+        task.max_untrusted_file_writes_per_run ??
+        DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+    });
+    // UCS-11: the loop prompt is trusted user text — register its indicators
+    // so provenance can separate user-provided values from untrusted ones.
+    try {
+      await new AIChatTaintModule().recordTrustedUserText(
+        conversationId,
+        task.message ?? ""
+      );
+    } catch {
+      // best-effort; the gate fails closed on ledger read errors
+    }
     try {
       try {
         lease = await coordinator.acquire({
@@ -540,9 +568,11 @@ export class ScheduledAiMessageRunner {
       // the renderer cannot forge, and makes the user/assistant rows idempotent
       // across crash-retries (technical-design §14).
       const policy = this.parseTaskPolicy(task);
-      const engine = await new AIChatQueryEngineFactory().createScheduled(
+      const engineFactory = new AIChatQueryEngineFactory();
+      const engine = await engineFactory.createScheduled(
         policy,
-        conversationId
+        conversationId,
+        safetyTracker
       );
       // Typed allowlist or this conversation's Full access. See
       // resolveOutboundSendPreAuthorized.
@@ -821,6 +851,13 @@ export class ScheduledAiMessageRunner {
         conversationId,
         policyExecution,
         policyBinding,
+      });
+      // UCS-18: persist the per-run safety digest + circuit breaker.
+      await this.recordRunSafetyDigestAndCircuitBreaker({
+        runId,
+        taskId,
+        scheduleId,
+        safetyTracker,
       });
     } catch (err) {
       try {
@@ -1851,6 +1888,13 @@ export class ScheduledAiMessageRunner {
       maxToolCalls: task.max_tool_calls,
       maxRuntimeMs: task.max_runtime_ms,
       maxContinueCalls: task.max_continue_calls,
+      taskId: task.id,
+      taskMessage: task.message ?? "",
+      untrustedSinkOptInJson: task.untrusted_sink_opt_in_json ?? null,
+      maxUntrustedEmailActionsPerRun:
+        task.max_untrusted_email_actions_per_run ?? undefined,
+      maxUntrustedFileWritesPerRun:
+        task.max_untrusted_file_writes_per_run ?? undefined,
     };
   }
 
@@ -1871,6 +1915,83 @@ export class ScheduledAiMessageRunner {
   /**
    * Fast-fail: create a run log, mark as failed, update task, and return.
    */
+  /**
+   * UCS-18: after finalize, persist the run's safety digest + security-signal
+   * flag and trip the 3-flagged-runs-in-24h circuit breaker. The digest is
+   * recorded whenever the run read untrusted content (sourcesRead > 0).
+   */
+  private async recordRunSafetyDigestAndCircuitBreaker(input: {
+    runId: number;
+    taskId: number;
+    scheduleId: number;
+    safetyTracker: ScheduledRunSafetyTracker;
+  }): Promise<void> {
+    try {
+      const digest = input.safetyTracker.buildDigest();
+      const hadSignal = input.safetyTracker.hadSecuritySignal();
+      if (digest.sourcesRead <= 0 && !hadSignal) {
+        return;
+      }
+      await this.runModule.updateSafetyDigest(
+        input.runId,
+        JSON.stringify(digest),
+        hadSignal
+      );
+      // Structured log (UCS-24): counts + hosts only, never content/PII.
+      log.info(
+        `[scheduled-safety] ${JSON.stringify({
+          event: "scheduled_run_safety_digest",
+          runId: input.runId,
+          taskId: input.taskId,
+          sourcesRead: digest.sourcesRead,
+          injectionWarnings: digest.injectionWarnings,
+          sinksExecuted: digest.sinksExecuted,
+          sinksBlocked: digest.sinksBlocked.length,
+          sinksPaused: digest.sinksPaused.length,
+          hadSecuritySignal: hadSignal,
+        })}`
+      );
+      if (!hadSignal) {
+        return;
+      }
+      const since = new Date(Date.now() - CIRCUIT_BREAKER_WINDOW_MS);
+      const flaggedRuns = await this.runModule.countSecuritySignaledRunsSince(
+        input.taskId,
+        since
+      );
+      if (flaggedRuns < CIRCUIT_BREAKER_THRESHOLD) {
+        return;
+      }
+      // Circuit breaker: pause the loop and notify (UCS-18). Resuming needs
+      // explicit user action via the scheduled-loop resume IPC.
+      await this.scheduleModel.pauseWithReason(
+        input.scheduleId,
+        "UNTRUSTED_INJECTION_CIRCUIT_BREAKER"
+      );
+      log.info(
+        `[scheduled-safety] ${JSON.stringify({
+          event: "scheduled_loop_circuit_breaker_tripped",
+          taskId: input.taskId,
+          scheduleId: input.scheduleId,
+          flaggedRuns24h: flaggedRuns,
+        })}`
+      );
+      try {
+        showNotification(
+          "AiFetchly — loop paused",
+          "External content repeatedly tried to instruct the AI. Review the recent runs before resuming."
+        );
+      } catch {
+        /* notification must never fail the run */
+      }
+      // The paused schedule state surfaces through the existing loop status
+      // events; the Review runs / Resume actions live in the task UI.
+    } catch (err) {
+      // Safety bookkeeping must never fail the run result.
+      console.warn("[scheduled-safety] digest/circuit-breaker failed:", err);
+    }
+  }
+
   private async failFast(
     taskId: number,
     scheduleId: number | undefined,

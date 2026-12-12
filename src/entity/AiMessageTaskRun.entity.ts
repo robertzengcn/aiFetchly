@@ -7,6 +7,8 @@ import type { AiMessageTaskRunStatus } from "@/entityTypes/aiMessageTaskTypes";
 @Index(["schedule_id"])
 @Index(["status"])
 @Index(["started_at"])
+// UCS-18 circuit breaker: O(1) 24h security-signal query per task.
+@Index(["task_id", "had_untrusted_security_signal", "started_at"])
 // Scheduled-loop occurrence identity + retry idempotency (technical-design §9.4).
 // SQLite permits multiple NULLs, so standalone task runs without a schedule or
 // occurrence remain valid under this unique composite index.
@@ -130,4 +132,14 @@ export class AiMessageTaskRunEntity extends AuditableEntity {
   /** Human-readable outcome summary (2 KiB cap, FR-16). */
   @Column("text", { nullable: true })
   task_result_summary!: string | null;
+
+  // ----- Untrusted-content-safety run safety columns (§12.1, UCS-18) -----
+
+  /** Structured safety digest JSON recorded at run completion. */
+  @Column("text", { nullable: true })
+  safety_digest_json!: string | null;
+
+  /** True when injection_detected or a provenance block occurred (breaker index). */
+  @Column("boolean", { default: false })
+  had_untrusted_security_signal!: boolean;
 }

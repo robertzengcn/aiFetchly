@@ -1,5 +1,5 @@
 import { BaseDb } from "@/model/Basedb";
-import { IsNull, Not, Repository } from "typeorm";
+import { IsNull, MoreThanOrEqual, Not, Repository } from "typeorm";
 import { AiMessageTaskRunEntity } from "@/entity/AiMessageTaskRun.entity";
 import type { AiMessageTaskRunStatus } from "@/entityTypes/aiMessageTaskTypes";
 import { assertNotWorker } from "@/model/workerDbGuard";
@@ -38,6 +38,32 @@ export class AiMessageTaskRunModel extends BaseDb {
 
   async getById(id: number): Promise<AiMessageTaskRunEntity | null> {
     return this.repository.findOne({ where: { id } });
+  }
+
+  /** UCS-18: persist the run safety digest + circuit-breaker flag. */
+  async updateSafetyDigest(
+    id: number,
+    digestJson: string | null,
+    hadSignal: boolean
+  ): Promise<void> {
+    await this.repository.update(id, {
+      safety_digest_json: digestJson,
+      had_untrusted_security_signal: hadSignal,
+    });
+  }
+
+  /** UCS-18: security-signaled runs for a task within the lookback window. */
+  async countSecuritySignaledRunsSince(
+    taskId: number,
+    since: Date
+  ): Promise<number> {
+    return this.repository.count({
+      where: {
+        task_id: taskId,
+        had_untrusted_security_signal: true,
+        started_at: MoreThanOrEqual(since),
+      },
+    });
   }
 
   async listByTask(

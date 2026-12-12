@@ -8,6 +8,20 @@ import { AIChatModelFallbackService } from "@/service/AIChatModelFallbackService
 import { AIChatModelCatalogService } from "@/service/AIChatModelCatalogService";
 import { canAutoApproveScheduledTool } from "@/service/ScheduledAiToolPolicy";
 import type { AiMessageTaskToolPolicy } from "@/entityTypes/aiMessageTaskTypes";
+import type { UntrustedSinkOptInRecord } from "@/entityTypes/untrustedContentTypes";
+import { isOptInValidForTool } from "@/service/untrustedContent/ScheduledLoopOptInService";
+import {
+  enforceScheduledUntrustedGate,
+  recordScheduledSinkExecution,
+  recordScheduledUntrustedResult,
+} from "@/service/untrustedContent/ScheduledToolGate";
+import { ScheduledRunSafetyTracker } from "@/service/untrustedContent/ScheduledRunSafetyTracker";
+import { UntrustedActionGateService } from "@/service/untrustedContent/UntrustedActionGateService";
+import {
+  DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+  DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+  isSinkTool,
+} from "@/config/untrustedToolPolicy";
 import type { ChatToolApprovalMode } from "@/entityTypes/aiChatV2Types";
 import type { SkillDefinition } from "@/entityTypes/skillTypes";
 import { AIChatRequestBudgetService } from "@/service/AIChatRequestBudgetService";
@@ -50,6 +64,16 @@ function getScheduledModelCatalog(): AIChatModelCatalogService {
 }
 
 export class AIChatQueryEngineFactory {
+  private safetyTracker: ScheduledRunSafetyTracker = new ScheduledRunSafetyTracker({
+    emailCap: DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+    fileCap: DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+  });
+
+  /** Per-run safety tracker for the current scheduled engine (UCS-18). */
+  getSafetyTracker(): ScheduledRunSafetyTracker {
+    return this.safetyTracker;
+  }
+
   /**
    * Create a dedicated engine for a scheduled occurrence. Tool exposure AND
    * execution are task-scoped (FR-16): only allowlisted, policy-approved
@@ -63,8 +87,19 @@ export class AIChatQueryEngineFactory {
    */
   async createScheduled(
     policy: AiMessageTaskToolPolicy,
-    conversationId?: string
+    conversationId?: string,
+    safetyTracker?: ScheduledRunSafetyTracker
   ): Promise<AIChatQueryEngine> {
+    this.safetyTracker =
+      safetyTracker ??
+      new ScheduledRunSafetyTracker({
+        emailCap:
+          policy.maxUntrustedEmailActionsPerRun ??
+          DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+        fileCap:
+          policy.maxUntrustedFileWritesPerRun ??
+          DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+      });
     // Resolve the conversation's approval mode ONCE so the catalog filter and
     // the execution backstop agree, and to avoid a Token read per tool call.
     // null when the conversation has no mode set or conversationId is absent —
@@ -241,13 +276,79 @@ export class AIChatQueryEngineFactory {
           `Tool "${name}" is blocked by the scheduled task policy.`
       );
     }
-    return SkillExecutor.execute(name, args, {
+
+    // §12.3: taint gate AFTER the base scheduled policy allows — so
+    // full_access can never bypass escalation pauses, provenance blocks,
+    // per-run caps, or the high-taint opt-in requirement.
+    if (isSinkTool(name)) {
+      const outcome = await enforceScheduledUntrustedGate({
+        gate: new UntrustedActionGateService(),
+        toolName: name,
+        args,
+        context,
+        taskRunId: policy.taskId ?? null,
+        optInValid: this.computeOptInValid(policy, name),
+        safetyTracker: this.safetyTracker,
+        taskPolicy: policy,
+      });
+      if (outcome.action !== "proceed") {
+        return outcome.toolResult;
+      }
+    }
+
+    const result = await SkillExecutor.execute(name, args, {
       ...context,
       skipPermissionCheck: true,
       // R03: trusted host state for the service-level scheduled-origin guard
       // in organization mutation tools. Never a model/tool argument.
       scheduledOrigin: true,
     });
+
+    // UCS-17c/18: record the executed sink + untrusted source into the
+    // per-run safety tracker (post-execution, non-blocking).
+    if (isSinkTool(name)) {
+      recordScheduledSinkExecution(this.safetyTracker, name);
+    }
+    if (context.conversationId) {
+      await recordScheduledUntrustedResult({
+        conversationId: context.conversationId,
+        toolName: name,
+        args,
+        result,
+        safetyTracker: this.safetyTracker,
+      });
+    }
+    return result;
+  }
+
+  /**
+   * §12.2 rule 4: re-verify the opt-in binding against the live policy at
+   * tool-call time. Fails closed to "no opt-in" on any mismatch.
+   */
+  private computeOptInValid(
+    policy: AiMessageTaskToolPolicy,
+    toolName: string
+  ): boolean {
+    const raw = policy.untrustedSinkOptInJson;
+    if (!raw) {
+      return false;
+    }
+    try {
+      const record = JSON.parse(raw) as UntrustedSinkOptInRecord | null;
+      return isOptInValidForTool(
+        record,
+        {
+          message: policy.taskMessage ?? "",
+          allowedTools: policy.allowedTools,
+          allowSkills: policy.allowSkills,
+          allowMcp: policy.allowMcp,
+          allowSubagents: policy.allowSubagents,
+        },
+        toolName
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**
