@@ -114,6 +114,7 @@ function offerGlobal(): GlobalMountOptions {
       },
       VCheckbox: true,
       VBtn: {
+        emits: ["click"],
         template:
           "<button :data-testid=\"$attrs['data-testid']\" @click=\"$emit('click')\"><slot /></button>",
       },
@@ -273,6 +274,23 @@ describe("chat sign-in offer", () => {
     expect(pinned.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
     expect(anchor.find("[data-testid='browser-sign-in-checked']").exists()).toBe(false);
     expect(tail.find("[data-testid='browser-sign-in-checked']").exists()).toBe(true);
+  });
+
+  it("keeps the submitted receipt in the transcript when the chat is reopened", async (): Promise<void> => {
+    placeTranscriptMessage("msg-9");
+    const { pinned, anchor } = await mountHistory();
+    emitRequest();
+    await flushPromises();
+    await submitOpenCard(pinned);
+
+    await pinned.setProps({ conversationId: "conv-b" });
+    await flushPromises();
+    await pinned.setProps({ conversationId: "conv-a" });
+    await flushPromises();
+
+    expect(pinned.find("[data-testid='browser-sign-in-offer']").exists()).toBe(false);
+    expect(anchor.findAll("[data-testid='browser-sign-in-checked']")).toHaveLength(1);
+    expect(harness.submit).toHaveBeenCalledTimes(1);
   });
 
   it("moves a self sign-in card into the transcript", async (): Promise<void> => {

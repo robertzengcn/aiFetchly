@@ -193,6 +193,7 @@ interface ActiveSessionRecord {
   lastErrorCode: ManagedBrowserErrorCode | null;
   /** Latest sanitized observation (ref → role/name resolution, GAP-01). */
   lastObservation: BrowserObservation | null;
+  answeredCredentialPage: string | null;
   /** Challenge ids that consumed their single resolution attempt (§18.3). */
   readonly challengeAttempts: Set<string>;
   /**
@@ -933,6 +934,7 @@ export class ManagedBrowserModule {
         proxyActive: false,
         lastErrorCode: null,
         lastObservation: null,
+        answeredCredentialPage: null,
         challengeAttempts: new Set<string>(),
       };
       const client = this.workerClientFactory({
@@ -1573,7 +1575,7 @@ export class ManagedBrowserModule {
         {},
         false
       );
-      this.notifyPasswordFieldCard(record, message.observation.origin);
+      this.notifyPasswordFieldCard(record, message.observation);
     }
     // Track the live origin for the sign-in site gate (A-FR-02) and the
     // approval fingerprint's site component (D-FR-27).
@@ -1591,7 +1593,7 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     const publicObservation = publicObservationOf(message.observation);
     // Cache the sanitized observation so risk classification can resolve
     // element refs to their role/name descriptors (GAP-01).
-    record.lastObservation = publicObservation;
+    this.cacheObservation(record, publicObservation);
     return publicObservation;
   }
 
@@ -1638,7 +1640,7 @@ this.recordVisitedDomain(record, record.currentOrigin);
 // R03: POLICY reads the trusted URL (query preserved). B04/D-FR-12: it is
 // consumed into the session record only — never a model/renderer field.
 record.currentUrl = outbound.observation.policyUrl || outbound.observation.url || record.currentUrl;
-        record.lastObservation = publicObservationOf(outbound.observation);
+        this.cacheObservation(record, publicObservationOf(outbound.observation));
       }
       // B04/D-FR-12: the returned observation is ALWAYS the public
       // projection — stale or fresh, the trusted policy URL never leaves
@@ -2192,18 +2194,36 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     }
   }
 
+  /** Suppress another automatic card while the browser is on the answered page. */
+  public markCredentialCardAnswered(sessionId: string): void {
+    const record = this.sessions.get(sessionId);
+    if (record) {
+      record.answeredCredentialPage = record.lastObservation?.url ?? null;
+    }
+  }
+
+  private cacheObservation(
+    record: ActiveSessionRecord,
+    observation: BrowserObservation
+  ): void {
+    if (observation.url && observation.url !== record.answeredCredentialPage) {
+      record.answeredCredentialPage = null;
+    }
+    record.lastObservation = observation;
+  }
+
   private notifyPasswordFieldCard(
     record: ActiveSessionRecord,
-    origin: string
+    observation: BrowserObservation
   ): void {
     const offer = this.passwordFieldCardOffer;
-    if (offer === null) {
+    if (offer === null || record.answeredCredentialPage === observation.url) {
       return;
     }
     offer({
       sessionId: record.sessionId,
       conversationId: record.rootConversationId ?? record.conversationId ?? "",
-      origin,
+      origin: observation.origin,
     });
   }
 

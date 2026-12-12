@@ -577,6 +577,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
       if (!entry) {
         return { accepted: false };
       }
+      getDefaultManagedBrowserModule().markCredentialCardAnswered(entry.sessionId);
       entry.resolve({
         username: input.username,
         email: input.email,

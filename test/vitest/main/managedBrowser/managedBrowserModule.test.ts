@@ -1081,6 +1081,70 @@ describe("ManagedBrowserModule misc", () => {
     expect(h.module.getStatus(status.sessionId)?.pageRevision).toBe(1);
   });
 
+  it("suppresses automatic sign-in offers for an answered page until the browser leaves it", async (): Promise<void> => {
+    const origin = "https://www.youtube.com";
+    const signInUrl = `${origin}/signup`;
+    let url = signInUrl;
+    let passwordVisible = true;
+    let pageRevision = 0;
+    const h = makeHarness({
+      startScript: {
+        OBSERVE: (): ManagedBrowserOutboundMessage => ({
+          protocolVersion: 2,
+          requestId: "req-offer-fixture",
+          sequence: pageRevision + 1,
+          sessionId: "mb_offer_fixture",
+          type: "OBSERVATION_RESULT",
+          observation: {
+            sessionId: "mb_offer_fixture",
+            observationId: `obs-${++pageRevision}`,
+            pageRevision,
+            url,
+            origin,
+            title: "Test form",
+            state: "ready",
+            elements: [],
+            visibleText: "",
+            notices: passwordVisible ? [{ code: "sensitive_field_visible" }] : [],
+            truncated: false,
+          },
+        }),
+      },
+    });
+    const offerCard = vi.fn();
+    h.module.setPasswordFieldCardOffer(offerCard);
+    const { sessionId } = await h.module.start({
+      accountId: ACCOUNT_ID,
+      conversationId: "signup-chat",
+      purpose: "test",
+    });
+
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledExactlyOnceWith({
+      sessionId,
+      conversationId: "signup-chat",
+      origin,
+    });
+
+    h.module.markCredentialCardAnswered(sessionId);
+    await h.module.requestHandoff(sessionId, "captcha_sensitive_flow");
+    const observed = await h.module.observe(sessionId);
+    expect(observed.notices).toContainEqual({ code: "sensitive_field_visible" });
+    passwordVisible = false;
+    await h.module.observe(sessionId);
+    passwordVisible = true;
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledTimes(1);
+
+    passwordVisible = false;
+    url = `${origin}/dashboard`;
+    await h.module.observe(sessionId);
+    passwordVisible = true;
+    url = signInUrl;
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledTimes(2);
+  });
+
   it("getStatusByAccount finds the live session", async () => {
     const h = makeHarness();
     await h.module.start({ accountId: ACCOUNT_ID, purpose: "test" });

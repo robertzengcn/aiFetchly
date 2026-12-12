@@ -27,6 +27,7 @@ const browserModuleSpies = {
   // B6d6a997a: the password-field card offer hook (a visible password
   // field offers the sign-in card outside browser_sign_in).
   setPasswordFieldCardOffer: vi.fn(),
+  markCredentialCardAnswered: vi.fn(),
   setProgressSink: vi.fn(),
   setApprovalSink: vi.fn(),
   listEligibleAccounts: vi.fn(async () => [
@@ -113,6 +114,7 @@ import {
   MANAGED_BROWSER_STATUS_EVENT,
   MANAGED_BROWSER_CHAT_NOTICE_EVENT,
   MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
+  MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
   MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
 } from "@/config/channellist";
 
@@ -185,6 +187,42 @@ describe("managed-browser-ipc", () => {
         status: true,
         data: [],
       });
+    } finally {
+      registry.consume(request)?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
+    }
+  });
+
+  it("marks the browser page answered only after accepting the credential request", async (): Promise<void> => {
+    const registry = getCredentialCardWaitRegistry();
+    const { request } = registry.create({
+      conversationId: "credential-submit-chat",
+      sessionId: "mb_credential_submit",
+      siteId: null,
+      siteDomain: "example.test",
+      mode: "login",
+      prefillUsername: null,
+    });
+    const input = {
+      requestId: request.requestId,
+      conversationId: request.conversationId,
+      username: "fixture-user",
+      email: "fixture@example.test",
+      password: "fixture-password",
+      save: false,
+      cancelled: false,
+    };
+    try {
+      expect(await invoke(MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL, {
+        ...input,
+        conversationId: "other-chat",
+      })).toMatchObject({ status: true, data: { accepted: false } });
+      expect(browserModuleSpies.markCredentialCardAnswered).not.toHaveBeenCalled();
+
+      expect(await invoke(MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL, input))
+        .toMatchObject({ status: true, data: { accepted: true } });
+      expect(browserModuleSpies.markCredentialCardAnswered)
+        .toHaveBeenCalledExactlyOnceWith(request.sessionId);
+      expect(registry.listForConversation(request.conversationId)).toEqual([]);
     } finally {
       registry.consume(request)?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
     }
