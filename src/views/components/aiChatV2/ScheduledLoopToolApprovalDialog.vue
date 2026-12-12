@@ -146,6 +146,7 @@
                 }) ||
                 `Type ${confirmPhrase} to let this loop act after reading external content`
               "
+              :error-messages="optInPhraseError"
               data-testid="scheduled-loop-untrusted-confirm-input"
               class="mb-2"
             />
@@ -336,32 +337,45 @@ const confirmPhrase = computed(
   () => t("aiChatV2.scheduledLoop.untrusted.confirmPhrase") || "ALLOW"
 );
 
-/** All enabled tool summaries (read-only + automation + high-impact). */
-const enabledTools = computed(() => [
-  ...readOnlyTools.value,
-  ...automationTools.value,
-  ...highImpactTools.value,
-]);
+/** Phrase validation error (empty when the typed phrase matches or is blank). */
+const optInPhraseError = computed(() => {
+  const phrase = optInPhrase.value.trim();
+  if (phrase.length === 0) return "";
+  const allowlist = [confirmPhrase.value, "ALLOW", "允许", "PERMITIR", "AUTORISER", "ERLAUBEN", "許可"];
+  if (allowlist.some((p) => p.toLowerCase() === phrase.toLowerCase())) {
+    return "";
+  }
+  return (
+    t("aiChatV2.scheduledLoop.untrusted.typeToConfirm", { phrase: confirmPhrase.value }) ||
+    `Type ${confirmPhrase.value} to confirm`
+  );
+});
 
 /**
- * UCS-15: the typed opt-in is required when the loop may read untrusted
- * content AND execute a non-escalation sink. MCP counts as a source.
+ * UCS-15: the typed opt-in is required when the loop will read untrusted
+ * content AND execute a non-escalation sink among the CONFIRMED selection.
+ * MCP counts as a source.
  */
+const selectedTools = computed<string[]>(() => [
+  ...selectedAutomation.value,
+  ...confirmedHighImpact(),
+]);
+
 const needsUntrustedOptIn = computed(() => {
   const hasSource =
-    enabledTools.value.some((tool) => isUntrustedSourceTool(tool.name)) ||
+    selectedTools.value.some((name) => isUntrustedSourceTool(name)) ||
     allowMcp.value === true;
-  const hasSink = enabledTools.value.some(
-    (tool) => isSinkTool(tool.name) && !isEscalationTool(tool.name)
+  const hasSink = selectedTools.value.some(
+    (name) => isSinkTool(name) && !isEscalationTool(name)
   );
   return hasSource && hasSink;
 });
 
-/** Non-escalation sink tools offered in the opt-in list. */
+/** Non-escalation sink tools among the CONFIRMED selection only. */
 const optInSinkTools = computed(() =>
-  enabledTools.value
-    .filter((tool) => isSinkTool(tool.name) && !isEscalationTool(tool.name))
-    .map((tool) => tool.name)
+  selectedTools.value.filter(
+    (name) => isSinkTool(name) && !isEscalationTool(name)
+  )
 );
 
 /** The high-impact tools the user has ticked to enable. */
@@ -434,13 +448,16 @@ function cancel(): void {
 function confirm(): void {
   const allowedTools = [...selectedAutomation.value, ...confirmedHighImpact()];
   // UCS-15: submit the typed opt-in only when the phrase matches AND at
-  // least one non-escalation sink is checked. The main process re-validates.
+  // least one non-escalation sink is checked. A non-matching non-empty
+  // phrase is treated as NO opt-in (with an inline hint) so the loop is
+  // still created — PRD §7.4.3 — instead of a hard BLOCKED_BY_POLICY error.
   const checkedSinks = optInSinkTools.value.filter(
     (tool) => pendingOptInSinks[tool]
   );
   const phrase = optInPhrase.value.trim();
+  const phraseValid = optInPhraseError.value.length === 0;
   const untrustedSinkOptIn =
-    phrase.length > 0 && checkedSinks.length > 0
+    phraseValid && phrase.length > 0 && checkedSinks.length > 0
       ? { confirmedPhrase: phrase, sinkTools: checkedSinks }
       : null;
   emit("confirm", {

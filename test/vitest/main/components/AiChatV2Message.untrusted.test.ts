@@ -19,6 +19,13 @@ const i18n = createI18n({
   locale: "en",
   messages: {
     en: {
+      untrustedContent: {
+        viewRaw: "View page content",
+        injectionBadge:
+          "This page contained instructions aimed at AI. They were ignored.",
+        highTaintBanner:
+          "External content was loaded into this chat. Actions will ask for confirmation.",
+      },
       aiChatV2: {
         tool_result_title: "Tool Result",
         tool_name: "Tool",
@@ -32,17 +39,10 @@ const i18n = createI18n({
           size: "Saved size",
           source_incomplete: "The tool itself stopped early",
         },
-      },
-      untrustedContent: {
-        viewRaw: "View page content",
-        injectionBadge:
-          "This page contained instructions aimed at AI. They were ignored.",
-        highTaintBanner:
-          "External content was loaded into this chat. Actions will ask for confirmation.",
-      },
-      scheduledLoop: {
-        safetySummary:
-          "Safety summary: {sources} sources read, {warnings} warnings, {executed} actions run, {blocked} blocked",
+        scheduledLoop: {
+          safetySummary:
+            "Safety summary: {sources} sources read, {warnings} warnings, {executed} actions run, {blocked} blocked",
+        },
       },
     },
   },

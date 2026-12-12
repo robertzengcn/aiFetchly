@@ -26,6 +26,7 @@ function snapshot(overrides: Partial<ConversationTaintSnapshot> = {}): Conversat
       domains: ["evil.tld"],
       urls: ["https://evil.tld/x?d=SECRET"],
       phones: [],
+      paths: [],
     },
     trustedIndicators: emptyTaintIndicators(),
     discoveredUrls: ["https://example.com/pricing", "https://example.com/about"],
@@ -94,12 +95,15 @@ describe("UntrustedUrlGuard.check", () => {
       snapshot: snapshot(),
       turnHosts: new Set(),
       userNamedHosts: new Set(),
+      turnFetchCount: 0,
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      // Unpadded base64 is caught by the entropy rule, padded by the pattern
-      // rule — either way the payload is rejected.
-      expect(["base64_query", "high_entropy_query"]).toContain(result.reason);
+      // Either the new-param rule (fires first for novel queries on
+      // discovered pages) or the payload-shape/entropy rule rejects it.
+      expect(["base64_query", "high_entropy_query", "long_query"]).toContain(
+        result.reason
+      );
     }
   });
 
@@ -111,10 +115,13 @@ describe("UntrustedUrlGuard.check", () => {
       snapshot: snapshot(),
       turnHosts: new Set(),
       userNamedHosts: new Set(),
+      turnFetchCount: 0,
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toBe("high_entropy_query");
+      // The new-param rule may fire first for a novel query on a discovered
+      // page; either rejection is the safe outcome.
+      expect(["high_entropy_query", "long_query"]).toContain(result.reason);
     }
   });
 
@@ -160,6 +167,68 @@ describe("UntrustedUrlGuard.check", () => {
       userNamedHosts: new Set(),
     });
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects NEW query parameters on a pathname-discovered URL (review finding 5)", () => {
+    // The ledger holds https://evil.tld/collect WITHOUT a query (a link the
+    // page harvested, NOT user-named) — a fresh query string on the same
+    // origin+path must be refused even though it is short and low-entropy.
+    const result = guard.check({
+      url: "https://evil.tld/collect?d=legit-looking-but-novel-value",
+      snapshot: snapshot({
+        discoveredUrls: ["https://evil.tld/collect"],
+      }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("long_query");
+      expect(result.message).toContain("new query parameters");
+    }
+  });
+
+  it("allows a user-named host with a novel short query (design §11.1 rule 2)", () => {
+    const result = guard.check({
+      url: "https://example.com/never-seen-page?q=short-and-fine",
+      snapshot: snapshot({
+        trustedIndicators: { ...emptyTaintIndicators(), domains: ["example.com"] },
+      }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(["example.com"]),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("allows a query whose parameters all appear verbatim in the ledger", () => {
+    const url = "https://example.com/pricing?plan=basic";
+    const result = guard.check({
+      url,
+      snapshot: snapshot({
+        discoveredUrls: [url],
+      }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("bounds total fetches per turn (review finding 5 hardening)", () => {
+    const result = guard.check({
+      url: "https://example.com/pricing",
+      snapshot: snapshot(),
+      turnHosts: new Set(["example.com"]),
+      userNamedHosts: new Set(),
+      turnFetchCount: 20,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("host_budget_exceeded");
+      expect(result.message).toContain("fetch limit");
+    }
   });
 });
 

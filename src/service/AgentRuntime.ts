@@ -5,6 +5,7 @@ import { log } from "@/modules/Logger";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import type { SkillExecutionContext } from "@/entityTypes/skillTypes";
 import { SkillExecutor } from "@/service/SkillExecutor";
+import { isSinkTool } from "@/config/untrustedToolPolicy";
 import { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
 import { AIChatRequestBudgetService } from "@/service/AIChatRequestBudgetService";
 import type { AIChatQueryLoopDeps } from "@/service/AIChatQueryLoop";
@@ -387,6 +388,32 @@ export class AgentRuntime {
           tool_name: name,
           success: false,
           result: { agentPolicyBlocked: true, reason: decision.reason },
+          execution_time_ms: Date.now() - startedAt,
+        };
+      }
+      // UCS-13/§10.3 hardening (review finding): subagent runs execute under
+      // a SEPARATE conversation with no taint ledger, provenance checks, or
+      // per-run caps — a steered agent could otherwise delegate side effects
+      // to a subagent to bypass the parent's gate. Sink tools are therefore
+      // denied in subagent runtimes outright; the parent loop performs every
+      // side effect through its own gated seam.
+      if (isSinkTool(name)) {
+        const reason =
+          "Side-effect tools are not available inside subagents. Perform this action in the main conversation.";
+        await transcript.recordToolCall({
+          agentTaskId,
+          toolCallId: ctx.toolCallId,
+          toolName: name,
+          argumentsSummary: args,
+          status: "blocked",
+          errorMessage: reason,
+          durationMs: Date.now() - startedAt,
+        });
+        return {
+          tool_call_id: ctx.toolCallId,
+          tool_name: name,
+          success: false,
+          result: { agentPolicyBlocked: true, reason },
           execution_time_ms: Date.now() - startedAt,
         };
       }

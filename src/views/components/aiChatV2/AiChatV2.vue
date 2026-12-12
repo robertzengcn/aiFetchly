@@ -278,6 +278,11 @@
           :workspace-root="activeWorkspace?.rootPath ?? ''"
           :disabled="pinnedPermissionResumeInFlight"
           :loading="pinnedPermissionResumeInFlight"
+          :one-shot-only="pinnedPermissionToolResult.oneShotOnly === true"
+          :taint-provenance="
+            (pinnedPermissionToolResult.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined) ??
+            (pinnedPermissionPrompt.metadata?.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined)
+          "
           @grant="handlePinnedPermissionGrant"
           @deny="handlePinnedPermissionDeny"
         />

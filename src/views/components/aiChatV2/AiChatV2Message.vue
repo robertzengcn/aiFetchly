@@ -77,6 +77,11 @@
           :shell-preview="shellPreview"
           :permission-preview="permissionPreview"
           :workspace-root="workspaceRoot"
+          :one-shot-only="toolResult.oneShotOnly === true"
+          :taint-provenance="
+            (toolResult.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined) ??
+            (message.metadata?.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined)
+          "
           @grant="(payload) => emit('grant-permission', message, payload)"
           @deny="emit('deny-permission', message)"
         />

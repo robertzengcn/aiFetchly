@@ -857,6 +857,8 @@ export class ScheduledAiMessageRunner {
         runId,
         taskId,
         scheduleId,
+        conversationId,
+        assistantMessageId: terminalMessageId,
         safetyTracker,
       });
     } catch (err) {
@@ -1924,6 +1926,8 @@ export class ScheduledAiMessageRunner {
     runId: number;
     taskId: number;
     scheduleId: number;
+    conversationId?: string;
+    assistantMessageId: string;
     safetyTracker: ScheduledRunSafetyTracker;
   }): Promise<void> {
     try {
@@ -1937,6 +1941,21 @@ export class ScheduledAiMessageRunner {
         JSON.stringify(digest),
         hadSignal
       );
+      // UCS-18: append the compact localized safety summary to the scheduled
+      // assistant message's metadata so the transcript renders the footer.
+      if (input.conversationId) {
+        try {
+          await new AIChatV2Module().mergeMessageMetadata(
+            input.assistantMessageId,
+            { safetyDigest: digest as unknown as Record<string, unknown> }
+          );
+        } catch (err) {
+          console.warn(
+            "[scheduled-safety] assistant metadata digest merge failed:",
+            err
+          );
+        }
+      }
       // Structured log (UCS-24): counts + hosts only, never content/PII.
       log.info(
         `[scheduled-safety] ${JSON.stringify({

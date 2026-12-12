@@ -137,8 +137,17 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
     mockedList.mockResolvedValue(TOOLS);
   });
 
-  it("shows the External content safety section when a source and a sink are both available", async () => {
+  it("shows the External content safety section once a source and a sink are selected", async () => {
     const wrapper = mountDialog();
+    await flushPromises();
+    // Catalog alone does not trigger the section (UCS-15: confirmed selection).
+    expect(wrapper.find('[data-testid="scheduled-loop-untrusted-section"]').exists()).toBe(false);
+    const vm = wrapper.vm as unknown as {
+      selectedAutomation: string[];
+      pendingHighImpact: Record<string, boolean>;
+    };
+    vm.selectedAutomation.push("read_url_content");
+    vm.pendingHighImpact["send_email_reply"] = true;
     await flushPromises();
     const section = wrapper.find('[data-testid="scheduled-loop-untrusted-section"]');
     expect(section.exists()).toBe(true);
@@ -146,11 +155,18 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
     await wrapper.unmount();
   });
 
-  it("lists non-escalation sinks as checkboxes and excludes escalation tools", async () => {
+  it("lists only the CONFIRMED non-escalation sinks as checkboxes", async () => {
     const wrapper = mountDialog();
     await flushPromises();
+    const vm = wrapper.vm as unknown as {
+      selectedAutomation: string[];
+      pendingHighImpact: Record<string, boolean>;
+    };
+    vm.selectedAutomation.push("read_url_content");
+    vm.pendingHighImpact["send_email_reply"] = true;
+    await flushPromises();
     expect(wrapper.find('[data-testid="untrusted-sink-check-send_email_reply"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="untrusted-sink-check-file_write"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="untrusted-sink-check-file_write"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="untrusted-sink-check-create_schedule"]').exists()).toBe(false);
     await wrapper.unmount();
   });
@@ -185,6 +201,7 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
     vm.selectedAutomation.push("read_url_content");
     vm.pendingHighImpact["send_email_reply"] = true;
     vm.pendingOptInSinks["send_email_reply"] = true;
+    await flushPromises();
     const input = wrapper.find('input[data-testid="scheduled-loop-untrusted-confirm-input"]');
     await input.setValue("ALLOW");
     await flushPromises();
@@ -196,6 +213,30 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
       confirmedPhrase: "ALLOW",
       sinkTools: ["send_email_reply"],
     });
+    await wrapper.unmount();
+  });
+
+  it("treats a wrong typed phrase as NO opt-in so the loop is still created", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+      selectedAutomation: string[];
+      pendingHighImpact: Record<string, boolean>;
+      pendingOptInSinks: Record<string, boolean>;
+    };
+    vm.selectedAutomation.push("read_url_content");
+    vm.pendingHighImpact["send_email_reply"] = true;
+    vm.pendingOptInSinks["send_email_reply"] = true;
+    await flushPromises();
+    const input = wrapper.find('input[data-testid="scheduled-loop-untrusted-confirm-input"]');
+    await input.setValue("allowed");
+    await flushPromises();
+    await wrapper.find('[data-testid="scheduled-loop-approval-confirm"]').trigger("click");
+    const emitted = wrapper.emitted("confirm");
+    expect(emitted).toHaveLength(1);
+    const payload = emitted?.[0]?.[0] as Record<string, unknown>;
+    expect(payload.untrustedSinkOptIn).toBeNull();
+    expect(payload.allowedTools).toEqual(["read_url_content", "send_email_reply"]);
     await wrapper.unmount();
   });
 });

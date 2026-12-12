@@ -1293,6 +1293,7 @@ export class ToolExecutor {
           snapshot,
           turnHosts: turnHostTracker.getHosts(conversationId),
           userNamedHosts: userNamedHostsFromSnapshot(snapshot),
+          turnFetchCount: turnHostTracker.getFetchCount(conversationId),
         });
         if (!decision.ok) {
           log.info(

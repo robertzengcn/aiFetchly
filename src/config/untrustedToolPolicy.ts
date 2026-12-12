@@ -127,6 +127,8 @@ export const OPT_IN_CONFIRMATION_PHRASES: readonly string[] = [
 export const DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN = 20;
 export const DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN = 20;
 export const MAX_NEW_HOSTS_PER_TURN = 5;
+/** §11.1 hardening: total read_url_content fetches within one turn after taint. */
+export const MAX_FETCHES_PER_TURN = 20;
 
 export const CIRCUIT_BREAKER_THRESHOLD = 3;
 export const CIRCUIT_BREAKER_WINDOW_MS = 24 * 60 * 60 * 1000;

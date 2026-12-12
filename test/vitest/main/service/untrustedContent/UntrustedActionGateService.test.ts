@@ -32,6 +32,7 @@ function snapshot(overrides: Partial<ConversationTaintSnapshot> = {}): Conversat
       domains: ["evil.tld"],
       urls: ["https://evil.tld/x"],
       phones: [],
+      paths: [],
     },
     trustedIndicators: emptyTaintIndicators(),
     discoveredUrls: [],

@@ -59,10 +59,12 @@ export interface TaintIndicators {
   domains: string[];
   urls: string[];
   phones: string[];
+  /** Absolute filesystem paths introduced by untrusted output (§10.1). */
+  paths: string[];
 }
 
 export function emptyTaintIndicators(): TaintIndicators {
-  return { emails: [], domains: [], urls: [], phones: [] };
+  return { emails: [], domains: [], urls: [], phones: [], paths: [] };
 }
 
 /** Immutable read model of `ai_chat_taint_ledger` for one conversation. */

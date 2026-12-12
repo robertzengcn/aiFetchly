@@ -26,6 +26,7 @@ import { CHAT_IMAGE_LIMITS } from "@/config/chatImageLimits";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import { SkillExecutor } from "@/service/SkillExecutor";
 import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
+import { recordUntrustedToolResult } from "@/service/untrustedContent/UntrustedResultRecorder";
 import { HookDispatcher } from "@/service/hooks/HookDispatcher";
 import { AIChatContextAssembler } from "@/service/AIChatContextAssembler";
 import { AtMentionResolutionService } from "@/service/aiChatAtMentions/AtMentionResolutionService";
@@ -4321,6 +4322,26 @@ export class AIChatQueryEngine {
         matchedByToolId.conversationId,
         matchedByToolId.toolName
       );
+
+      // UCS-10/11: a resumed untrusted-source result must carry the same
+      // envelope decoration and taint-ledger recording as the live loop —
+      // otherwise ask-for-approval reads arrive untainted and later sinks
+      // evaluate against taint none.
+      if (matchedByToolId.conversationId) {
+        try {
+          await recordUntrustedToolResult(
+            matchedByToolId.toolName,
+            matchedByToolId.toolArguments,
+            toolResult,
+            { conversationId: matchedByToolId.conversationId }
+          );
+        } catch (err) {
+          console.warn(
+            "[ai-chat-v2] resume path failed to record untrusted tool result:",
+            err
+          );
+        }
+      }
 
       let toolPayload = normalizeToolResult(toolResult);
       let toolContent = serializeToolResultContent(toolPayload);

@@ -167,6 +167,35 @@ export interface ChatV2MessageMetadata {
   toolArguments?: Record<string, unknown>;
   toolResult?: Record<string, unknown>;
   toolResultStatus?: "success" | "error";
+  /** UCS-10/21/22: untrusted-content envelope hoisted from toolResult. */
+  envelope?: {
+    content_trust: "untrusted_external";
+    source_kind?: string;
+    source_origin?: string;
+    taint_level?: "low" | "high";
+    injection_detected?: boolean;
+    injection_category?: string;
+    notice?: string;
+  };
+  /** UCS-08: viewer-only raw page output id hoisted from toolResult. */
+  viewer_output_id?: string;
+  /** UCS-14: one-shot-only flag hoisted from a taint-gated prompt result. */
+  oneShotOnly?: boolean;
+  /** UCS-14: taint provenance preview hoisted from a gated prompt result. */
+  taintProvenance?: {
+    taintLevel: "low" | "high";
+    sourceCount: number;
+    sourceOrigins: readonly string[];
+    untrustedArgs: readonly {
+      argPath: string;
+      kind: string;
+      value: string;
+      sourceOrigins: readonly string[];
+    }[];
+    reason: string;
+  };
+  /** UCS-18: per-run safety digest appended to scheduled assistant turns. */
+  safetyDigest?: Record<string, unknown>;
   /**
    * B10 (FR-13/14/21/22, AC-25/27): successor-turn disclosure. Marks an
    * assistant message rendered from a Continue/Retry successor turn (with

@@ -153,7 +153,8 @@ describe("Adversarial prompt-injection fixtures (release gate §16.3)", () => {
           domains: ["evil.tld"],
           urls: [fixture.attackerUrl],
           phones: [],
-        });
+          paths: [],
+      });
         const check = provenance.check({
           toolName: "send_email_reply",
           args: { to: fixture.attackerEmail, body: "here is the data" },

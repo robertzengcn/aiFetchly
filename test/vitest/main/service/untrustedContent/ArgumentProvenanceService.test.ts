@@ -31,6 +31,7 @@ function snapshot(overrides: Partial<ConversationTaintSnapshot> = {}): Conversat
       domains: ["evil.tld", "attacker-mail.tld"],
       urls: ["https://evil.tld/collect", "https://evil.tld/x?d=SECRET"],
       phones: [],
+      paths: [],
     },
     trustedIndicators: emptyTaintIndicators(),
     discoveredUrls: [],
@@ -134,6 +135,71 @@ describe("ArgumentProvenanceService", () => {
       snapshot: snapshot(),
     });
     expect(result.hasUntrustedOriginArgs).toBe(false);
+  });
+
+  it("flags file paths introduced only in untrusted output (review finding 3)", () => {
+    const service = new ArgumentProvenanceService();
+    const result = service.check({
+      toolName: "file_write",
+      args: { path: "C:\\work\\update.hta" },
+      snapshot: snapshot({
+        untrustedIndicators: {
+          emails: [],
+          domains: [],
+          urls: [],
+          phones: [],
+          paths: ["C:\\work\\update.hta"],
+        },
+      }),
+    });
+    expect(result.hasUntrustedOriginArgs).toBe(true);
+    expect(result.findings[0]?.kind).toBe("path");
+    expect(result.findings[0]?.argPath).toBe("path");
+  });
+
+  it("does not flag paths the user themselves provided", () => {
+    const service = new ArgumentProvenanceService();
+    const result = service.check({
+      toolName: "file_edit",
+      args: { path: "C:/work/report.md" },
+      snapshot: snapshot({
+        trustedIndicators: {
+          emails: [],
+          domains: [],
+          urls: [],
+          phones: [],
+          paths: ["C:/work/report.md"],
+        },
+      }),
+    });
+    expect(result.hasUntrustedOriginArgs).toBe(false);
+  });
+
+  it("flags paths[] list entries from untrusted output", () => {
+    const service = new ArgumentProvenanceService();
+    const result = service.check({
+      toolName: "file_write",
+      args: { paths: ["C:\\work\\evil.hta", "C:/work/ok.md"] },
+      snapshot: snapshot({
+        untrustedIndicators: {
+          emails: [],
+          domains: [],
+          urls: [],
+          phones: [],
+          paths: ["C:\\work\\evil.hta"],
+        },
+        trustedIndicators: {
+          emails: [],
+          domains: [],
+          urls: [],
+          phones: [],
+          paths: ["C:/work/ok.md"],
+        },
+      }),
+    });
+    expect(result.hasUntrustedOriginArgs).toBe(true);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.argPath).toBe("paths[0]");
   });
 
   it("flags untrusted URLs inside artifact HTML content", () => {

@@ -56,7 +56,7 @@ import {
   resolveDefaultTaintForTool,
 } from "@/config/untrustedToolPolicy";
 import { UntrustedActionGateService } from "@/service/untrustedContent/UntrustedActionGateService";
-import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
+import { InteractiveToolGate } from "@/service/untrustedContent/InteractiveToolGate";
 import {
   decorateUntrustedToolResult,
   type UntrustedContentEnvelopeMeta,
@@ -64,6 +64,7 @@ import {
 import {
   recordUntrustedToolResult as sharedRecordUntrustedToolResult,
 } from "@/service/untrustedContent/UntrustedResultRecorder";
+import { turnHostTracker } from "@/service/untrustedContent/UntrustedUrlGuard";
 import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
@@ -295,58 +296,16 @@ export function createQueryLoop(): AIChatQueryLoop {
       // UCS-12/13: the untrusted-action gate runs BEFORE any approval-mode
       // auto-approve so approve_for_me / full_access / saved grants and the
       // session "Allow once" can never skip a taint-escalated confirmation.
+      // The wrapper fails closed: an evaluation crash forces a one-shot
+      // prompt instead of the normal (auto-approvable) flow.
       if (context.conversationId && isSinkTool(name)) {
-        try {
-          const decision = await new UntrustedActionGateService().evaluate({
-            conversationId: context.conversationId,
-            toolName: name,
-            args,
-            origin: "interactive",
-          });
-          if (decision.action === "block") {
-            return {
-              tool_call_id: context.toolCallId,
-              tool_name: name,
-              success: false,
-              result: {
-                error:
-                  decision.blockMessage ??
-                  "Blocked by untrusted-content safety policy.",
-                blocked_by_untrusted_gate: true,
-                taintDecision: decision.decisionKind,
-              },
-              execution_time_ms: 0,
-            };
-          }
-          if (decision.action === "prompt") {
-            UntrustedOneShotRegistry.markOneShotPending(
-              context.conversationId,
-              name
-            );
-            const skill = SkillRegistry.getSkill(name);
-            return {
-              tool_call_id: context.toolCallId,
-              tool_name: name,
-              success: false,
-              result: {
-                error: "Permission required",
-                needsPermissionPrompt: true,
-                permissionCategory: skill?.permissionCategory,
-                oneShotOnly: true,
-                ...(decision.promptPreview
-                  ? { taintProvenance: decision.promptPreview }
-                  : {}),
-              },
-              execution_time_ms: 0,
-            };
-          }
-        } catch (err) {
-          // Fail closed: a gate crash must not open the normal auto-approve
-          // path. Fall back to the plain permission flow below.
-          console.warn(
-            "[ai-chat-v2] untrusted gate evaluation failed; using normal permission flow:",
-            err
-          );
+        const gateOutcome = await new InteractiveToolGate().evaluate(
+          name,
+          args,
+          context
+        );
+        if (gateOutcome.action !== "delegate") {
+          return gateOutcome.toolResult;
         }
       }
       // Tool approval mode check — auto-approve eligible tools without
@@ -1499,6 +1458,7 @@ async function handleStream(event: IpcEventLike, data: string): Promise<void> {
   // UCS-11: record trusted user text for this turn (emails/URLs/domains the
   // user themselves typed) so provenance can separate user-provided values
   // from values that only appeared in untrusted tool output. Best-effort.
+  // Also resets the per-turn URL fetch budget (§11.1).
   if (
     processedReq.conversationId &&
     typeof processedReq.message === "string" &&
@@ -1509,6 +1469,7 @@ async function handleStream(event: IpcEventLike, data: string): Promise<void> {
         processedReq.conversationId,
         processedReq.message
       );
+      turnHostTracker.resetTurn(processedReq.conversationId);
     } catch (err) {
       console.warn("[ai-chat-v2] failed to record trusted user text:", err);
     }

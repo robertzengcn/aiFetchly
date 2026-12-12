@@ -6,7 +6,14 @@
  * results, or links on already-read pages, and never URLs that smuggle data
  * through long/high-entropy/base64 query strings.
  */
-import { MAX_NEW_HOSTS_PER_TURN } from "@/config/untrustedToolPolicy";
+import {
+  CIRCUIT_BREAKER_THRESHOLD,
+  CIRCUIT_BREAKER_WINDOW_MS,
+  DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
+  DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
+  MAX_FETCHES_PER_TURN,
+  MAX_NEW_HOSTS_PER_TURN,
+} from "@/config/untrustedToolPolicy";
 import { emptyTaintIndicators } from "@/entityTypes/untrustedContentTypes";
 import type { ConversationTaintSnapshot } from "@/entityTypes/untrustedContentTypes";
 
@@ -57,6 +64,8 @@ export class UntrustedUrlGuard {
     snapshot: ConversationTaintSnapshot;
     turnHosts: ReadonlySet<string>;
     userNamedHosts: ReadonlySet<string>;
+    /** §11.1 hardening: total fetches already made this turn. */
+    turnFetchCount?: number;
   }): UrlGuardResult {
     if (input.snapshot.taintLevel === "none") {
       return { ok: true, normalizedUrl: input.url };
@@ -99,6 +108,41 @@ export class UntrustedUrlGuard {
       };
     }
 
+    // §11.1 rule 1 (design): a pathname-matched (not exact) discovered URL
+    // may NOT carry NEW query parameters. Anchor links on read pages seed
+    // the ledger, so a fresh query string on the same origin+path would be
+    // an un-budgeted exfiltration channel — require every parameter to
+    // appear verbatim in a discovered URL.
+    const query = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
+    const discoveredWithQuery = [...discovered].filter((u) => u.includes("?"));
+    const queryVerbatimInLedger = discoveredWithQuery.some(
+      (u) => u === input.url.trim().toLowerCase(),
+    );
+    if (
+      exactGrounded &&
+      !hostGrounded &&
+      query.length > 0 &&
+      !queryVerbatimInLedger
+    ) {
+      const normalizedPath = stripQueryAndHash(input.url).toLowerCase();
+      const requestParams = new Set(query.split("&"));
+      const covered = discoveredWithQuery.some((entry) => {
+        if (stripQueryAndHash(entry).toLowerCase() !== normalizedPath) {
+          return false;
+        }
+        const allowed = new Set((entry.split("?")[1] ?? "").split("&"));
+        return [...requestParams].every((p) => allowed.has(p));
+      });
+      if (!covered) {
+        return {
+          ok: false,
+          reason: "long_query",
+          message:
+            "Blocked: new query parameters on a known page URL are refused after external content was read (possible data smuggling).",
+        };
+      }
+    }
+
     // Per-turn new-host budget (§11.1 rule 3). Hosts the user explicitly
     // named never count against the cap.
     if (!input.userNamedHosts.has(host)) {
@@ -110,13 +154,19 @@ export class UntrustedUrlGuard {
             "Per-turn limit reached: too many new hosts were fetched after external content was read.",
         };
       }
+      // Hardening: bound same-host repetition too — a steered agent could
+      // otherwise loop one host unboundedly within a turn.
+      if (input.turnFetchCount !== undefined && input.turnFetchCount >= MAX_FETCHES_PER_TURN) {
+        return {
+          ok: false,
+          reason: "host_budget_exceeded",
+          message:
+            "Per-turn fetch limit reached: too many page reads after external content was read.",
+        };
+      }
     }
 
     // Query/fragment data-smuggling heuristics (always on after taint).
-    const discoveredWithQuery = [...discovered].filter((u) => u.includes("?"));
-    const queryVerbatimInLedger = discoveredWithQuery.some(
-      (u) => u === input.url.trim().toLowerCase(),
-    );
     if (!queryVerbatimInLedger) {
       const query = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
       const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
@@ -225,9 +275,10 @@ export class UntrustedUrlGuard {
   }
 }
 
-/** In-memory per-conversation turn state for the new-host budget. */
+/** In-memory per-conversation turn state for the new-host + fetch budgets. */
 export class TurnHostTracker {
   private readonly hosts = new Map<string, Set<string>>();
+  private readonly fetches = new Map<string, number>();
 
   recordFetch(conversationId: string, host: string): void {
     let set = this.hosts.get(conversationId);
@@ -236,15 +287,22 @@ export class TurnHostTracker {
       this.hosts.set(conversationId, set);
     }
     set.add(host);
+    this.fetches.set(conversationId, (this.fetches.get(conversationId) ?? 0) + 1);
   }
 
   getHosts(conversationId: string): ReadonlySet<string> {
     return this.hosts.get(conversationId) ?? new Set<string>();
   }
 
+  /** Total fetches made this turn for the per-turn request cap. */
+  getFetchCount(conversationId: string): number {
+    return this.fetches.get(conversationId) ?? 0;
+  }
+
   /** A new user turn (or trusted-text recording) resets the budget window. */
   resetTurn(conversationId: string): void {
     this.hosts.delete(conversationId);
+    this.fetches.delete(conversationId);
   }
 }
 

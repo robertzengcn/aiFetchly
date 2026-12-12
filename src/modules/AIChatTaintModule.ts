@@ -28,6 +28,8 @@ const MAX_DISCOVERED_URLS = 1000;
 const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 const URL_RE = /https?:\/\/[^\s"'<>()[\]]+/gi;
 const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/g;
+/** Windows absolute paths and Unix absolute paths ≥ 2 segments. */
+const PATH_RE = /(?:[A-Za-z]:\\(?:[^\s"'<>|*?:]+\\)*[^\s"'<>|*?:]+|(?<!\w)(?:\/[\w.-]+){2,})/g;
 
 interface TaintState {
   taintLevel: ConversationTaintLevel;
@@ -77,7 +79,13 @@ function safeParseIndicatorObject(value: string | undefined): TaintIndicators {
     const list = obj?.[key];
     return Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : [];
   };
-  return { emails: pick("emails"), domains: pick("domains"), urls: pick("urls"), phones: pick("phones") };
+  return {
+    emails: pick("emails"),
+    domains: pick("domains"),
+    urls: pick("urls"),
+    phones: pick("phones"),
+    paths: pick("paths"),
+  };
 }
 
 function dedupeAppend(bucket: string[], incoming: readonly string[], cap: number): string[] {
@@ -98,6 +106,7 @@ export function extractIndicatorsFromText(text: string): TaintIndicators {  cons
   const domains = new Set<string>();
   const urls = new Set<string>();
   const phones = new Set<string>();
+  const paths = new Set<string>();
 
   for (const match of text.matchAll(URL_RE)) {
     const url = match[0];
@@ -107,6 +116,13 @@ export function extractIndicatorsFromText(text: string): TaintIndicators {  cons
     } catch {
       // malformed URL — the string indicator is still recorded
     }
+  }
+  for (const match of text.matchAll(PATH_RE)) {
+    const candidate = match[0].replace(/[.,;)]+$/, "");
+    // Skip URLs (their path part is not a filesystem indicator) and single
+    // slashes like chat date separators.
+    if (/^https?:\/\//i.test(candidate) || candidate.length < 5) continue;
+    paths.add(candidate);
   }
   for (const match of text.matchAll(EMAIL_RE)) {
     const email = match[0].toLowerCase();
@@ -127,6 +143,7 @@ export function extractIndicatorsFromText(text: string): TaintIndicators {  cons
     domains: [...domains],
     urls: [...urls],
     phones: [...phones],
+    paths: [...paths],
   };
 }
 
@@ -151,9 +168,18 @@ export interface SinkAuditEntry {
   readonly provenanceFlags?: readonly string[] | null;
 }
 
+/**
+ * Module-level SHARED cache keyed by conversation id. Every caller
+ * constructs a fresh module instance, so the cache must span instances to
+ * (a) make per-tool checks latency-free and (b) keep state visible when a
+ * transient SQLite write failure prevented the row from being persisted —
+ * the gate then still sees the upgraded taint instead of silently
+ * downgrading to none (finding: write-failure fail-open).
+ */
+const sharedTaintCache = new Map<string, TaintState>();
+
 export class AIChatTaintModule extends BaseModule {
   private model: AIChatTaintLedgerModel;
-  private cache: Map<string, TaintState> = new Map();
 
   constructor() {
     super();
@@ -177,6 +203,7 @@ export class AIChatTaintModule extends BaseModule {
     state.trusted.domains = dedupeAppend(state.trusted.domains, extracted.domains, MAX_INDICATORS_PER_BUCKET);
     state.trusted.phones = dedupeAppend(state.trusted.phones, extracted.phones, MAX_INDICATORS_PER_BUCKET);
     state.trusted.urls = dedupeAppend(state.trusted.urls, extracted.urls, MAX_INDICATORS_PER_BUCKET);
+    state.trusted.paths = dedupeAppend(state.trusted.paths ?? [], extracted.paths ?? [], MAX_INDICATORS_PER_BUCKET);
     state.discoveredUrls = dedupeAppend(state.discoveredUrls, extracted.urls, MAX_DISCOVERED_URLS);
     await this.persist(conversationId, state);
   }
@@ -188,6 +215,7 @@ export class AIChatTaintModule extends BaseModule {
     state.trusted.domains = dedupeAppend(state.trusted.domains, indicators.domains, MAX_INDICATORS_PER_BUCKET);
     state.trusted.urls = dedupeAppend(state.trusted.urls, indicators.urls, MAX_INDICATORS_PER_BUCKET);
     state.trusted.phones = dedupeAppend(state.trusted.phones, indicators.phones, MAX_INDICATORS_PER_BUCKET);
+    state.trusted.paths = dedupeAppend(state.trusted.paths ?? [], indicators.paths ?? [], MAX_INDICATORS_PER_BUCKET);
     await this.persist(conversationId, state);
   }
 
@@ -221,6 +249,7 @@ export class AIChatTaintModule extends BaseModule {
       state.untrusted.domains = dedupeAppend(state.untrusted.domains, event.indicators.domains, MAX_INDICATORS_PER_BUCKET);
       state.untrusted.urls = dedupeAppend(state.untrusted.urls, event.indicators.urls, MAX_INDICATORS_PER_BUCKET);
       state.untrusted.phones = dedupeAppend(state.untrusted.phones, event.indicators.phones, MAX_INDICATORS_PER_BUCKET);
+      state.untrusted.paths = dedupeAppend(state.untrusted.paths ?? [], event.indicators.paths ?? [], MAX_INDICATORS_PER_BUCKET);
     }
     if (event.discoveredUrls && event.discoveredUrls.length > 0) {
       state.discoveredUrls = dedupeAppend(state.discoveredUrls, event.discoveredUrls, MAX_DISCOVERED_URLS);
@@ -244,24 +273,24 @@ export class AIChatTaintModule extends BaseModule {
 
   async deleteForConversation(conversationId: string): Promise<void> {
     await this.ensureConnection();
-    this.cache.delete(conversationId);
+    sharedTaintCache.delete(conversationId);
     await this.model.deleteByConversationId(conversationId);
   }
 
   /** Cache-first load; cache misses hydrate from SQLite (restart survival). */
   private async loadState(conversationId: string): Promise<TaintState> {
-    const cached = this.cache.get(conversationId);
+    const cached = sharedTaintCache.get(conversationId);
     if (cached) {
       return cached;
     }
     const row = await this.model.getByConversationId(conversationId);
     const state = row ? this.fromRow(row) : emptyState();
-    this.cache.set(conversationId, state);
+    sharedTaintCache.set(conversationId, state);
     return state;
   }
 
   private async persist(conversationId: string, state: TaintState): Promise<void> {
-    this.cache.set(conversationId, state);
+    sharedTaintCache.set(conversationId, state);
     try {
       const existing = await this.model.getByConversationId(conversationId);
       const data = {
@@ -279,10 +308,11 @@ export class AIChatTaintModule extends BaseModule {
         await this.model.insertLedger({ conversation_id: conversationId, ...data });
       }
     } catch (error) {
-      // In-memory cache already carries the state; persistence failure is
-      // logged but must not break the turn. The gate fails closed on read
-      // errors independently.
-      log.error("[ai-chat-taint] failed to persist ledger row:", error);
+      // The shared cache (set above) already carries the upgraded state, so a
+      // transient SQLite write failure must NOT downgrade the conversation to
+      // taint none — the next gate read hydrates from the cache until the row
+      // can be repaired. The gate also fails closed on read errors.
+      log.error("[ai-chat-taint] failed to persist ledger row (state kept in shared cache):", error);
     }
   }
 
@@ -312,12 +342,14 @@ export class AIChatTaintModule extends BaseModule {
         domains: [...state.untrusted.domains],
         urls: [...state.untrusted.urls],
         phones: [...state.untrusted.phones],
+        paths: [...(state.untrusted.paths ?? [])],
       },
       trustedIndicators: {
         emails: [...state.trusted.emails],
         domains: [...state.trusted.domains],
         urls: [...state.trusted.urls],
         phones: [...state.trusted.phones],
+        paths: [...(state.trusted.paths ?? [])],
       },
       discoveredUrls: [...state.discoveredUrls],
     };

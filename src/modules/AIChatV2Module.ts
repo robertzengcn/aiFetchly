@@ -300,6 +300,29 @@ export class AIChatV2Module extends BaseModule {
         typeof toolResult.error === "string" ? toolResult.error : undefined,
       ...(params.turnId ? { turnId: params.turnId } : {}),
     };
+    // UCS-21/08/14: hoist the untrusted-content trust markers to TOP-LEVEL
+    // metadata so the renderer's tool-result card can render the injection
+    // badge, the high-taint banner, the provenance approval card and the
+    // "View page content" link without unwrapping toolResult.
+    if (!isSavedResultReceipt) {
+      if (toolResult.envelope && typeof toolResult.envelope === "object") {
+        metadata.envelope =
+          toolResult.envelope as ChatV2MessageMetadata["envelope"];
+      }
+      if (typeof toolResult.viewer_output_id === "string") {
+        metadata.viewer_output_id = toolResult.viewer_output_id;
+      }
+      if (toolResult.oneShotOnly === true) {
+        metadata.oneShotOnly = true;
+      }
+      if (
+        toolResult.taintProvenance &&
+        typeof toolResult.taintProvenance === "object"
+      ) {
+        metadata.taintProvenance =
+          toolResult.taintProvenance as ChatV2MessageMetadata["taintProvenance"];
+      }
+    }
     const saved = await this.chatModule.saveMessage({
       messageId: `tool-result-${
         params.replacesPermissionPromptForToolId ?? params.toolCallId

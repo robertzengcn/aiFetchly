@@ -27,6 +27,8 @@ const URL_ARG_KEYS = new Set(["url"]);
 const SHELL_ARG_KEYS = new Set(["command", "args"]);
 const SCHEDULE_TEXT_KEYS = new Set(["message", "system_prompt"]);
 const ARTIFACT_KEYS = new Set(["content", "html"]);
+const PATH_ARG_KEYS = new Set(["path", "file_path"]);
+const PATH_LIST_KEYS = new Set(["paths"]);
 const EMAIL_FAMILY_TOOLS = new Set([
   "send_email_reply",
   "start_email_send_task",
@@ -39,7 +41,7 @@ const EMAIL_FAMILY_TOOLS = new Set([
 
 interface Candidate {
   readonly argPath: string;
-  readonly kind: "email" | "url";
+  readonly kind: "email" | "url" | "path";
   readonly value: string;
   /** True for direct recipient-style email arguments (special rule applies). */
   readonly isRecipient: boolean;
@@ -118,6 +120,13 @@ function collectCandidates(toolName: string, args: Record<string, unknown>): Can
           candidates.push({ argPath: key, kind: "email", value: match[0].toLowerCase(), isRecipient: false });
         }
       }
+      // Filesystem family (§10.1): path / file_path string arguments.
+      if (PATH_ARG_KEYS.has(key) || PATH_LIST_KEYS.has(key)) {
+        const value = raw.trim();
+        if (value.length > 0) {
+          candidates.push({ argPath: key, kind: "path", value, isRecipient: false });
+        }
+      }
       continue;
     }
     // Array values (recipients lists, paths, shell args, allowed_tools).
@@ -135,8 +144,15 @@ function collectCandidates(toolName: string, args: Record<string, unknown>): Can
           }
           return;
         }
-        if (key === "paths") {
-          return; // paths are not URL/email indicators
+        if (PATH_LIST_KEYS.has(key)) {
+          // §10.1 filesystem family: flag paths introduced only in untrusted text.
+          candidates.push({
+            argPath: `${key}[${index}]`,
+            kind: "path",
+            value: item.trim(),
+            isRecipient: false,
+          });
+          return;
         }
         for (const match of item.matchAll(URL_RE)) {
           candidates.push({
@@ -206,16 +222,38 @@ export class ArgumentProvenanceService {
         continue;
       }
       // URL candidate.
-      const hostTrusted = isTrustedDomainHost(candidate.value, trustedDomains);
-      const urlTrusted = trustedUrls.has(candidate.value) || hostTrusted;
-      const urlUntrusted = untrustedUrls.has(candidate.value) && !urlTrusted;
-      if (urlUntrusted) {
-        findings.push({
-          argPath: candidate.argPath,
-          kind: "url",
-          value: candidate.value,
-          sourceOrigins,
-        });
+      if (candidate.kind === "url") {
+        const hostTrusted = isTrustedDomainHost(candidate.value, trustedDomains);
+        const urlTrusted = trustedUrls.has(candidate.value) || hostTrusted;
+        const urlUntrusted = untrustedUrls.has(candidate.value) && !urlTrusted;
+        if (urlUntrusted) {
+          findings.push({
+            argPath: candidate.argPath,
+            kind: "url",
+            value: candidate.value,
+            sourceOrigins,
+          });
+        }
+        continue;
+      }
+      // Path candidate (§10.1): flagged when the path was introduced only in
+      // untrusted output and never appears in user text / trusted records.
+      if (candidate.kind === "path") {
+        const trustedPaths = new Set(input.snapshot.trustedIndicators.paths ?? []);
+        const untrustedPaths = new Set(input.snapshot.untrustedIndicators.paths ?? []);
+        const value = candidate.value.replace(/\/+$/, "");
+        const trusted =
+          trustedPaths.has(value) ||
+          [...trustedPaths].some((p) => value.startsWith(`${p}\\`) || value.startsWith(`${p}/`));
+        const untrusted = untrustedPaths.has(value);
+        if (untrusted && !trusted) {
+          findings.push({
+            argPath: candidate.argPath,
+            kind: "path",
+            value: candidate.value,
+            sourceOrigins,
+          });
+        }
       }
     }
 
