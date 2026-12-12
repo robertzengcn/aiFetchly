@@ -1,6 +1,6 @@
 # Technical Design: Untrusted Content Safety for AI Tools
 
-- **Status:** Proposed | **Version:** 1.0 | **Updated:** 2026-12-09
+- **Status:** Implemented (Phases 1–2 of §15.3; Phase-3 items open) | **Version:** 1.1 | **Updated:** 2026-12-13
 - **Product:** AiFetchly Desktop | **Owner:** Desktop Engineering + Security review
 - **Companion PRD:** [Untrusted Content Safety PRD](./untrusted-content-safety-prd.md)
 - **Related:** [Small-model technical design](./small-model-background-workloads-technical-design.md), [Small-model operations](../small-model-routing-operations.md)
@@ -1117,6 +1117,14 @@ Emit structured JSON log lines via `Logger`:
 | `src/views/lang/{en,zh,es,fr,de,ja}.ts` | Add all localized keys |
 
 ### 15.3 Phased delivery and commit sequence
+
+> **Delivery note (2026-12-13):** Phases 1 and 2 are implemented on branch
+> `untrusted-content-safety`. Delivered: items 1–10 below. Open (Phase 3):
+> routing `analyze_website*` / `extract_contact_info` / email triage /
+> knowledge import through the shared reader (item 11) and the optional
+> high-taint downgrade on compaction (item 12). The standalone Task Editor
+> opt-in UI ships via the loop approval dialog; `untrustedSinkOptIn` is
+> accepted on the ai-message-task IPC channels for that editor.
 
 Follow AGENTS.md auto-commit rules (each logical unit builds, passes type-check + tests, and is committed atomically):
 

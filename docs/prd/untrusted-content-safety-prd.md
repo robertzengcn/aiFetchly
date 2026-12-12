@@ -1,6 +1,6 @@
 # Untrusted Content Safety for AI Tools — Product Requirements
 
-- **Status:** Proposed | **Version:** 1.0 | **Updated:** 2026-12-09
+- **Status:** Implemented (Phases 1–2; Phase 3 items tracked below) | **Version:** 1.1 | **Updated:** 2026-12-13
 - **Product:** AiFetchly Desktop | **Owner:** Desktop Engineering + Security review
 - **Companion:** [Technical design](./untrusted-content-safety-technical-design.md)
 - **Related:** [Small-model background workloads PRD](./small-model-background-workloads-prd.md), [Small-model technical design](./small-model-background-workloads-technical-design.md)

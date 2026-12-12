@@ -1213,7 +1213,7 @@ const safetyDigestLine = computed<string>(() => {
     (Number(digest.sinksExecuted && (digest.sinksExecuted as Record<string, unknown>).fileWrites) || 0) +
     (Number(digest.sinksExecuted && (digest.sinksExecuted as Record<string, unknown>).other) || 0);
   return (
-    t("scheduledLoop.safetySummary", {
+    t("aiChatV2.scheduledLoop.safetySummary", {
       sources: Number(digest.sourcesRead) || 0,
       warnings: Number(digest.injectionWarnings) || 0,
       executed,
