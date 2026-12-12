@@ -21,18 +21,17 @@ export const AI_SMALL_MODEL_ROUTING_ENV =
 let cached: { value: boolean; source: "env" | "default" } | null = null;
 
 /**
- * Resolve the kill switch. Defaults to DISABLED when the env var is absent —
- * routing is inert until an operator verifies the server has an
- * `is_small_model` setting and explicitly enables it. This is the safer
- * reading of tech-design §22 Phase 1 ("kill switch remains off in production
- * during code-only validation if server readiness is incomplete").
+ * Resolve the kill switch. Defaults to ENABLED when the env var is absent
+ * (UCS-22): quarantined extraction must be cheap by default. An explicit
+ * `false`/`0` remains the operator kill switch; an invalid value logs once
+ * and resolves to the default (enabled).
  */
 export function isSmallModelRoutingEnabled(): boolean {
   if (cached) return cached.value;
   const raw = process.env[AI_SMALL_MODEL_ROUTING_ENV];
   if (raw === undefined || raw === "") {
-    cached = { value: false, source: "default" };
-    return false;
+    cached = { value: true, source: "default" };
+    return true;
   }
   const normalized = raw.trim().toLowerCase();
   if (normalized === "true" || normalized === "1") {
@@ -43,13 +42,13 @@ export function isSmallModelRoutingEnabled(): boolean {
     cached = { value: false, source: "env" };
     return false;
   }
-  // Invalid value: log once and resolve to disabled.
+  // Invalid value: log once and resolve to the default (enabled).
   log.warn(
     `[ai-lightweight] Invalid ${AI_SMALL_MODEL_ROUTING_ENV}="${raw}"; ` +
-      "expected true/1/false/0. Resolving to disabled."
+      "expected true/1/false/0. Resolving to default (enabled)."
   );
-  cached = { value: false, source: "env" };
-  return false;
+  cached = { value: true, source: "env" };
+  return true;
 }
 
 /** Reset the cached value. For tests and provider/runtime switches. */

@@ -46,6 +46,14 @@ export const LIGHTWEIGHT_PROFILES: Readonly<
     fallback: "normal_once",
     requiresDiscoveredSmallContext: true,
   },
+  untrusted_content_extract: {
+    workload: "untrusted_content_extract",
+    temperature: 0,
+    maxOutputTokens: 1500,
+    criticality: "foreground_tool",
+    fallback: "normal_once",
+    requiresDiscoveredSmallContext: false,
+  },
 });
 
 /** Look up a profile by workload ID. Throws if missing (should be impossible). */

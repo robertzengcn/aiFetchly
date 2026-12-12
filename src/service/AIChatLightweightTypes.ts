@@ -23,16 +23,21 @@ export type AIChatLightweightWorkload =
   | "user_auto_dream"
   | "workspace_auto_dream"
   | "session_memory_summary"
-  | "conversation_compact";
+  | "conversation_compact"
+  | "untrusted_content_extract";
 
 /**
  * Whether a workload's failure may touch the user's active conversation.
  * `optional_background` workloads must never fall back to the normal model.
  * `conversation_protection` (full compact) may fall back at most once.
+ * `foreground_tool` (untrusted_content_extract) runs on a tool call the user
+ * is actively waiting on: cooldown never skips it, it routes straight to the
+ * normal model instead (routeReason "small_route_cooldown").
  */
 export type AIChatLightweightCriticality =
   | "optional_background"
-  | "conversation_protection";
+  | "conversation_protection"
+  | "foreground_tool";
 
 /** Per-workload normal-model fallback policy. */
 export type AIChatLightweightFallbackPolicy = "never" | "normal_once";
@@ -119,7 +124,9 @@ export type AIChatLightweightRoute =
  * request went directly to the provider-normal route (tech-design §8.4,
  * §16.1). This is NOT a fallback and is not counted as one.
  */
-export type AIChatLightweightRouteReason = "capability_missing";
+export type AIChatLightweightRouteReason =
+  | "capability_missing"
+  | "small_route_cooldown";
 
 /** Input to the lightweight completion operation. Text-only, no tools. */
 export interface AIChatLightweightCompletionInput {

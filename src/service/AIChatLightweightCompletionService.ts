@@ -344,10 +344,36 @@ export class AIChatLightweightCompletionService {
       repairAttempted: input.repairAttempted === true,
     };
     // Cooldown applies to background (non-manual) executions only.
+    // §4.2 state-machine rule: a `foreground_tool` workload in cooldown does
+    // NOT skip — the user is waiting on this tool call. Route directly to the
+    // normal (still tool-less) route with routeReason "small_route_cooldown"
+    // so we avoid paying a guaranteed 404 round-trip on every page read.
     if (!input.manual && this.isInCooldown(input.workload)) {
       return {
         outcome: { kind: "cooldown_skip" },
         metrics: base,
+        capability: null,
+      };
+    }
+    if (input.manual && this.isInCooldown(input.workload)) {
+      const result = await this.runNormalRoute(input, profile, resolution);
+      if ("failure" in result) {
+        return {
+          outcome: { kind: "failed", failure: result.failure },
+          metrics: { ...base, attemptCount: 1 },
+          capability: null,
+        };
+      }
+      return {
+        outcome: {
+          kind: "success",
+          response: result.response,
+          route: "provider_normal",
+          providerKind: resolution.providerKind,
+          resolvedModel: result.resolvedModel,
+          routeReason: "small_route_cooldown",
+        },
+        metrics: { ...base, attemptCount: 1 },
         capability: null,
       };
     }
