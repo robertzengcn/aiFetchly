@@ -284,6 +284,10 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
     if (outcome.success) {
       expect(outcome.taintLevel).toBe("low");
       expect(outcome.contacts.emails).toContain("sales@acme-corp.io");
+      expect(outcome.contacts.title).toBe("Acme");
+      expect(outcome.contacts.description).toContain(
+        "Contact sales@acme-corp.io"
+      );
     }
   });
 });

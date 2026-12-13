@@ -74,7 +74,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 ## Remaining implementation and UX
 
-### [ ] P2 · U11 — Align reader entry points and finish contact mode
+### [x] P2 · U11 — Align reader entry points and finish contact mode
 
 **UCS-01, UCS-07.** The primary skills registry advertises purpose and modes and Claude compatibility maps the purpose. The secondary tool configuration still describes returning markdown and lacks the new schema. The executor routes only explicit `contacts` to deterministic extraction, and the contact result supplies title and headings but no description. Legacy defaulted purpose has no dedicated telemetry. [Secondary catalog :178–195](../../src/config/aiTools.config.ts) · [Registry :830–868](../../src/config/skillsRegistry.ts) · [Executor :1435–1506](../../src/service/ToolExecutor.ts) · [Contacts :15–23, :173–195](../../src/service/untrustedContent/DeterministicContactExtractor.ts)
 

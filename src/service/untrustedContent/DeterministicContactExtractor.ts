@@ -20,6 +20,31 @@ export interface DeterministicContactResult {
   readonly otherLinks: readonly string[];
   readonly headings: readonly string[];
   readonly title?: string;
+  /** First substantive intro paragraph, bounded (U11 page-header parity). */
+  readonly description?: string;
+}
+
+/**
+ * Design §7.1 contact-only intent detector: purposes that ask ONLY for
+ * contact coordinates route to the deterministic path even in extract mode.
+ */
+const CONTACT_INTENT_RE =
+  /^\s*(get|find|extract|list)?\s*(contacts?|emails?|phones?|social|links?)(\s+(info|information|details|addresses|numbers|links?|emails?|phones?))*\s*$/i;
+
+export function isContactIntentPurpose(purpose: string): boolean {
+  return CONTACT_INTENT_RE.test(purpose);
+}
+
+/**
+ * Resolve the quarantined-path routing: explicit contacts mode always wins;
+ * extract mode with a contact-only purpose routes deterministically too.
+ */
+export function resolveContactsRouting(
+  mode: "extract" | "contacts",
+  purpose: string
+): "extract" | "contacts" {
+  if (mode === "contacts") return "contacts";
+  return isContactIntentPurpose(purpose) ? "contacts" : "extract";
 }
 
 const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
@@ -69,6 +94,8 @@ const MAX_LINKS = 30;
 const MAX_HEADINGS = 3;
 const MAX_TITLE_CHARS = 200;
 const MAX_HEADING_CHARS = 160;
+const MAX_DESCRIPTION_CHARS = 500;
+const MIN_DESCRIPTION_CHARS = 40;
 
 function isSocialLink(url: string): boolean {
   try {
@@ -184,6 +211,30 @@ export class DeterministicContactExtractor {
       ? normalizeUntrustedText(input.title).text.trim().slice(0, MAX_TITLE_CHARS) || undefined
       : undefined;
 
+    // --- Description (U11 page-header parity): first substantive intro
+    // paragraph, bounded. Skips headings, images, link-only lines, lists,
+    // blockquotes and table rows so nav boilerplate is not presented as
+    // the page description.
+    let description: string | undefined;
+    for (const rawParagraph of source.split(/\n\s*\n/)) {
+      const paragraph = rawParagraph
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .join(" ");
+      if (paragraph.length < MIN_DESCRIPTION_CHARS) continue;
+      if (/^(#{1,6}\s|!\[|\[|[-*+]\s|>\s|\||```|---|\d+\.\s)/.test(paragraph)) {
+        continue;
+      }
+      const normalized = normalizeUntrustedText(paragraph).text
+        .trim()
+        .slice(0, MAX_DESCRIPTION_CHARS);
+      if (normalized.length >= MIN_DESCRIPTION_CHARS) {
+        description = normalized;
+        break;
+      }
+    }
+
     return {
       emails: unique(emails),
       phones: unique(phones),
@@ -192,6 +243,7 @@ export class DeterministicContactExtractor {
       otherLinks: unique(otherLinks),
       headings,
       title,
+      ...(description ? { description } : {}),
     };
   }
 }

@@ -13,6 +13,7 @@ import {
   wrapUntrustedText,
 } from "@/service/untrustedContent/UntrustedContentEnvelope";
 import { captureViewerOnlyRaw } from "@/service/untrustedContent/ViewerOnlyCapture";
+import { resolveContactsRouting } from "@/service/untrustedContent/DeterministicContactExtractor";
 import { getSharedLightweightCompletionService } from "@/service/AIChatLightweightCompletionFactory";
 import { WebsiteContentScrapeService } from "@/service/WebsiteContentScrapeService";
 import { SearchTaskStatus } from "@/model/SearchTask.model";
@@ -1455,7 +1456,28 @@ export class ToolExecutor {
           }).then((r) => r?.outputId ?? null)
       : undefined;
 
-    if (input.mode === "contacts") {
+    // §7.1 purpose resolution (shared by both quarantined branches):
+    // legacy omitted purpose defaults instead of throwing, with a safe
+    // telemetry counter so the default can be tightened later.
+    const rawPurpose =
+      typeof input.toolParams.purpose === "string"
+        ? input.toolParams.purpose.trim()
+        : "";
+    const purposeDefaulted = rawPurpose.length === 0;
+    const purpose = purposeDefaulted
+      ? "Summarize the main factual subject, products or services, key details, and contact information on this page."
+      : rawPurpose;
+    if (purposeDefaulted && input.mode === "extract") {
+      log.info(
+        `[untrusted-telemetry] ${JSON.stringify({
+          event: "read_url_content_purpose_defaulted",
+        })}`
+      );
+    }
+
+    // U11: explicit contacts mode AND extract mode with a contact-only
+    // purpose (§7.1 regex) both take the deterministic no-model path.
+    if (resolveContactsRouting(input.mode, purpose) === "contacts") {
       emit("fetching", "Fetching page…");
       // §7.1 backward-compat: contact-intent purposes route deterministically.
       const reader = new UntrustedWebReaderService({
@@ -1497,15 +1519,7 @@ export class ToolExecutor {
       };
     }
 
-    // Extract mode (default).
-    const rawPurpose =
-      typeof input.toolParams.purpose === "string"
-        ? input.toolParams.purpose.trim()
-        : "";
-    const purpose =
-      rawPurpose.length > 0
-        ? rawPurpose
-        : "Summarize the main factual subject, products or services, key details, and contact information on this page.";
+    // Extract mode (default). `purpose` resolved above (§7.1 defaulting).
 
     emit("fetching", "Fetching page…");
     const reader = new UntrustedWebReaderService({

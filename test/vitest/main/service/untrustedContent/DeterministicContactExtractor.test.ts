@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DeterministicContactExtractor } from "@/service/untrustedContent/DeterministicContactExtractor";
+import {
+  DeterministicContactExtractor,
+  isContactIntentPurpose,
+  resolveContactsRouting,
+} from "@/service/untrustedContent/DeterministicContactExtractor";
 
 const extractor = new DeterministicContactExtractor();
 
@@ -99,5 +103,78 @@ describe("DeterministicContactExtractor (UCS-07 — zero LLM calls)", () => {
 
   it("is synchronous — no model calls by construction", () => {
     expect(typeof extractor.extract({ markdown: "x", title: "y", links: [] })).toBe("object");
+  });
+
+  it("derives a bounded description from the first substantive paragraph", () => {
+    const result = extractor.extract({
+      markdown: [
+        "# Acme Widgets",
+        "",
+        "[Home](/) | [Pricing](/pricing)",
+        "",
+        "Acme Widgets builds anvils and rockets for cartoon coyotes worldwide since 1949.",
+        "",
+        "Second paragraph with more detail that must not be picked.",
+      ].join("\n"),
+      title: "Acme",
+      links: [],
+    });
+    expect(result.description).toContain("Acme Widgets builds anvils");
+    expect(result.description).not.toContain("Second paragraph");
+    expect(result.title).toBe("Acme");
+  });
+
+  it("omits description when no substantive paragraph exists", () => {
+    const result = extractor.extract({
+      markdown: "# Only a heading\n\n- just a list item\n",
+      title: "Sparse",
+      links: [],
+    });
+    expect(result.description).toBeUndefined();
+  });
+
+  it("caps the description at 500 chars", () => {
+    const long = "word ".repeat(300).trim();
+    const result = extractor.extract({
+      markdown: `${long}\n\nnext`,
+      title: "Long",
+      links: [],
+    });
+    expect((result.description ?? "").length).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("contact-intent purpose routing (§7.1)", () => {
+  it("matches contact-only purposes", () => {
+    for (const purpose of [
+      "contact",
+      "Contact info",
+      "get contact emails",
+      "find phone numbers",
+      "extract emails",
+      "list social links",
+      "email addresses",
+      "links",
+    ]) {
+      expect(isContactIntentPurpose(purpose), purpose).toBe(true);
+    }
+  });
+
+  it("does not match general extract purposes", () => {
+    for (const purpose of [
+      "pricing tiers and plans",
+      "Summarize the main factual subject, products or services, key details, and contact information on this page.",
+      "contact information and pricing",
+      "whether the company offers B2B wholesale",
+      "",
+    ]) {
+      expect(isContactIntentPurpose(purpose), purpose).toBe(false);
+    }
+  });
+
+  it("routes explicit contacts mode and contact-intent extract purposes to contacts", () => {
+    expect(resolveContactsRouting("contacts", "pricing")).toBe("contacts");
+    expect(resolveContactsRouting("extract", "contact emails")).toBe("contacts");
+    expect(resolveContactsRouting("extract", "pricing tiers")).toBe("extract");
   });
 });
