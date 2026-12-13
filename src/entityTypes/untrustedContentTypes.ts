@@ -140,6 +140,17 @@ export interface TaintPermissionPreview {
     value: string;
     sourceOrigins: readonly string[];
   }[];
+  /**
+   * U15: the COMPLETE sanitized argument set for this exact pending call
+   * (bounded + secret-redacted). `untrusted` marks rows whose path has a
+   * provenance finding, so every approval surface can show the whole
+   * request with per-value highlights.
+   */
+  readonly argsPreview: readonly {
+    argPath: string;
+    value: string;
+    untrusted?: boolean;
+  }[];
   readonly reason: string;
 }
 

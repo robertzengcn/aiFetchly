@@ -78,6 +78,8 @@
           :permission-preview="permissionPreview"
           :workspace-root="workspaceRoot"
           :one-shot-only="toolResult.oneShotOnly === true"
+          :conversation-id="message.conversationId"
+          :tool-call-id="message.metadata?.toolCallId"
           :taint-provenance="
             (toolResult.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined) ??
             (message.metadata?.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined)

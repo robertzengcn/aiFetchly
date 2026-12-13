@@ -11,6 +11,7 @@ import { sharedSummaryBroadcaster } from "@/service/aiChatWorkspaceRuntime";
 import { Token } from "@/modules/token";
 import { log } from "@/modules/Logger";
 import { ScheduledRunSafetyTracker } from "@/service/untrustedContent/ScheduledRunSafetyTracker";
+import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
 import {
   hasPersistableSafetyDigest,
   resolveBreakerWindowStart,
@@ -639,6 +640,13 @@ export class ScheduledAiMessageRunner {
                 // card. The IPC grant/deny path owns the clear in that case.
                 if (result.ok) {
                   engineRegistry.clearPendingPermission(conversationId);
+                  // U15: the backstop deny is a terminal outcome for this
+                  // exact pending call — lift its one-shot protection.
+                  UntrustedOneShotRegistry.clearOneShotPending(
+                    conversationId,
+                    event.toolName,
+                    event.toolCallId
+                  );
                 }
               })
               .catch((err: unknown) => {
@@ -1540,6 +1548,13 @@ export class ScheduledAiMessageRunner {
                 // card. The IPC grant/deny path owns the clear in that case.
                 if (result.ok) {
                   engineRegistry.clearPendingPermission(conversationId);
+                  // U15: the backstop deny is a terminal outcome for this
+                  // exact pending call — lift its one-shot protection.
+                  UntrustedOneShotRegistry.clearOneShotPending(
+                    conversationId,
+                    event.toolName,
+                    event.toolCallId
+                  );
                 }
               })
               .catch((err: unknown) => {

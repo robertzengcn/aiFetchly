@@ -3385,6 +3385,7 @@ export default {
       reason: "{count} 件の外部ソースを読んだ後に提案されました: {hosts}",
       untrustedArg: "外部コンテンツ由来",
       allowOnce: "今回のみ許可",
+      argsTitle: "引数",
     },
   },
   aiChatCompaction: {

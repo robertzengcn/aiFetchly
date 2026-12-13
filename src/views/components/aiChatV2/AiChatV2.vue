@@ -290,6 +290,8 @@
           :disabled="pinnedPermissionResumeInFlight"
           :loading="pinnedPermissionResumeInFlight"
           :one-shot-only="pinnedPermissionToolResult.oneShotOnly === true"
+          :conversation-id="activeConversationId ?? undefined"
+          :tool-call-id="pinnedPermissionPrompt.metadata?.toolCallId"
           :taint-provenance="
             (pinnedPermissionToolResult.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined) ??
             (pinnedPermissionPrompt.metadata?.taintProvenance as import('@/entityTypes/untrustedContentTypes').TaintPermissionPreview | undefined)

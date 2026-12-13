@@ -3455,6 +3455,7 @@ export default {
         "Vorgeschlagen nach dem Lesen von {count} externen Quelle(n): {hosts}",
       untrustedArg: "Aus externem Inhalt",
       allowOnce: "Nur diesmal erlauben",
+      argsTitle: "Argumente",
     },
   },
   aiChatCompaction: {

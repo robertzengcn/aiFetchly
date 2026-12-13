@@ -11,6 +11,9 @@ export interface SkillToggleInput {
 export const skillByNameInputSchema = lazySchema(() =>
   z.strictObject({
     skillName: z.string().min(1, 'skillName is required').max(256),
+    // U15: exact pending-call binding for one-shot registry lifecycle.
+    conversationId: z.string().max(256).optional(),
+    toolCallId: z.string().max(256).optional(),
   }),
 )
 
@@ -19,6 +22,9 @@ export const skillGrantPermissionInputSchema = lazySchema(() =>
   z.strictObject({
     skillName: z.string().min(1, 'skillName is required').max(256),
     persistent: z.boolean(),
+    // U15: exact pending-call binding for the one-shot guard.
+    conversationId: z.string().max(256).optional(),
+    toolCallId: z.string().max(256).optional(),
   }),
 )
 

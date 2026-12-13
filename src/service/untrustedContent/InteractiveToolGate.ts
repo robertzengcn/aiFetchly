@@ -6,7 +6,10 @@
  * normal (auto-approvable) flow.
  */
 import { isSinkTool } from "@/config/untrustedToolPolicy";
-import { UntrustedActionGateService } from "@/service/untrustedContent/UntrustedActionGateService";
+import {
+  UntrustedActionGateService,
+  buildArgsPreview,
+} from "@/service/untrustedContent/UntrustedActionGateService";
 import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import type { ToolExecutionResult } from "@/api/aiChatApi";
@@ -78,11 +81,19 @@ export class InteractiveToolGate {
       );
       UntrustedOneShotRegistry.markOneShotPending(
         context.conversationId,
-        toolName
+        toolName,
+        context.toolCallId
       );
       return {
         action: "prompt",
-        toolResult: taintPromptToolResult(toolName, context),
+        toolResult: taintPromptToolResult(toolName, context, {
+          taintLevel: "high",
+          sourceCount: 0,
+          sourceOrigins: [],
+          untrustedArgs: [],
+          argsPreview: buildArgsPreview(args),
+          reason: "Safety check unavailable",
+        }),
       };
     }
     if (decision.action === "block") {
@@ -106,7 +117,8 @@ export class InteractiveToolGate {
     if (decision.action === "prompt") {
       UntrustedOneShotRegistry.markOneShotPending(
         context.conversationId,
-        toolName
+        toolName,
+        context.toolCallId
       );
       return {
         action: "prompt",

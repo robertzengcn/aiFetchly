@@ -3442,6 +3442,7 @@ export default {
       reason: "Proposé après la lecture de {count} source(s) externe(s) : {hosts}",
       untrustedArg: "Issu d'un contenu externe",
       allowOnce: "Autoriser cette fois",
+      argsTitle: "Arguments",
     },
   },
   aiChatCompaction: {

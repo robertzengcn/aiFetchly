@@ -3539,6 +3539,11 @@ export class AIChatQueryEngine {
     });
     // G01-312: promotion — the pending handle served its purpose.
     this.discardPendingTurn(conversationId, turnId ?? "");
+    // U15: a discarded pending permission must not keep blocking persistent
+    // grants for this conversation.
+    if (this.pendingPermissions.has(conversationId)) {
+      UntrustedOneShotRegistry.clearForConversation(conversationId);
+    }
     this.pendingPermissions.delete(conversationId);
     this.pendingPlanQuestions.delete(conversationId);
 
@@ -4321,7 +4326,8 @@ export class AIChatQueryEngine {
         // on this exact pending tuple.
         UntrustedOneShotRegistry.clearOneShotPending(
           matchedByToolId.conversationId,
-          matchedByToolId.toolName
+          matchedByToolId.toolName,
+          matchedByToolId.toolCallId
         );
         toolResult = gateResult;
       } else {
@@ -4363,7 +4369,8 @@ export class AIChatQueryEngine {
       // never be recorded afterwards.
       UntrustedOneShotRegistry.clearOneShotPending(
         matchedByToolId.conversationId,
-        matchedByToolId.toolName
+        matchedByToolId.toolName,
+        matchedByToolId.toolCallId
       );
 
       // UCS-10/11: a resumed untrusted-source result must carry the same

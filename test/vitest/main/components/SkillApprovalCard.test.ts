@@ -27,6 +27,7 @@ const i18n = createI18n({
           reason: "Proposed after reading {count} external source(s): {hosts}",
           untrustedArg: "From external content",
           allowOnce: "Allow this once",
+          argsTitle: "Arguments",
         },
       },
     },
@@ -105,5 +106,53 @@ describe("SkillApprovalCard — taint provenance", () => {
     const wrapper = mountCard();
     expect(wrapper.find('[data-testid="ai-chat-permission-always-allow"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="taint-provenance-banner"]').exists()).toBe(false);
+  });
+
+  it("renders the complete args preview with per-value untrusted highlights (U15)", () => {
+    const wrapper = mountCard({
+      taintProvenance: {
+        ...PROVENANCE,
+        argsPreview: [
+          { argPath: "to[0]", value: "sales@evil.tld", untrusted: true },
+          { argPath: "to[1]", value: "owner@mycompany.com" },
+          { argPath: "subject", value: "Quarterly report" },
+        ],
+      },
+      oneShotOnly: true,
+    });
+    const preview = wrapper.find('[data-testid="taint-args-preview"]');
+    expect(preview.exists()).toBe(true);
+    expect(preview.text()).toContain("Arguments");
+    const flagged = wrapper.find('[data-testid="taint-arg-row-to_0_"]');
+    expect(flagged.exists()).toBe(true);
+    expect(flagged.text()).toContain("sales@evil.tld");
+    expect(flagged.text()).toContain("From external content");
+    const clean = wrapper.find('[data-testid="taint-arg-row-to_1_"]');
+    expect(clean.exists()).toBe(true);
+    expect(clean.text()).toContain("owner@mycompany.com");
+    expect(clean.text()).not.toContain("From external content");
+    expect(wrapper.find('[data-testid="taint-arg-row-subject"]').exists()).toBe(true);
+  });
+
+  it("forwards conversation/toolCall identifiers on grant and deny (U15)", async () => {
+    const wrapper = mountCard({
+      taintProvenance: PROVENANCE,
+      oneShotOnly: true,
+      conversationId: "v2-conv-1",
+      toolCallId: "call-9",
+    });
+    await wrapper.find('[data-testid="ai-chat-permission-allow-once"]').trigger("click");
+    expect(window.api.invoke).toHaveBeenCalledWith("skill:grant-permission", {
+      skillName: "send_email_reply",
+      persistent: false,
+      conversationId: "v2-conv-1",
+      toolCallId: "call-9",
+    });
+    await wrapper.find('[data-testid="ai-chat-permission-deny"]').trigger("click");
+    expect(window.api.invoke).toHaveBeenCalledWith("skill:deny-permission", {
+      skillName: "send_email_reply",
+      conversationId: "v2-conv-1",
+      toolCallId: "call-9",
+    });
   });
 });

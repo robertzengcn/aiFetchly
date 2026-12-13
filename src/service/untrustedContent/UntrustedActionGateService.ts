@@ -53,6 +53,52 @@ export interface UntrustedGateDecision {
   readonly blockMessage?: string;
 }
 
+const ARGS_PREVIEW_MAX_ENTRIES = 40;
+const ARGS_PREVIEW_MAX_VALUE_CHARS = 500;
+const SECRET_ARG_KEY_RE =
+  /password|passwd|secret|token|api[_-]?key|authorization|credential/i;
+
+/**
+ * U15: flatten a pending call's COMPLETE argument set into bounded,
+ * secret-redacted preview rows. Paths use the provenance vocabulary
+ * (top-level keys and `key[index]` for arrays; nested objects join with
+ * dots). Rows whose path has a provenance finding are flagged `untrusted`.
+ */
+export function buildArgsPreview(
+  args: Record<string, unknown>,
+  untrustedPaths?: ReadonlySet<string>
+): TaintPermissionPreview["argsPreview"] {
+  const rows: { argPath: string; value: string; untrusted?: boolean }[] = [];
+  const visit = (path: string, value: unknown, depth: number): void => {
+    if (rows.length >= ARGS_PREVIEW_MAX_ENTRIES || depth > 4) return;
+    if (value === null || value === undefined) return;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        visit(`${path}[${index}]`, item, depth + 1);
+      });
+      return;
+    }
+    if (typeof value === "object") {
+      for (const [key, nested] of Object.entries(value)) {
+        visit(path.length > 0 ? `${path}.${key}` : key, nested, depth + 1);
+        if (rows.length >= ARGS_PREVIEW_MAX_ENTRIES) return;
+      }
+      return;
+    }
+    const leafKey = path.split(/[.[\]]/).filter(Boolean).pop() ?? path;
+    const rendered = SECRET_ARG_KEY_RE.test(leafKey)
+      ? "[redacted]"
+      : String(value).slice(0, ARGS_PREVIEW_MAX_VALUE_CHARS);
+    rows.push({
+      argPath: path,
+      value: rendered,
+      ...(untrustedPaths?.has(path) ? { untrusted: true } : {}),
+    });
+  };
+  visit("", args, 0);
+  return rows;
+}
+
 const EMAIL_CAP_SINKS = new Set([
   "send_email_reply",
   "start_email_send_task",
@@ -142,6 +188,11 @@ export class UntrustedActionGateService {
         value: f.value,
         sourceOrigins: f.sourceOrigins,
       })),
+      // U15: complete sanitized argument set for the approval card.
+      argsPreview: buildArgsPreview(
+        input.args,
+        new Set(provenanceResult.findings.map((f) => f.argPath))
+      ),
       reason: escalation
         ? "Escalation tool after external content"
         : provenanceResult.hasUntrustedOriginArgs

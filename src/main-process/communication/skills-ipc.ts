@@ -65,13 +65,20 @@ export function registerSkillsIpcHandlers(): void {
     SKILL_GRANT_PERMISSION,
     skillGrantPermissionInputSchema,
     async (input) => {
-      // §10.3 guard: while a one-shot-only permission is pending for this
-      // tool, a persistent grant must never be recorded — a modified or
-      // buggy renderer call cannot silently persist an always-allow grant.
-      if (
+      // §10.3 guard (U15 exact binding): while a one-shot-only permission
+      // is pending for this exact call, a persistent grant must never be
+      // recorded. Identifiers bind the check to the pending tuple; calls
+      // without them fall back to the global any-conversation guard.
+      const blocked =
         input.persistent === true &&
-        UntrustedOneShotRegistry.hasActive(input.skillName)
-      ) {
+        (input.conversationId
+          ? UntrustedOneShotRegistry.hasActiveForConversation(
+              input.conversationId,
+              input.skillName,
+              input.toolCallId
+            )
+          : UntrustedOneShotRegistry.hasActive(input.skillName));
+      if (blocked) {
         log.warn(
           `[skills-ipc] rejected persistent grant for "${input.skillName}": one-shot-only permission is pending`,
         );
@@ -86,6 +93,15 @@ export function registerSkillsIpcHandlers(): void {
     SKILL_DENY_PERMISSION,
     skillByNameInputSchema,
     async (input) => {
+      // U15: denial is a terminal outcome for the exact pending call —
+      // lift its one-shot registry protection immediately.
+      if (input.conversationId) {
+        UntrustedOneShotRegistry.clearOneShotPending(
+          input.conversationId,
+          input.skillName,
+          input.toolCallId
+        );
+      }
       SkillPermissionService.denyPermission(input.skillName);
       return null;
     },

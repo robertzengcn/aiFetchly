@@ -3277,6 +3277,7 @@ export default {
       reason: "在读取 {count} 个外部来源后发起：{hosts}",
       untrustedArg: "来自外部内容",
       allowOnce: "仅本次允许",
+      argsTitle: "参数",
     },
   },
   aiChatCompaction: {

@@ -58,6 +58,35 @@
           <code class="text-caption">{{ finding.value }}</code>
         </div>
       </div>
+      <!-- U15: the COMPLETE sanitized argument set for this exact call;
+           untrusted rows carry the provenance highlight inline. -->
+      <div
+        v-if="taintProvenance && taintProvenance.argsPreview && taintProvenance.argsPreview.length > 0"
+        class="mt-2"
+        data-testid="taint-args-preview"
+      >
+        <div class="text-caption font-weight-bold mb-1">
+          {{ t('untrustedContent.approval.argsTitle') || 'Arguments' }}
+        </div>
+        <div
+          v-for="row in taintProvenance.argsPreview"
+          :key="row.argPath"
+          class="d-flex align-center mb-1"
+          :data-testid="`taint-arg-row-${row.argPath.replace(/[[\].]/g, '_')}`"
+        >
+          <v-chip
+            v-if="row.untrusted"
+            size="x-small"
+            color="orange"
+            variant="tonal"
+            class="mr-2 shrink-0"
+          >
+            {{ t('untrustedContent.approval.untrustedArg') || 'From external content' }}
+          </v-chip>
+          <span class="text-caption font-weight-medium mr-1 shrink-0">{{ row.argPath }}:</span>
+          <code class="text-caption taint-arg-value">{{ row.value }}</code>
+        </div>
+      </div>
       <!-- Filesystem workspace preview -->
       <div v-if="workspaceRoot" class="skill-approval__fs mt-2">
         <v-icon size="small" start>mdi-folder</v-icon>
@@ -188,6 +217,12 @@ interface Props {
   taintProvenance?: TaintPermissionPreview;
   /** UCS-14: one-shot only — hide "Always allow", label primary "Allow this once". */
   oneShotOnly?: boolean;
+  /**
+   * U15: exact pending-call binding forwarded to grant/deny IPC so the
+   * main-process one-shot registry resolves this precise call.
+   */
+  conversationId?: string;
+  toolCallId?: string;
 }
 
 const props = defineProps<Props>();
@@ -232,6 +267,8 @@ async function handleAllowOnce(): Promise<void> {
     await window.api.invoke("skill:grant-permission", {
       skillName: props.toolName,
       persistent: false,
+      ...(props.conversationId ? { conversationId: props.conversationId } : {}),
+      ...(props.toolCallId ? { toolCallId: props.toolCallId } : {}),
     });
     emit("grant", { persistent: false });
   } finally {
@@ -248,6 +285,8 @@ async function handleAlwaysAllow(): Promise<void> {
     await window.api.invoke("skill:grant-permission", {
       skillName: props.toolName,
       persistent,
+      ...(props.conversationId ? { conversationId: props.conversationId } : {}),
+      ...(props.toolCallId ? { toolCallId: props.toolCallId } : {}),
     });
     emit("grant", { persistent });
   } finally {
@@ -261,6 +300,8 @@ async function handleDeny(): Promise<void> {
   try {
     await window.api.invoke("skill:deny-permission", {
       skillName: props.toolName,
+      ...(props.conversationId ? { conversationId: props.conversationId } : {}),
+      ...(props.toolCallId ? { toolCallId: props.toolCallId } : {}),
     });
     emit("deny");
   } finally {
@@ -383,6 +424,10 @@ async function handleDeny(): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.taint-arg-value {
+  word-break: break-all;
 }
 
 .approval-actions {

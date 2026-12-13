@@ -98,7 +98,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** every deletion path removes durable ledger, audit, and cached state. Duplication, legacy-history upgrade, and restoration after ledger write failure rebuild appropriate taint or fail closed before any sink. Verify on actual persistence and restart boundaries.
 
-### [ ] P2 · U15 — Bind the one-shot approval card to the whole request
+### [x] P2 · U15 — Bind the one-shot approval card to the whole request
 
 **UCS-12, UCS-14, UCS-17, UCS-25.** The preview contains source hosts and detected values but omits the complete sanitized argument set. Full arguments live in a separate expandable tool row, absent on pinned approvals. The auxiliary registry is keyed by conversation and tool name, expires after five minutes, and does not track denial or cancellation. Its lifetime can diverge from the actual pending request. [Preview :108–127](../../src/service/untrustedContent/UntrustedActionGateService.ts) · [Registry :8–46](../../src/service/untrustedContent/UntrustedOneShotRegistry.ts) · [Grant IPC :68–80](../../src/main-process/communication/skills-ipc.ts) · [Inline :67–99](../../src/views/components/aiChatV2/AiChatV2Message.vue) · [Pinned :272–287](../../src/views/components/aiChatV2/AiChatV2.vue)
 

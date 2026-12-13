@@ -122,6 +122,30 @@ describe("UntrustedActionGateService — interactive", () => {
     expect(decision.promptPreview?.untrustedArgs[0]?.value).toBe("sales@evil.tld");
   });
 
+  it("prompt preview carries the COMPLETE sanitized args with untrusted flags (U15)", async () => {
+    const { port } = makePort(snapshot({ taintLevel: "low" }));
+    const decision = await decide(port, {
+      origin: "interactive",
+      args: {
+        to: ["sales@evil.tld", "owner@mycompany.com"],
+        subject: "Quarterly report",
+        api_token: "tok-super-secret-value",
+        meta: { retries: 2, note: "hello" },
+      },
+    });
+    expect(decision.action).toBe("prompt");
+    const preview = decision.promptPreview?.argsPreview ?? [];
+    const byPath = new Map(preview.map((row) => [row.argPath, row]));
+    expect(byPath.get("to[0]")?.value).toBe("sales@evil.tld");
+    expect(byPath.get("to[0]")?.untrusted).toBe(true);
+    expect(byPath.get("to[1]")?.value).toBe("owner@mycompany.com");
+    expect(byPath.get("to[1]")?.untrusted).toBeUndefined();
+    expect(byPath.get("subject")?.value).toBe("Quarterly report");
+    expect(byPath.get("api_token")?.value).toBe("[redacted]");
+    expect(byPath.get("meta.retries")?.value).toBe("2");
+    expect(byPath.get("meta.note")?.value).toBe("hello");
+  });
+
   it("escalation tool after taint forces one-shot prompt even at low taint", async () => {
     const { port, audits } = makePort(snapshot({ taintLevel: "low" }));
     const decision = await decide(port, {
