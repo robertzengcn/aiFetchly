@@ -882,7 +882,7 @@ import MCPToolManager from "../aiChat/MCPToolManager.vue";
 import AgentTaskListDialog from "./AgentTaskListDialog.vue";
 import ScheduledLoopToolApprovalDialog from "./ScheduledLoopToolApprovalDialog.vue";
 import ScheduledLoopRunReviewDialog from "./ScheduledLoopRunReviewDialog.vue";
-import { listAiMessageTaskRuns } from "@/views/api/aiMessageTask";
+import { fetchScheduledLoopRunReviews } from "./scheduledLoopRunReview";
 import { UNTRUSTED_CIRCUIT_BREAKER_REASON } from "@/service/untrustedContent/ScheduledSafetyCircuitBreaker";
 import GeneratedImageChooserDialog from "./GeneratedImageChooserDialog.vue";
 import { cancelAgentTask } from "@/views/api/agentRuntime";
@@ -3114,60 +3114,6 @@ async function runScheduledLoopControl(
   return true;
 }
 
-/** UCS-18: map one persisted run row to the renderer-safe review item. */
-function toScheduledLoopRunReviewItem(
-  raw: unknown
-): ScheduledLoopRunReviewItem | null {
-  if (!raw || typeof raw !== "object") return null;
-  const row = raw as Record<string, unknown>;
-  const id = Number(row.id);
-  if (!Number.isFinite(id)) return null;
-  const flagValue = row.had_untrusted_security_signal;
-  const flagged =
-    flagValue === true || flagValue === 1 || flagValue === "true";
-  let sourcesRead = 0;
-  let injectionWarnings = 0;
-  let executed = 0;
-  let blocked = 0;
-  const digestRaw = row.safety_digest_json;
-  if (typeof digestRaw === "string" && digestRaw.trim().length > 0) {
-    try {
-      const digest = JSON.parse(digestRaw) as Record<string, unknown>;
-      sourcesRead = Number(digest.sourcesRead) || 0;
-      injectionWarnings = Number(digest.injectionWarnings) || 0;
-      const sinksExecuted = digest.sinksExecuted as
-        | Record<string, unknown>
-        | undefined;
-      executed =
-        (Number(sinksExecuted?.emailActions) || 0) +
-        (Number(sinksExecuted?.fileWrites) || 0) +
-        (Number(sinksExecuted?.other) || 0);
-      blocked =
-        (Array.isArray(digest.sinksBlocked) ? digest.sinksBlocked.length : 0) +
-        (Array.isArray(digest.sinksPaused) ? digest.sinksPaused.length : 0);
-    } catch {
-      /* malformed digest: counts stay zero, flag still shown */
-    }
-  }
-  const startedRaw = row.started_at;
-  const startedAt =
-    typeof startedRaw === "string"
-      ? startedRaw
-      : typeof startedRaw === "number"
-        ? new Date(startedRaw).toISOString()
-        : null;
-  return {
-    id,
-    status: typeof row.status === "string" ? row.status : "unknown",
-    startedAt,
-    flagged,
-    sourcesRead,
-    injectionWarnings,
-    executed,
-    blocked,
-  };
-}
-
 /** UCS-18: open the run review and load recent runs for the active loop. */
 async function openScheduledLoopRunReview(): Promise<void> {
   const loop = activeScheduledLoop.value;
@@ -3176,17 +3122,11 @@ async function openScheduledLoopRunReview(): Promise<void> {
   if (!loop) return;
   scheduledLoopRunsLoading.value = true;
   try {
-    const result = await listAiMessageTaskRuns(loop.taskId, 1, 20);
+    const runs = await fetchScheduledLoopRunReviews(loop.taskId);
     // Ignore stale responses after a conversation switch (dialog was reset).
     if (!showScheduledLoopRunReview.value) return;
     if (activeScheduledLoop.value?.taskId !== loop.taskId) return;
-    scheduledLoopRuns.value = (result.items ?? [])
-      .map(toScheduledLoopRunReviewItem)
-      .filter(
-        (item): item is ScheduledLoopRunReviewItem => item !== null
-      );
-  } catch {
-    scheduledLoopRuns.value = [];
+    scheduledLoopRuns.value = runs;
   } finally {
     scheduledLoopRunsLoading.value = false;
   }

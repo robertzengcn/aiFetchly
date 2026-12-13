@@ -26,6 +26,33 @@
       :loop-status="sharedOrchestrationEnabled ? activeLoopStatus : null"
     />
 
+    <!-- UCS-18: untrusted-content circuit-breaker notice (center-surface
+         parity with AiChatV2). Shown only when the persisted loop view
+         carries the breaker pause reason; Review runs opens the same
+         run-review dialog, whose Resume is the explicit user reset. -->
+    <v-alert
+      v-if="isCircuitBreakerPaused"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="ma-2"
+      data-testid="scheduled-loop-circuit-breaker-notice"
+    >
+      <span>{{
+        t("aiChatV2.scheduledLoop.circuitBreaker") ||
+        "Loop paused: external content repeatedly tried to instruct the AI."
+      }}</span>
+      <v-btn
+        size="x-small"
+        variant="text"
+        class="ml-2"
+        data-testid="scheduled-loop-circuit-breaker-review"
+        @click="openScheduledLoopRunReview"
+      >
+        {{ t("aiChatV2.scheduledLoop.reviewRuns") || "Review runs" }}
+      </v-btn>
+    </v-alert>
+
     <!-- Retry/recovery detail (FR-REC-001..003): the header status keeps the
          high-level state; this line exposes attempt/max, bounded delay, and
          the current recovery layer + reason when they are live. -->
@@ -604,6 +631,17 @@
       @cancel="onScheduledLoopApprovalCancel"
     />
 
+    <!-- UCS-18: recent-runs review for breaker-paused loops (parity with
+         the AiChatV2 surface); Resume here is the explicit user reset. -->
+    <ScheduledLoopRunReviewDialog
+      v-model="showScheduledLoopRunReview"
+      :runs="scheduledLoopRuns"
+      :loading="scheduledLoopRunsLoading"
+      :can-resume="scheduledLoopView?.status === 'paused'"
+      :circuit-breaker-paused="isCircuitBreakerPaused"
+      @resume="onScheduledLoopReviewResume"
+    />
+
     <!-- In-app prompt surface (Electron has no window.prompt). -->
     <v-dialog
       :model-value="promptDialog !== null"
@@ -699,6 +737,13 @@ import {
 import { invokePromptSkill } from "@/views/api/skillInstallation";
 import { dispatchSlashCommand } from "@/views/api/slashCommands";
 import ScheduledLoopToolApprovalDialog from "@/views/components/aiChatV2/ScheduledLoopToolApprovalDialog.vue";
+import ScheduledLoopRunReviewDialog from "@/views/components/aiChatV2/ScheduledLoopRunReviewDialog.vue";
+import { fetchScheduledLoopRunReviews } from "@/views/components/aiChatV2/scheduledLoopRunReview";
+import { UNTRUSTED_CIRCUIT_BREAKER_REASON } from "@/service/untrustedContent/ScheduledSafetyCircuitBreaker";
+import type {
+  ScheduledLoopRunReviewItem,
+  ScheduledLoopView,
+} from "@/entityTypes/aiChatScheduledLoopTypes";
 import ManagedBrowserSessionCard from "@/views/components/aiChatV2/ManagedBrowserSessionCard.vue";
 import BrowserControlCards from "@/views/components/aiChatV2/BrowserControlCards.vue";
 import AiChatHistoryDrawer from "@/views/components/aiChatV2/AiChatHistoryDrawer.vue";
@@ -1022,6 +1067,77 @@ async function hydrateActiveGoal(targetConversationId: string): Promise<void> {
 const activeLoopStatus = computed(
   () => authoritativeLoopStatus.value ?? selectedStore.scheduledLoop?.status ?? null
 );
+
+/**
+ * UCS-18 (center-surface parity with AiChatV2): authoritative loop view for
+ * the circuit-breaker notice + run review. Refreshed on conversation change
+ * and whenever a control/status port response lands.
+ */
+const scheduledLoopView = ref<ScheduledLoopView | null>(null);
+const showScheduledLoopRunReview = ref(false);
+const scheduledLoopRuns = ref<ScheduledLoopRunReviewItem[]>([]);
+const scheduledLoopRunsLoading = ref(false);
+const isCircuitBreakerPaused = computed<boolean>(
+  () =>
+    scheduledLoopView.value?.status === "paused" &&
+    scheduledLoopView.value?.reason === UNTRUSTED_CIRCUIT_BREAKER_REASON
+);
+
+async function refreshScheduledLoopView(): Promise<void> {
+  const id = conversationId.value;
+  if (!id) {
+    scheduledLoopView.value = null;
+    return;
+  }
+  try {
+    const loop = await getScheduledLoopStatus(id);
+    if (conversationId.value !== id) return;
+    scheduledLoopView.value = loop;
+  } catch {
+    /* status refresh is best-effort; header keeps its last known state */
+  }
+}
+
+watch(conversationId, (next, previous) => {
+  if (next !== previous) {
+    scheduledLoopView.value = null;
+    showScheduledLoopRunReview.value = false;
+    scheduledLoopRuns.value = [];
+    scheduledLoopRunsLoading.value = false;
+  }
+  if (next) void refreshScheduledLoopView();
+});
+
+/** UCS-18: open the run review and load recent runs for the active loop. */
+async function openScheduledLoopRunReview(): Promise<void> {
+  const loop = scheduledLoopView.value;
+  showScheduledLoopRunReview.value = true;
+  scheduledLoopRuns.value = [];
+  if (!loop) return;
+  const conversationAtOpen = conversationId.value;
+  scheduledLoopRunsLoading.value = true;
+  try {
+    const runs = await fetchScheduledLoopRunReviews(loop.taskId);
+    if (!showScheduledLoopRunReview.value) return;
+    if (conversationId.value !== conversationAtOpen) return;
+    scheduledLoopRuns.value = runs;
+  } finally {
+    scheduledLoopRunsLoading.value = false;
+  }
+}
+
+/** UCS-18: resume from the review dialog closes it on success. */
+async function onScheduledLoopReviewResume(): Promise<void> {
+  const id = conversationId.value;
+  if (!id) return;
+  try {
+    await controlScheduledLoop(id, "resume");
+  } catch {
+    return;
+  }
+  showScheduledLoopRunReview.value = false;
+  await refreshScheduledLoopView();
+}
 
 /** FR-REC-002: transport retry — attempt, maximum, bounded delay. */
 const retryDetailText = computed<string | null>(() => {
@@ -2771,6 +2887,7 @@ const commandRouter = useChatCommandRouting({
       authoritativeLoopStatus.value = String(
         (loop as { status: unknown }).status
       );
+      scheduledLoopView.value = loop as ScheduledLoopView;
     }
     return loop;
   },
@@ -2785,6 +2902,7 @@ const commandRouter = useChatCommandRouting({
       authoritativeLoopStatus.value = String(
         (loop as { status: unknown }).status
       );
+      scheduledLoopView.value = loop as ScheduledLoopView;
     }
     return loop;
   },
