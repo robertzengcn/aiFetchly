@@ -61,6 +61,7 @@
           :group="item.group"
           @reopen-artifact="emit('reopen-artifact', $event)"
           @use-generated-image="(ref) => emit('use-generated-image', ref)"
+          @open-tool-detail="openToolDetail"
         />
 
         <!-- Legacy unpaired tool rows: compact receipts. -->
@@ -213,6 +214,14 @@
     >
       <v-icon>mdi-chevron-down</v-icon>
     </v-btn>
+    <!-- Shared tool-call detail popup: one instance for the whole
+         transcript; opened by clicking a tool name in an execution row. -->
+    <AiChatToolCallDetailDialog
+      v-if="toolDetailCallId !== null"
+      v-model="toolDetailOpen"
+      :conversation-id="transcriptConversationId"
+      :tool-call-id="toolDetailCallId"
+    />
   </div>
 </template>
 
@@ -229,6 +238,7 @@ import AiChatV2StreamStatus from "@/views/components/aiChatV2/AiChatV2StreamStat
 import AiChatExecutionGroup from "@/views/components/aiChatWorkspace/AiChatExecutionGroup.vue";
 import AiChatOutboundBatchReviewCard from "@/views/components/aiChatWorkspace/AiChatOutboundBatchReviewCard.vue";
 import AiChatExecutionRow from "@/views/components/aiChatWorkspace/AiChatExecutionRow.vue";
+import AiChatToolCallDetailDialog from "@/views/components/aiChatV2/AiChatToolCallDetailDialog.vue";
 import AiChatPlanDecisionCard from "@/views/components/aiChatWorkspace/AiChatPlanDecisionCard.vue";
 import AiChatPlanReceipt from "@/views/components/aiChatWorkspace/AiChatPlanReceipt.vue";
 import AiChatPlanQuestionFlow from "@/views/components/aiChatWorkspace/AiChatPlanQuestionFlow.vue";
@@ -746,6 +756,19 @@ const transcriptConversationId = computed((): string => {
   }
   return "";
 });
+
+// ---------------------------------------------------------------------------
+// Shared tool-call detail popup (click a tool name in an execution row).
+// One dialog instance per transcript; the row only forwards the call id.
+// ---------------------------------------------------------------------------
+const toolDetailOpen = ref(false);
+const toolDetailCallId = ref<string | null>(null);
+
+function openToolDetail(toolCallId: string): void {
+  if (!toolCallId) return;
+  toolDetailCallId.value = toolCallId;
+  toolDetailOpen.value = true;
+}
 
 function onPlanApprove(): void {
   emit("approve-plan");

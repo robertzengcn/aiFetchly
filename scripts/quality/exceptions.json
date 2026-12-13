@@ -11602,12 +11602,12 @@
       "maxTotalComplexity": 90,
       "functions": [
         {
-          "line": 418,
+          "line": 428,
           "column": 53,
           "maxComplexity": 90
         }
       ],
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 67, total 67) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline)",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 67, total 67) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); position re-measured after the tool-call detail popup wiring (2026-12-13) — function body unchanged",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },

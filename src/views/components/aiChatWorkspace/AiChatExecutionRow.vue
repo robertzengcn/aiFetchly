@@ -10,8 +10,21 @@
     <span class="row-main">
       <!-- Primary label: human-readable action (FR-045). -->
       <span class="row-label">{{ actionLabel }}</span>
-      <!-- Raw tool name: secondary monospace metadata for experts. -->
-      <span v-if="rawNameShown" class="row-tool-name">{{ execution.toolName }}</span>
+      <!-- Raw tool name: secondary monospace metadata for experts. When the
+           row is bound to a persisted tool-call id, it is a link that opens
+           the full detail popup (unabridged request parameters + result,
+           fetched from the main process). -->
+      <button
+        v-if="rawNameShown && execution.toolCallId"
+        type="button"
+        class="row-tool-name row-tool-name-link"
+        data-testid="workspace-execution-tool-name"
+        :title="t('aiChatV2.toolDetail.open_title') || 'View full request parameters and result'"
+        @click="emit('open-tool-detail', execution.toolCallId)"
+      >
+        {{ execution.toolName }}
+      </button>
+      <span v-else-if="rawNameShown" class="row-tool-name">{{ execution.toolName }}</span>
       <!-- Stage A §3.3 (FR-006): required-persistence failure — the localized
            reason replaces the tool summary; the tool is never re-run. -->
       <span
@@ -81,6 +94,12 @@ const emit = defineEmits<{
     e: 'use-generated-image',
     reference: { messageId: string; imageIndex: number } | null
   ): void;
+  /**
+   * Click the raw tool name → open the full persisted detail popup for the
+   * call (request parameters + result). Forwarded to the transcript, which
+   * owns the single shared dialog instance.
+   */
+  (e: 'open-tool-detail', toolCallId: string): void;
 }>();
 void emit;
 
@@ -223,6 +242,33 @@ const rowVisual = computed<ConversationStatusVisual>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.row-tool-name-link {
+  /* Clickable tool name: opens the full persisted detail popup. Keeps the
+     compact row look; signals interactivity through theme color + hover. */
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+  font-size: 10.5px;
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-align: left;
+  max-width: 100%;
+}
+
+.row-tool-name-link:hover {
+  opacity: 0.8;
+}
+
+.row-tool-name-link:focus-visible {
+  outline: 1px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 
 .row-meta {

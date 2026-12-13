@@ -312,6 +312,9 @@ import {
   AI_TOOL_RESULT_READ,
   AI_TOOL_RESULT_SEARCH,
   AI_TOOL_RESULT_EXPORT,
+  // Tool-call detail popup (click a tool name in the transcript to inspect
+  // the full persisted request parameters and result).
+  AI_CHAT_V2_TOOL_CALL_DETAIL,
   AI_CHAT_V2_GOAL_LOOP_START,
   AI_CHAT_V2_GOAL_LOOP_STOP,
   // AI Task Completion Policy — recovery actions (PRD FR-14)
@@ -1308,6 +1311,8 @@ contextBridge.exposeInMainWorld("api", {
       AI_TOOL_RESULT_READ,
       AI_TOOL_RESULT_SEARCH,
       AI_TOOL_RESULT_EXPORT,
+      // Tool-call detail popup (click a tool name in the transcript).
+      AI_CHAT_V2_TOOL_CALL_DETAIL,
       AI_CHAT_V2_GOAL_LOOP_START,
       AI_CHAT_V2_GOAL_LOOP_STOP,
       // AI Task Completion Policy — recovery actions (PRD FR-14)
