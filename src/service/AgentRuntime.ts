@@ -5,7 +5,21 @@ import { log } from "@/modules/Logger";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import type { SkillExecutionContext } from "@/entityTypes/skillTypes";
 import { SkillExecutor } from "@/service/SkillExecutor";
-import { isSinkTool } from "@/config/untrustedToolPolicy";
+import {
+  UNTRUSTED_SOURCE_KIND_BY_TOOL,
+  isSinkTool,
+  isUntrustedSourceTool,
+  resolveDefaultTaintForTool,
+} from "@/config/untrustedToolPolicy";
+import {
+  AIChatTaintModule,
+  extractIndicatorsFromText,
+} from "@/modules/AIChatTaintModule";
+import {
+  isEnvelopeMeta,
+  recordUntrustedToolResult,
+} from "@/service/untrustedContent/UntrustedResultRecorder";
+import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
 import { AIChatRequestBudgetService } from "@/service/AIChatRequestBudgetService";
 import type { AIChatQueryLoopDeps } from "@/service/AIChatQueryLoop";
@@ -136,6 +150,42 @@ async function executeClaudeCompatibleTool(
     result: { edits, summary: `Applied ${edits.length} edits.` },
     execution_time_ms: executionTime,
   };
+}
+
+/**
+ * U23: every executed name a model-facing subagent call resolves to — the
+ * model-facing name, its Claude-compat canonical name, and every expanded
+ * invocation (e.g. MultiEdit -> N x file_edit). Classification must run on
+ * this resolved set, never on the model-facing name alone.
+ */
+export function resolveSubagentExecutedNames(
+  name: string,
+  args: Record<string, unknown>
+): string[] {
+  const invocations = translateClaudeAgentToolCall(name, args);
+  return [...new Set([name, ...invocations.map((invocation) => invocation.name)])];
+}
+
+/** First resolved sink name for a subagent call, or null when none resolves to a sink. */
+export function findBlockedSubagentSink(
+  name: string,
+  args: Record<string, unknown>
+): string | null {
+  for (const resolved of resolveSubagentExecutedNames(name, args)) {
+    if (isSinkTool(resolved)) return resolved;
+  }
+  return null;
+}
+
+/** First resolved untrusted-source name for a subagent call, or null. */
+export function findSubagentSourceTool(
+  name: string,
+  args: Record<string, unknown>
+): string | null {
+  for (const resolved of resolveSubagentExecutedNames(name, args)) {
+    if (isUntrustedSourceTool(resolved)) return resolved;
+  }
+  return null;
 }
 
 export interface AgentRuntimeDeps {
@@ -287,6 +337,14 @@ export class AgentRuntime {
       startedAt: new Date(),
     });
 
+    // U23: record the parent conversation's external-source lineage into the
+    // child ledger BEFORE the subagent loop builds any context, so taint the
+    // parent already carries is visible inside the child run.
+    await this.seedChildTaintFromParent(
+      request.parentConversationId,
+      agentConversationId
+    );
+
     // 2. Build filtered tools (agent allowlist ∩ registered skills).
     const allTools = await SkillRegistry.getAllToolFunctions();
     const exposedNames = this.policy.filterExposedToolNames({
@@ -397,9 +455,16 @@ export class AgentRuntime {
       // to a subagent to bypass the parent's gate. Sink tools are therefore
       // denied in subagent runtimes outright; the parent loop performs every
       // side effect through its own gated seam.
-      if (isSinkTool(name)) {
+      // U23: classification runs on the RESOLVED boundary — the model-facing
+      // name, its Claude-compat canonical name, and every expanded invocation
+      // (MultiEdit -> file_edit x N) — so an alias cannot smuggle a sink past
+      // the deny, and a multi-invocation expansion is refused before ANY of
+      // its parts execute.
+      const blockedSink = findBlockedSubagentSink(name, args);
+      if (blockedSink) {
         const reason =
-          "Side-effect tools are not available inside subagents. Perform this action in the main conversation.";
+          `Side-effect tools are not available inside subagents (resolved tool: ${blockedSink}). ` +
+          "Perform this action in the main conversation.";
         await transcript.recordToolCall({
           agentTaskId,
           toolCallId: ctx.toolCallId,
@@ -525,6 +590,20 @@ export class AgentRuntime {
         durationMs: res.execution_time_ms,
       });
       await this.taskModule.incrementToolCalls(agentTaskId);
+      // U23: a successful resolved-source read inside the subagent records
+      // lineage into the child ledger (shared recorder, which also decorates
+      // the result) and preserves it into the PARENT ledger, so external
+      // content the subagent fetched still taints the parent conversation.
+      if (res.success) {
+        await this.recordSubagentSourceLineage(
+          name,
+          args,
+          res,
+          definition.id,
+          agentConversationId,
+          request.parentConversationId
+        );
+      }
       return res;
     };
 
@@ -1078,6 +1157,102 @@ export class AgentRuntime {
         );
     }
     return result;
+  }
+
+  /**
+   * U23: replay the parent conversation's taint lineage (trusted entities +
+   * untrusted sources) into the child ledger before the subagent loop runs.
+   * Best-effort by design: sink denial at the resolved boundary does not
+   * depend on this seeding, and a ledger read failure must not kill the task.
+   */
+  private async seedChildTaintFromParent(
+    parentConversationId: string | undefined,
+    childConversationId: string
+  ): Promise<void> {
+    if (!parentConversationId) return;
+    try {
+      const module = new AIChatTaintModule();
+      const snapshot = await module.getSnapshot(parentConversationId);
+      if (snapshot.taintLevel === "none" && snapshot.sources.length === 0) {
+        return;
+      }
+      await module.recordTrustedEntities(
+        childConversationId,
+        snapshot.trustedIndicators
+      );
+      for (const source of snapshot.sources) {
+        await module.recordUntrustedSource(childConversationId, {
+          toolName: source.toolName,
+          sourceKind: source.sourceKind,
+          origin: source.origin,
+          level: source.level,
+          injectionDetected: source.injectionDetected,
+          injectionCategory: source.injectionCategory,
+          indicators: source.indicators,
+        });
+      }
+    } catch (err) {
+      console.warn(
+        "[agent-runtime] parent taint seeding failed:",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  /**
+   * U23: after a successful resolved-source execution inside a subagent,
+   * record the shared-recorder lineage into the child ledger and preserve the
+   * same source event into the parent ledger (without re-decorating the
+   * result the child model already received).
+   */
+  private async recordSubagentSourceLineage(
+    modelName: string,
+    args: Record<string, unknown>,
+    res: ToolExecutionResult,
+    agentId: string,
+    childConversationId: string,
+    parentConversationId: string | undefined
+  ): Promise<void> {
+    try {
+      const sourceTool = findSubagentSourceTool(modelName, args);
+      if (!sourceTool) return;
+      await recordUntrustedToolResult(sourceTool, args, res, {
+        conversationId: childConversationId,
+      });
+      if (!parentConversationId) return;
+      const payload = res.result as Record<string, unknown> | undefined;
+      const envelope =
+        payload && isEnvelopeMeta(payload.envelope)
+          ? payload.envelope
+          : undefined;
+      const level: "low" | "high" =
+        envelope?.taint_level ?? resolveDefaultTaintForTool(sourceTool, args);
+      const sourceKind: UntrustedSourceKind =
+        UNTRUSTED_SOURCE_KIND_BY_TOOL[sourceTool] ??
+        (sourceTool.startsWith("mcp_") ? "mcp_tool" : "web_page");
+      await new AIChatTaintModule().recordUntrustedSource(
+        parentConversationId,
+        {
+          toolName: sourceTool,
+          sourceKind,
+          // Parent attribution: the record exists because the SUBAGENT read
+          // it, so the origin names the subagent even though the envelope
+          // carries the ultimate external origin.
+          origin: `subagent:${agentId}`,
+          level,
+          injectionDetected: envelope?.injection_detected ?? false,
+          injectionCategory: envelope?.injection_category,
+          indicators: extractIndicatorsFromText(
+            JSON.stringify(payload ?? {})
+          ),
+        }
+      );
+    } catch (err) {
+      console.warn(
+        "[agent-runtime] subagent source lineage recording failed:",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
 
   async getTask(agentTaskId: string): Promise<AgentTaskSnapshot | null> {

@@ -66,7 +66,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** CI runs the repaired spec with the supported root and teardown fixtures. Exercise renderer opt-in and the scheduled dispatcher in the same isolated test flow. Assert that required approvals control execution, provenance and caps remain in force, digest and breaker behavior persist, and raw page text stays out of the default agent request. Use mock effects for email and writes.
 
-### [ ] P1 · U23 — Apply sink and source classification after tool-name resolution
+### [x] P1 · U23 — Apply sink and source classification after tool-name resolution
 
 **UCS-10, UCS-11, UCS-12, UCS-17.** The subagent policy checks the model-facing tool name against the sink set before the compatibility adapter translates that name. Canonical sink names are blocked, while the same operation exposed under a permitted compatibility alias can reach dispatch. The general subagent policy expressly allows declared plugin coding tools, so its separate name filter does not establish equivalent safety enforcement. Subagent execution also lacks the shared source recorder at its model boundary. [Subagent dispatch :94–131, :368–419, :464–470](../../src/service/AgentRuntime.ts) · [Agent policy :83–112](../../src/service/AgentToolPolicyService.ts) · [Compatibility mapping :120–176, :263–289](../../src/service/pluginCompat/claudeAgentTools.ts)
 
