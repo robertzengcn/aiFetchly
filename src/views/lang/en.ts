@@ -3162,6 +3162,30 @@ export default {
       close: "Close",
     },
     // Host-registered plugin result artifacts (design §13.4).
+    // Tool-call detail popup (click a tool name to inspect the full
+    // persisted request parameters and result).
+    toolDetail: {
+      open_title: "View full request parameters and result",
+      title: "Tool call details",
+      status_success: "Success",
+      status_error: "Error",
+      arguments: "Request parameters",
+      result: "Result",
+      called_at: "Called at",
+      execution_time: "Execution time",
+      copy: "Copy",
+      copied: "Copied",
+      loading: "Loading…",
+      no_arguments: "This call carried no parameters",
+      no_result: "No result was recorded for this call",
+      not_found: "Details for this tool call are no longer available",
+      gate_disabled: "AI features are not enabled, so saved details cannot be loaded",
+      error_generic: "Could not load the tool call details",
+      saved_output: "The full output was saved separately",
+      view_full_output: "View full saved output",
+      hide_full_output: "Hide saved output",
+      close: "Close",
+    },
     pluginArtifact: {
       title: "Result files",
       count_label: "{count} file(s)",

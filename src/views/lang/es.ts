@@ -3162,6 +3162,30 @@ export default {
       close: "Cerrar",
     },
     // Archivos de resultado de plugins registrados por el host (design §13.4).
+    // Cuadro de detalle de la llamada de herramienta (clic en el nombre para
+    // ver los parámetros completos y el resultado).
+    toolDetail: {
+      open_title: "Ver parámetros completos y resultado",
+      title: "Detalles de la llamada de herramienta",
+      status_success: "Éxito",
+      status_error: "Error",
+      arguments: "Parámetros de la solicitud",
+      result: "Resultado",
+      called_at: "Hora de la llamada",
+      execution_time: "Tiempo de ejecución",
+      copy: "Copiar",
+      copied: "Copiado",
+      loading: "Cargando…",
+      no_arguments: "Esta llamada no tenía parámetros",
+      no_result: "No se registró ningún resultado para esta llamada",
+      not_found: "Los detalles de esta llamada ya no están disponibles",
+      gate_disabled: "Las funciones de IA no están habilitadas; no se pueden cargar los detalles guardados",
+      error_generic: "No se pudieron cargar los detalles de la llamada",
+      saved_output: "La salida completa se guardó por separado",
+      view_full_output: "Ver la salida completa guardada",
+      hide_full_output: "Ocultar la salida guardada",
+      close: "Cerrar",
+    },
     pluginArtifact: {
       title: "Archivos de resultado",
       count_label: "{count} archivo(s)",

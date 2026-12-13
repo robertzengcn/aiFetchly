@@ -56,7 +56,15 @@
         </div>
         <div v-if="message.metadata?.toolName" class="v2-message__tool-field">
           <strong>{{ t("aiChatV2.tool_name") || "Tool" }}:</strong>
-          <span>{{ message.metadata.toolName }}</span>
+          <button
+            type="button"
+            class="v2-message__tool-name-link"
+            data-testid="tool-call-name-link"
+            :title="t('aiChatV2.toolDetail.open_title') || 'View full request parameters and result'"
+            @click="openToolCallDetail"
+          >
+            {{ message.metadata.toolName }}
+          </button>
         </div>
         <v-progress-linear
           v-if="toolProgress && typeof toolProgress.progress === 'number'"
@@ -147,7 +155,15 @@
           />
           <div v-if="message.metadata?.toolName" class="v2-message__tool-field">
             <strong>{{ t("aiChatV2.tool_name") || "Tool" }}:</strong>
-            <span>{{ message.metadata.toolName }}</span>
+            <button
+              type="button"
+              class="v2-message__tool-name-link"
+              data-testid="tool-call-name-link"
+              :title="t('aiChatV2.toolDetail.open_title') || 'View full request parameters and result'"
+              @click="openToolCallDetail"
+            >
+              {{ message.metadata.toolName }}
+            </button>
           </div>
           <div
             v-if="message.metadata?.error || attachLocalImagesErrorLabel"
@@ -597,6 +613,13 @@
         />
       </div>
     </div>
+    <AiChatToolCallDetailDialog
+      v-if="hasToolCallId"
+      v-model="toolDetailOpen"
+      :conversation-id="String(message.conversationId)"
+      :tool-call-id="String(message.metadata?.toolCallId ?? '')"
+      :tool-name="message.metadata?.toolName"
+    />
   </div>
 </template>
 
@@ -627,6 +650,7 @@ import {
 } from "@/views/components/outboundEmail/outboundBatchCardModel";
 import AIContentReportButton from "@/views/components/aiContentReport/AIContentReportButton.vue";
 import AiChatToolResultViewer from "./AiChatToolResultViewer.vue";
+import AiChatToolCallDetailDialog from "./AiChatToolCallDetailDialog.vue";
 import PluginArtifactCard from "./PluginArtifactCard.vue";
 import type { PluginArtifactView } from "@/views/api/pluginArtifact";
 import { buildChatV2Descriptor } from "@/views/components/aiContentReport/reportableOutput";
@@ -705,6 +729,22 @@ const emit = defineEmits<{
   (e: "stop-batch"): void;
 }>();
 const { t, te } = useI18n();
+
+// ---------------------------------------------------------------------------
+// Tool-call detail popup (click a tool name to inspect the full persisted
+// request parameters and result). The card intentionally shows only bounded
+// summary/preview data; the popup queries the main process for the whole
+// stored detail when it opens.
+// ---------------------------------------------------------------------------
+const toolDetailOpen = ref(false);
+const hasToolCallId = computed(() =>
+  Boolean(props.message.metadata?.toolCallId)
+);
+
+function openToolCallDetail(): void {
+  if (!hasToolCallId.value) return;
+  toolDetailOpen.value = true;
+}
 
 const isPlanCard = computed(
   () => props.message.metadata?.planStateView !== undefined
@@ -2277,6 +2317,29 @@ const pastedChips = computed<PastedChip[]>(() => {
   gap: 6px;
   font-size: 13px;
   margin-bottom: 6px;
+}
+.v2-message__tool-name-link {
+  /* Clickable tool name: opens the full detail popup (request parameters +
+     result fetched from the main process). Styled as an inline link, not a
+     button chrome, so the card keeps its compact look. */
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.v2-message__tool-name-link:hover {
+  opacity: 0.8;
+}
+.v2-message__tool-name-link:focus-visible {
+  outline: 1px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 .v2-message__tool-error {
   color: rgb(var(--v-theme-error));

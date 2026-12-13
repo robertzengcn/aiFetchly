@@ -3140,6 +3140,30 @@ export default {
       close: "Fermer",
     },
     // Fichiers de résultats de plugins enregistrés par l'hôte (design §13.4).
+    // Fenêtre de détail de l'appel d'outil (cliquer le nom pour voir les
+    // paramètres complets et le résultat).
+    toolDetail: {
+      open_title: "Voir les paramètres complets et le résultat",
+      title: "Détails de l'appel d'outil",
+      status_success: "Succès",
+      status_error: "Erreur",
+      arguments: "Paramètres de la requête",
+      result: "Résultat",
+      called_at: "Heure de l'appel",
+      execution_time: "Durée d'exécution",
+      copy: "Copier",
+      copied: "Copié",
+      loading: "Chargement…",
+      no_arguments: "Cet appel ne comportait aucun paramètre",
+      no_result: "Aucun résultat enregistré pour cet appel",
+      not_found: "Les détails de cet appel d'outil ne sont plus disponibles",
+      gate_disabled: "Les fonctions IA ne sont pas activées ; les détails enregistrés ne peuvent pas être chargés",
+      error_generic: "Impossible de charger les détails de l'appel d'outil",
+      saved_output: "La sortie complète a été enregistrée séparément",
+      view_full_output: "Voir la sortie complète enregistrée",
+      hide_full_output: "Masquer la sortie enregistrée",
+      close: "Fermer",
+    },
     pluginArtifact: {
       title: "Fichiers de résultats",
       count_label: "{count} fichier(s)",

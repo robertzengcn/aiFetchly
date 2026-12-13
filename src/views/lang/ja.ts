@@ -3089,6 +3089,30 @@ export default {
       close: "閉じる",
     },
     // ホストが登録したプラグイン結果ファイル（design §13.4）。
+    // ツール呼び出し詳細ポップアップ（名前をクリックすると完全なリクエスト
+    // パラメータと結果を表示）。
+    toolDetail: {
+      open_title: "完全なリクエストパラメータと結果を表示",
+      title: "ツール呼び出しの詳細",
+      status_success: "成功",
+      status_error: "エラー",
+      arguments: "リクエストパラメータ",
+      result: "結果",
+      called_at: "呼び出し時刻",
+      execution_time: "実行時間",
+      copy: "コピー",
+      copied: "コピーしました",
+      loading: "読み込み中…",
+      no_arguments: "この呼び出しにパラメータはありません",
+      no_result: "この呼び出しの結果は記録されていません",
+      not_found: "このツール呼び出しの詳細は利用できなくなりました",
+      gate_disabled: "AI機能が有効ではないため、保存された詳細を読み込めません",
+      error_generic: "ツール呼び出しの詳細を読み込めませんでした",
+      saved_output: "完全な出力は別途保存されています",
+      view_full_output: "保存された完全な出力を表示",
+      hide_full_output: "保存された出力を隠す",
+      close: "閉じる",
+    },
     pluginArtifact: {
       title: "結果ファイル",
       count_label: "{count} 件のファイル",

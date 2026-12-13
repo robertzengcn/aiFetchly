@@ -3149,6 +3149,30 @@ export default {
       close: "Schließen",
     },
     // Vom Host registrierte Plugin-Ergebnisdateien (Design §13.4).
+    // Detail-Popup für Toolaufrufe (Klick auf den Namen zeigt vollständige
+    // Anfrageparameter und Ergebnis).
+    toolDetail: {
+      open_title: "Vollständige Anfrageparameter und Ergebnis anzeigen",
+      title: "Toolaufruf-Details",
+      status_success: "Erfolg",
+      status_error: "Fehler",
+      arguments: "Anfrageparameter",
+      result: "Ergebnis",
+      called_at: "Aufgerufen am",
+      execution_time: "Ausführungszeit",
+      copy: "Kopieren",
+      copied: "Kopiert",
+      loading: "Wird geladen…",
+      no_arguments: "Dieser Aufruf enthielt keine Parameter",
+      no_result: "Für diesen Aufruf wurde kein Ergebnis aufgezeichnet",
+      not_found: "Details zu diesem Toolaufruf sind nicht mehr verfügbar",
+      gate_disabled: "KI-Funktionen sind nicht aktiviert; gespeicherte Details können nicht geladen werden",
+      error_generic: "Toolaufruf-Details konnten nicht geladen werden",
+      saved_output: "Die vollständige Ausgabe wurde separat gespeichert",
+      view_full_output: "Vollständige gespeicherte Ausgabe anzeigen",
+      hide_full_output: "Gespeicherte Ausgabe ausblenden",
+      close: "Schließen",
+    },
     pluginArtifact: {
       title: "Ergebnisdateien",
       count_label: "{count} Datei(en)",
