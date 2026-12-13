@@ -126,20 +126,9 @@
               {{ t("aiChatV2.generatedImageRefs.stopBatch") || "Stop batch" }}
             </button>
           </div>
-          <!-- UCS-08 §7.3: one-line banner explaining why actions will confirm. -->
-          <v-alert
-            v-if="envelopeMeta?.taint_level === 'high'"
-            type="warning"
-            variant="tonal"
-            density="compact"
-            class="mb-2"
-            data-testid="untrusted-high-taint-banner"
-          >
-            {{
-              t("untrustedContent.highTaintBanner") ||
-              "External content was loaded into this chat. Actions will ask for confirmation."
-            }}
-          </v-alert>
+          <!-- U17: the per-message high-taint banner moved to a dismissible
+               conversation-level notice in both shells; the per-message
+               injection badge above stays as the point-of-read signal. -->
           <!-- Skill installation progress card (PRD §22.1): one stable card
                per installer tool result instead of raw tool JSON. -->
           <SkillInstallCard
@@ -375,13 +364,32 @@
           </template>
           <template v-else>{{ displayContent }}</template>
         </div>
-        <!-- UCS-18: compact per-run safety summary for scheduled loop turns. -->
+        <!-- UCS-18: compact per-run safety summary for scheduled loop turns.
+             U17: expandable blocked/paused action details (which actions
+             ran/blocked and why), from the persisted digest. -->
         <div
           v-if="safetyDigest"
           class="v2-message__safety-digest"
           data-testid="safety-digest-footer"
         >
           {{ safetyDigestLine }}
+          <details
+            v-if="safetyDigestDetails.length > 0"
+            class="v2-message__safety-details"
+            data-testid="safety-digest-details"
+          >
+            <summary>{{
+              t("aiChatV2.scheduledLoop.safetyDetails") || "Action details"
+            }}</summary>
+            <div
+              v-for="(entry, i) in safetyDigestDetails"
+              :key="i"
+              class="text-caption"
+              data-testid="safety-digest-detail-row"
+            >
+              {{ entry }}
+            </div>
+          </details>
         </div>
         <!-- Collapsed by default: the summary row shows a one-line preview,
              the full reasoning text expands on click (native <details>
@@ -1231,6 +1239,32 @@ const safetyDigestLine = computed<string>(() => {
           : 0,
     }) || "Safety summary"
   );
+});
+
+/** U17: human-readable blocked/paused action rows from the run digest. */
+const safetyDigestDetails = computed<string[]>(() => {
+  const digest = safetyDigest.value;
+  if (!digest) return [];
+  const rows: string[] = [];
+  const collect = (
+    entries: unknown,
+    label: string
+  ): void => {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object") continue;
+      const record = entry as Record<string, unknown>;
+      const tool = typeof record.toolName === "string" ? record.toolName : "";
+      const reason =
+        typeof record.reason === "string" ? record.reason : "";
+      if (tool.length > 0) {
+        rows.push(reason.length > 0 ? `${label}: ${tool} (${reason})` : `${label}: ${tool}`);
+      }
+    }
+  };
+  collect(digest.sinksBlocked, "Blocked");
+  collect(digest.sinksPaused, "Paused");
+  return rows;
 });
 
 interface PreservedOutputView {

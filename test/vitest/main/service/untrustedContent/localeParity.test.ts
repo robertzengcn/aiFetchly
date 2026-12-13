@@ -31,6 +31,8 @@ const UNTRUSTED_CONTENT_KEYS: readonly (readonly string[])[] = [
   ["viewRaw"],
   ["injectionBadge"],
   ["highTaintBanner"],
+  ["progress", "fetching"],
+  ["progress", "extracting"],
   ["approval", "reason"],
   ["approval", "untrustedArg"],
   ["approval", "allowOnce"],

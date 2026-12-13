@@ -110,7 +110,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** batch effects reserve actual allowed capacity before dispatch and denied, blocked, failed, paused, and executed calls are accounted for correctly, including continuations. Audit events use real run and call IDs, source hosts, lifecycle outcomes, and no sensitive values.
 
-### [ ] P2 · U17 — Finish conversation safety and progress UI
+### [x] P2 · U17 — Finish conversation safety and progress UI
 
 **UCS-08, UCS-18, UCS-21, UCS-25.** A warning badge, viewer button, and summary footer exist. The high-taint notice is attached to tool-result messages instead of a dismissible conversation header or composer. Fetching can emit twice, and reader progress uses hard-coded English. The summary exposes aggregate counts, while the workflow also requires a way to inspect which actions ran or were blocked and why. [Message :127–140, :1187–1229](../../src/views/components/aiChatV2/AiChatV2Message.vue) · [Executor :1400–1408, :1493–1506](../../src/service/ToolExecutor.ts) · [Locales](../../src/views/lang/)
 

@@ -172,7 +172,7 @@ describe("AiChatV2Message — untrusted content UI (UCS-21, UCS-08, UCS-18)", ()
     expect(button.text()).toContain("View page content");
   });
 
-  it("shows the high-taint banner on a high-taint result", () => {
+  it("no longer renders a per-message high-taint banner (U17 conversation notice)", () => {
     const wrapper = mountMessage({
       toolResult: { success: true },
       envelope: {
@@ -184,9 +184,11 @@ describe("AiChatV2Message — untrusted content UI (UCS-21, UCS-08, UCS-18)", ()
         notice: "n",
       },
     });
-    const banner = wrapper.find('[data-testid="untrusted-high-taint-banner"]');
-    expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain("External content was loaded");
+    // The banner moved to a dismissible conversation-level notice in the
+    // shells; the per-message surface keeps only the injection badge.
+    expect(
+      wrapper.find('[data-testid="untrusted-high-taint-banner"]').exists()
+    ).toBe(false);
   });
 
   it("renders the safety summary footer on scheduled messages", () => {
@@ -210,6 +212,12 @@ describe("AiChatV2Message — untrusted content UI (UCS-21, UCS-08, UCS-18)", ()
     expect(footer.exists()).toBe(true);
     expect(footer.text()).toContain("Safety summary");
     expect(footer.text()).toContain("1 blocked");
+    // U17: expandable per-action details from the same digest.
+    const details = wrapper.find('[data-testid="safety-digest-details"]');
+    expect(details.exists()).toBe(true);
+    const rows = wrapper.findAll('[data-testid="safety-digest-detail-row"]');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.text()).toContain("Blocked: send_email_reply (provenance)");
   });
 
   it("renders assistant markdown-image syntax as plain text (zero <img>, UCS-20)", () => {

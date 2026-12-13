@@ -2908,6 +2908,7 @@ export default {
       },
       safetySummary:
         "Safety summary: {sources} sources read, {warnings} warnings, {executed} actions run, {blocked} blocked",
+      safetyDetails: "Action details",
       circuitBreaker:
         "Loop paused: external content repeatedly tried to instruct the AI.",
       errors: {
@@ -3455,6 +3456,10 @@ export default {
       "This page contained instructions aimed at AI. They were ignored.",
     highTaintBanner:
       "External content was loaded into this chat. Actions will ask for confirmation.",
+    progress: {
+      fetching: "Fetching page…",
+      extracting: "Extracting safely…",
+    },
     approval: {
       reason: "Proposed after reading {count} external source(s): {hosts}",
       untrustedArg: "From external content",

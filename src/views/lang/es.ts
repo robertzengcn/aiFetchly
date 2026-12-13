@@ -2879,6 +2879,7 @@ export default {
       },
       safetySummary:
         "Resumen de seguridad: {sources} fuentes leídas, {warnings} avisos, {executed} acciones ejecutadas, {blocked} bloqueadas",
+      safetyDetails: "Detalles de acciones",
       circuitBreaker:
         "Bucle pausado: el contenido externo intentó instruir a la IA repetidamente.",
       reviewRuns: "Revisar ejecuciones",
@@ -3459,6 +3460,10 @@ export default {
       "Esta página contenía instrucciones dirigidas a la IA. Fueron ignoradas.",
     highTaintBanner:
       "Se cargó contenido externo en este chat. Las acciones pedirán confirmación.",
+    progress: {
+      fetching: "Obteniendo la página…",
+      extracting: "Extrayendo de forma segura…",
+    },
     approval: {
       reason: "Propuesto tras leer {count} fuente(s) externa(s): {hosts}",
       untrustedArg: "De contenido externo",

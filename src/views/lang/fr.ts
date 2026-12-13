@@ -2857,6 +2857,7 @@ export default {
       },
       safetySummary:
         "Résumé de sécurité : {sources} sources lues, {warnings} avertissements, {executed} actions exécutées, {blocked} bloquées",
+      safetyDetails: "Détails des actions",
       circuitBreaker:
         "Boucle en pause : le contenu externe a tenté d'instruire l'IA à plusieurs reprises.",
       reviewRuns: "Examiner les exécutions",
@@ -3438,6 +3439,10 @@ export default {
       "Cette page contenait des instructions destinées à l'IA. Elles ont été ignorées.",
     highTaintBanner:
       "Du contenu externe a été chargé dans cette conversation. Les actions demanderont une confirmation.",
+    progress: {
+      fetching: "Chargement de la page…",
+      extracting: "Extraction sécurisée…",
+    },
     approval: {
       reason: "Proposé après la lecture de {count} source(s) externe(s) : {hosts}",
       untrustedArg: "Issu d'un contenu externe",

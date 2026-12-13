@@ -440,6 +440,33 @@
         </v-btn>
       </v-alert>
 
+      <!-- U17: conversation-level high-taint notice (dismissible, derived
+           from persisted envelopes so restarts show it too). -->
+      <v-alert
+        v-if="showHighTaintNotice"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="mb-2"
+        data-testid="untrusted-high-taint-notice"
+      >
+        <span>{{
+          t("untrustedContent.highTaintBanner") ||
+          "External content was loaded into this chat. Actions will ask for confirmation."
+        }}</span>
+        <v-btn
+          icon="mdi-close"
+          size="x-small"
+          variant="text"
+          class="ml-2"
+          data-testid="untrusted-high-taint-dismiss"
+          :aria-label="
+            t('aiChatV2.scheduledLoop.close') || 'Close'
+          "
+          @click="dismissHighTaintNotice"
+        />
+      </v-alert>
+
       <v-dialog v-model="showWorkspaceMemory" max-width="760">
         <v-card>
           <v-card-title class="d-flex align-center">
@@ -884,6 +911,7 @@ import MCPToolManager from "../aiChat/MCPToolManager.vue";
 import AgentTaskListDialog from "./AgentTaskListDialog.vue";
 import ScheduledLoopToolApprovalDialog from "./ScheduledLoopToolApprovalDialog.vue";
 import ScheduledLoopRunReviewDialog from "./ScheduledLoopRunReviewDialog.vue";
+import { hasHighTaintConversation } from "./highTaintConversation";
 import { fetchScheduledLoopRunReviews } from "./scheduledLoopRunReview";
 import { UNTRUSTED_CIRCUIT_BREAKER_REASON } from "@/service/untrustedContent/ScheduledSafetyCircuitBreaker";
 import GeneratedImageChooserDialog from "./GeneratedImageChooserDialog.vue";
@@ -3800,6 +3828,20 @@ const isCircuitBreakerPaused = computed<boolean>(
     activeScheduledLoop.value?.status === "paused" &&
     activeScheduledLoop.value?.reason === UNTRUSTED_CIRCUIT_BREAKER_REASON
 );
+/**
+ * U17: conversation-level high-taint notice. Derived from persisted
+ * envelopes (works after restart); dismissible per conversation.
+ */
+const dismissedHighTaintConversationId = ref<string | null>(null);
+const showHighTaintNotice = computed<boolean>(
+  () =>
+    activeConversationId.value !== null &&
+    dismissedHighTaintConversationId.value !== activeConversationId.value &&
+    hasHighTaintConversation(messages.value)
+);
+function dismissHighTaintNotice(): void {
+  dismissedHighTaintConversationId.value = activeConversationId.value;
+}
 const showScheduledLoopRunReview = ref(false);
 const scheduledLoopRuns = ref<ScheduledLoopRunReviewItem[]>([]);
 const scheduledLoopRunsLoading = ref(false);

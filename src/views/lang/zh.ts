@@ -2738,6 +2738,7 @@ export default {
       },
       safetySummary:
         "安全摘要：读取 {sources} 个来源，{warnings} 次警告，执行 {executed} 个操作，{blocked} 个被阻止",
+      safetyDetails: "操作详情",
       circuitBreaker:
         "循环已暂停：外部内容多次试图指示 AI。",
       reviewRuns: "查看运行记录",
@@ -3273,6 +3274,10 @@ export default {
     viewRaw: "查看页面内容",
     injectionBadge: "该页面包含针对 AI 的指令，已被忽略。",
     highTaintBanner: "外部内容已载入此对话，相关操作将请求确认。",
+    progress: {
+      fetching: "正在获取页面…",
+      extracting: "正在安全提取…",
+    },
     approval: {
       reason: "在读取 {count} 个外部来源后发起：{hosts}",
       untrustedArg: "来自外部内容",

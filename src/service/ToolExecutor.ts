@@ -14,6 +14,8 @@ import {
 } from "@/service/untrustedContent/UntrustedContentEnvelope";
 import { captureViewerOnlyRaw } from "@/service/untrustedContent/ViewerOnlyCapture";
 import { resolveContactsRouting } from "@/service/untrustedContent/DeterministicContactExtractor";
+import { resolveReaderProgressText } from "@/service/untrustedContent/ReaderProgressText";
+import { SystemSettingController } from "@/controller/SystemSettingController";
 import { getSharedLightweightCompletionService } from "@/service/AIChatLightweightCompletionFactory";
 import { WebsiteContentScrapeService } from "@/service/WebsiteContentScrapeService";
 import { SearchTaskStatus } from "@/model/SearchTask.model";
@@ -1423,9 +1425,23 @@ export class ToolExecutor {
     context?: ModuleExecutionContext;
   }): Promise<Record<string, unknown>> {
     const context = input.context;
-    const emit = (phase: "fetching" | "extracting", message: string): void => {
+    // U17: progress is emitted ONCE per phase (reader owns the emits; the
+    // executor only localizes by phase). Locale resolves once per call.
+    let progressLocale = "en";
+    try {
+      const settings = new SystemSettingController();
+      await settings.ensureConnection();
+      progressLocale = await settings.getLanguagePreference();
+    } catch {
+      // Fall back to English progress labels.
+    }
+    const emit = (phase: "fetching" | "extracting", _message?: string): void => {
       try {
-        context?.emitProgress?.({ phase, message, progress: null });
+        context?.emitProgress?.({
+          phase,
+          message: resolveReaderProgressText(progressLocale, phase),
+          progress: null,
+        });
       } catch {
         // progress must never fail the tool
       }
@@ -1519,7 +1535,6 @@ export class ToolExecutor {
     // U11: explicit contacts mode AND extract mode with a contact-only
     // purpose (§7.1 regex) both take the deterministic no-model path.
     if (resolveContactsRouting(input.mode, purpose) === "contacts") {
-      emit("fetching", "Fetching page…");
       // §7.1 backward-compat: contact-intent purposes route deterministically.
       const reader = getSharedUntrustedWebReader();
       const outcome = await reader.extractContacts({
@@ -1560,7 +1575,6 @@ export class ToolExecutor {
 
     // Extract mode (default). `purpose` resolved above (§7.1 defaulting).
 
-    emit("fetching", "Fetching page…");
     const reader = getSharedUntrustedWebReader();
     const outcome = await reader.extract({
       url: input.url,

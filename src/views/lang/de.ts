@@ -2864,6 +2864,7 @@ export default {
       },
       safetySummary:
         "Sicherheitszusammenfassung: {sources} Quellen gelesen, {warnings} Warnungen, {executed} Aktionen ausgeführt, {blocked} blockiert",
+      safetyDetails: "Aktionsdetails",
       circuitBreaker:
         "Schleife pausiert: Externer Inhalt hat wiederholt versucht, die KI zu instruieren.",
       reviewRuns: "Läufe prüfen",
@@ -3450,6 +3451,10 @@ export default {
       "Diese Seite enthielt Anweisungen an die KI. Diese wurden ignoriert.",
     highTaintBanner:
       "Externaler Inhalt wurde in diesen Chat geladen. Aktionen erfordern eine Bestätigung.",
+    progress: {
+      fetching: "Seite wird geladen…",
+      extracting: "Sicheres Extrahieren…",
+    },
     approval: {
       reason:
         "Vorgeschlagen nach dem Lesen von {count} externen Quelle(n): {hosts}",

@@ -2825,6 +2825,7 @@ export default {
       },
       safetySummary:
         "安全サマリー: {sources} 件のソースを読み取り、{warnings} 件の警告、{executed} 件のアクションを実行、{blocked} 件をブロック",
+      safetyDetails: "アクションの詳細",
       circuitBreaker:
         "ループを一時停止しました：外部コンテンツが繰り返し AI に指示しようとしました。",
       reviewRuns: "実行履歴を確認",
@@ -3381,6 +3382,10 @@ export default {
       "このページには AI を狙った指示が含まれていました。無視されました。",
     highTaintBanner:
       "外部コンテンツがこのチャットに読み込まれました。アクションには確認が求められます。",
+    progress: {
+      fetching: "ページを取得中…",
+      extracting: "安全に抽出中…",
+    },
     approval: {
       reason: "{count} 件の外部ソースを読んだ後に提案されました: {hosts}",
       untrustedArg: "外部コンテンツ由来",
