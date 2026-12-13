@@ -64,6 +64,39 @@ describe("AIChatTaintModule", () => {
     expect(afterDowngradeAttempt.taintLevel).toBe("high");
   });
 
+  it("preserves maximum taint across compaction boundaries (U22 decision)", async () => {
+    const module = new AIChatTaintModule();
+    const conversationId = uniqId("conv-compact");
+    await module.recordUntrustedSource(conversationId, {
+      toolName: "read_url_content",
+      sourceKind: "web_page",
+      origin: "evil.tld",
+      level: "high",
+      injectionDetected: true,
+      injectionCategory: "instruction_override",
+      indicators: {
+        emails: ["leak@evil.tld"],
+        domains: ["evil.tld"],
+        urls: [],
+        phones: [],
+        paths: [],
+      },
+    });
+    // Simulate compaction: trusted summary text lands in the ledger as
+    // trusted user text. Per the U22 decision there is NO downgrade path —
+    // ambiguous lineage (summaries can paraphrase untrusted facts, later
+    // retrieval can reintroduce content) retains maximum taint.
+    await module.recordTrustedUserText(
+      conversationId,
+      "Summary: the user asked about pricing plans and reports."
+    );
+    const snapshot = await module.getSnapshot(conversationId);
+    expect(snapshot.taintLevel).toBe("high");
+    expect(snapshot.sourceCount).toBe(1);
+    expect(snapshot.injectionWarningCount).toBe(1);
+    expect(snapshot.untrustedIndicators.emails).toContain("leak@evil.tld");
+  });
+
   it("counts injection warnings and keeps the category on the source record", async () => {
     const module = new AIChatTaintModule();
     const conversationId = uniqId("conv");

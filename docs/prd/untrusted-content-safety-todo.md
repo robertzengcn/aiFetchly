@@ -142,7 +142,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** each source produces validated model-bound output with provenance and warnings, and knowledge import persists and propagates the import-time flag. Keep the existing managed-browser availability rules.
 
-### [ ] Phase 3 · U22 — Decide whether to downgrade taint after compaction
+### [x] Phase 3 · U22 — Decide whether to downgrade taint after compaction
 
 **PRD §4 and §10, design §15.3 item 12.** The ledger preserves maximum taint. The design calls downgrade optional and the active-context provenance needed to support it is absent. [Ledger :228–244](../../src/modules/AIChatTaintModule.ts)
 

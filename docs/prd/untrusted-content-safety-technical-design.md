@@ -1133,6 +1133,19 @@ Emit structured JSON log lines via `Logger`:
 > Electron level by `test/e2e/specs/artifactNetworkIsolation.spec.ts`.
 > Any future network mode requires scoped, explicit per-artifact user
 > consent and a relaxed CSP limited to the consented origins.
+>
+> **Phase-3 decision (U22, 2026-12-13):** taint downgrade after
+> compaction is NOT enabled. The ledger preserves maximum taint for the
+> conversation's lifetime. Rationale: there is currently no reliable
+> active-context provenance — compaction summaries can paraphrase
+> untrusted facts without envelopes, later retrieval
+> (`tool_result_read`, knowledge search) can reintroduce tainted
+> content, and indicator sets are conversation-scoped by design (§8).
+> Downgrading on summary boundaries alone would silently re-trust
+> values whose lineage is ambiguous. Revisit only with
+> provenance-tracked compaction (per-fact source attribution surviving
+> summarization) plus restart/retrieval coverage; until then ambiguous
+> lineage always retains the existing taint.
 
 Follow AGENTS.md auto-commit rules (each logical unit builds, passes type-check + tests, and is committed atomically):
 
