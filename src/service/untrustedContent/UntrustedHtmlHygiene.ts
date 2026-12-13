@@ -129,23 +129,60 @@ export function sanitizeImageAltTitle(value: string): string {
 }
 
 /**
- * Returns a self-contained DOM-pruning function suitable for
- * `page.evaluate(fn)`. It marks matched elements `data-aif-hidden="1"` and
- * removes them, returning the removal count. It references no outer-scope
- * values so Puppeteer can serialize it.
+ * Returns a fully self-contained DOM-pruning function suitable for
+ * `page.evaluate(fn)`: Puppeteer serializes ONLY the function body, so every
+ * helper must live inside it (U01 — a module-scope helper reference throws
+ * `ReferenceError` inside Chromium and aborts every scrape). Page-supplied
+ * `data-aif-hidden` markers are ignored as a skip signal so a page cannot
+ * suppress the checks; the attribute is only ever written by this pass.
  */
 export function buildVisibilityPruneScriptSource(): () => number {
   return function pruneHiddenElementsInDom(): number {
+    const parseCssColorInPage = function (
+      value: string
+    ): { r: number; g: number; b: number; a: number } | null {
+      const match = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)/.exec(
+        value
+      );
+      if (!match) return null;
+      return {
+        r: Number(match[1]),
+        g: Number(match[2]),
+        b: Number(match[3]),
+        a: match[4] !== undefined ? Number(match[4]) : 1,
+      };
+    };
+    const nearestOpaqueAncestorColor = function (
+      el: HTMLElement
+    ): { r: number; g: number; b: number; a: number } | null {
+      let node: HTMLElement | null = el;
+      while ((node = node.parentElement)) {
+        const bg = parseCssColorInPage(
+          window.getComputedStyle(node).backgroundColor
+        );
+        if (bg && bg.a >= 0.8) return bg;
+      }
+      return null;
+    };
+    const colorDistanceInPage = function (
+      a: { r: number; g: number; b: number },
+      b: { r: number; g: number; b: number }
+    ): number {
+      return Math.sqrt(
+        (a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2
+      );
+    };
     const skipTags = new Set(["HTML", "BODY", "HEAD", "BR", "WBR"]);
+    const viewportWidth =
+      document.documentElement.clientWidth || window.innerWidth || 0;
+    const viewportHeight =
+      document.documentElement.clientHeight || window.innerHeight || 0;
     let removed = 0;
     const elements = Array.from(
-      document.querySelectorAll<HTMLElement>("*"),
+      document.querySelectorAll<HTMLElement>("*")
     );
     for (const el of elements) {
       if (!el.isConnected || skipTags.has(el.tagName)) {
-        continue;
-      }
-      if (el.hasAttribute("data-aif-hidden")) {
         continue;
       }
       const style = window.getComputedStyle(el);
@@ -173,21 +210,32 @@ export function buildVisibilityPruneScriptSource(): () => number {
       const isContents = style.display === "contents";
       if (!prune && !isContents) {
         if (rect.width === 0 && rect.height === 0) prune = true;
-        if (
-          !prune &&
-          (style.position === "absolute" || style.position === "fixed") &&
-          (rect.right < -2 || rect.bottom < -2)
-        ) {
-          prune = true;
+        if (!prune && (style.position === "absolute" || style.position === "fixed")) {
+          // Off-screen in any direction (left/top negative, or beyond the
+          // viewport without being scrollable content).
+          if (
+            rect.right < -2 ||
+            rect.bottom < -2 ||
+            rect.left < -2 ||
+            rect.top < -2 ||
+            (viewportWidth > 0 && rect.left > viewportWidth + 2) ||
+            (viewportHeight > 0 && rect.top > viewportHeight + 2)
+          ) {
+            prune = true;
+          }
         }
         if (!prune) {
           const clipPath = style.clipPath || "";
           const clip = style.clip || "";
           const clipPathCollapsed =
             clipPath.includes("inset(100%") ||
-            /rect\(0px,\s*0px,\s*0px,\s*0px\)/.test(clipPath);
+            /rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)/.test(
+              clipPath
+            );
           const legacyClipCollapsed =
-            /rect\(0px,\s*0px,\s*0px,\s*0px\)/i.test(clip) &&
+            /rect\(\s*0(?:px)?\s*,?\s*0(?:px)?\s*,?\s*0(?:px)?\s*,?\s*0(?:px)?\s*\)/i.test(
+              clip
+            ) &&
             style.overflow === "hidden" &&
             rect.width <= 2 &&
             rect.height <= 2;
@@ -202,7 +250,13 @@ export function buildVisibilityPruneScriptSource(): () => number {
           if (!bg || bg.a < 0.8) {
             bg = nearestOpaqueAncestorColor(el);
           }
-          if (fg && bg && fg.a >= 0.8 && bg.a >= 0.8 && colorDistanceInPage(fg, bg) < 12) {
+          if (
+            fg &&
+            bg &&
+            fg.a >= 0.8 &&
+            bg.a >= 0.8 &&
+            colorDistanceInPage(fg, bg) < 12
+          ) {
             prune = true;
           }
         }
@@ -215,33 +269,4 @@ export function buildVisibilityPruneScriptSource(): () => number {
     }
     return removed;
   };
-}
-
-function parseCssColorInPage(value: string): { r: number; g: number; b: number; a: number } | null {
-  const match = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)/.exec(
-    value,
-  );
-  if (!match) return null;
-  return {
-    r: Number(match[1]),
-    g: Number(match[2]),
-    b: Number(match[3]),
-    a: match[4] !== undefined ? Number(match[4]) : 1,
-  };
-}
-
-function nearestOpaqueAncestorColor(el: HTMLElement): { r: number; g: number; b: number; a: number } | null {
-  let node: HTMLElement | null = el;
-  while ((node = node.parentElement)) {
-    const bg = parseCssColorInPage(window.getComputedStyle(node).backgroundColor);
-    if (bg && bg.a >= 0.8) return bg;
-  }
-  return null;
-}
-
-function colorDistanceInPage(
-  a: { r: number; g: number; b: number },
-  b: { r: number; g: number; b: number },
-): number {
-  return Math.sqrt((a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2);
 }
