@@ -84,10 +84,51 @@ const RAW_TEXT_FIELDS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   knowledge_library_search: ["content"],
 };
 
+/** Field names recognized as raw-text carriers inside nested payloads (U05). */
+const RAW_TEXT_FIELD_NAMES = new Set([
+  "body",
+  "content",
+  "text",
+  "summary",
+  "snippet",
+  "description",
+  "reasoning",
+]);
+
+/**
+ * U05: recursively wraps raw-text fields inside nested result collections
+ * (arrays of message objects etc.) so no untrusted raw payload reaches the
+ * model outside a nonce-delimited block.
+ */
+function wrapNestedRawText(
+  value: unknown,
+  kind: UntrustedSourceKind,
+  origin: string
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => wrapNestedRawText(item, kind, origin));
+  }
+  if (value && typeof value === "object") {
+    const record = { ...(value as Record<string, unknown>) };
+    for (const [key, item] of Object.entries(record)) {
+      if (typeof item === "string" && item.length > 0 && RAW_TEXT_FIELD_NAMES.has(key)) {
+        record[key] = wrapUntrustedText(kind, origin, item).wrapped;
+      } else if (item && typeof item === "object") {
+        record[key] = wrapNestedRawText(item, kind, origin);
+      }
+    }
+    return record;
+  }
+  return value;
+}
+
 /**
  * UCS-10: adds the shared envelope metadata to a successful untrusted-source
  * tool result and nonce-wraps its known raw-text fields. Results that already
  * carry an envelope (e.g. the quarantined reader) pass through untouched.
+ * U05: nested collections (email lists, per-URL analyses, search result
+ * records) get their raw-text item fields wrapped recursively, and bare
+ * MCP string results are wrapped as a whole.
  */
 export function decorateUntrustedToolResult(
   toolName: string,
@@ -123,6 +164,25 @@ export function decorateUntrustedToolResult(
     if (typeof value === "string" && value.length > 0) {
       decorated[field] = wrapUntrustedText(kind, origin, value).wrapped;
     }
+  }
+  // U05: nested collection fields carry raw text in item objects.
+  for (const [key, value] of Object.entries(decorated)) {
+    if (key === "envelope") continue;
+    if (Array.isArray(value)) {
+      decorated[key] = wrapNestedRawText(value, kind, origin);
+    } else if (value && typeof value === "object" && key !== "envelope") {
+      // Only recurse into containers the taxonomy marks as carrying free
+      // text (results / nested records), not metadata blocks.
+      decorated[key] = wrapNestedRawText(value, kind, origin);
+    }
+  }
+  // U05: MCP results can be bare strings.
+  if (
+    toolName.startsWith("mcp_") &&
+    typeof decorated.result === "string" &&
+    decorated.result.length > 0
+  ) {
+    decorated.result = wrapUntrustedText(kind, origin, decorated.result).wrapped;
   }
   return decorated;
 }

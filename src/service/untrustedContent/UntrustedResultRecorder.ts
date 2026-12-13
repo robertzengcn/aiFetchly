@@ -17,6 +17,7 @@ import {
 import { AIChatTaintModule, extractIndicatorsFromText } from "@/modules/AIChatTaintModule";
 import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import type { ToolExecutionResult } from "@/api/aiChatApi";
+import { ToolResultModule } from "@/modules/ToolResultModule";
 
 export async function recordUntrustedToolResult(
   toolName: string,
@@ -53,9 +54,16 @@ export async function recordUntrustedToolResult(
   if (!isUntrustedSourceTool(toolName)) {
     return;
   }
-  const payload = result.result as Record<string, unknown> | undefined;
+  let payload = result.result as Record<string, unknown> | undefined;
   if (!payload || typeof payload !== "object") {
-    return;
+    // U05: primitive/string results get classified and wrapped as a whole.
+    const raw = result.result as unknown;
+    if (typeof raw === "string" && raw.length > 0) {
+      payload = { result: raw };
+      result.result = payload;
+    } else {
+      return;
+    }
   }
   try {
     const decorated = decorateUntrustedToolResult(toolName, payload, args);
@@ -63,9 +71,18 @@ export async function recordUntrustedToolResult(
       result.result = decorated;
     }
     const envelope = isEnvelopeMeta(decorated.envelope) ? decorated.envelope : undefined;
-    const level = envelope?.taint_level ?? resolveDefaultTaintForTool(toolName, args);
+    // U05: retrieval tools inherit the ORIGINATING tool's taint level
+    // instead of a blanket high classification.
+    const lineage = await resolveRetrievalLineage(toolName, args);
+    const level =
+      lineage?.level ??
+      envelope?.taint_level ??
+      resolveDefaultTaintForTool(toolName, args);
     const origin =
-      envelope?.source_origin ?? resolveUntrustedSourceOrigin(decorated) ?? "external";
+      lineage?.origin ??
+      envelope?.source_origin ??
+      resolveUntrustedSourceOrigin(decorated) ??
+      "external";
     const indicators = extractIndicatorsFromText(JSON.stringify(decorated));
     const module = new AIChatTaintModule();
     await module.recordUntrustedSource(conversationId, {
@@ -122,6 +139,48 @@ export function getInjectionSignalFromResult(
 function resolveSourceKind(toolName: string): UntrustedSourceKind {
   return UNTRUSTED_SOURCE_KIND_BY_TOOL[toolName] ??
     (toolName.startsWith("mcp_") ? "mcp_tool" : "web_page");
+}
+
+/**
+ * U05: `tool_result_read`/`tool_result_search` inherit the taint level and
+ * origin from the ORIGINATING tool that produced the stored output (looked
+ * up by output id), instead of a blanket high classification. Free-text
+ * fields in otherwise "low" contact/maps results escalate to high.
+ */
+async function resolveRetrievalLineage(
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{ level: "low" | "high"; origin: string } | null> {
+  if (toolName !== "tool_result_read" && toolName !== "tool_result_search") {
+    return null;
+  }
+  const outputId = typeof args.output_id === "string" ? args.output_id : "";
+  if (!outputId.startsWith("out_")) {
+    return null;
+  }
+  try {
+    const row = await new ToolResultModule().authorizeAccess({
+      outputId,
+      profileId: "default",
+      conversationId: "",
+    });
+    if (!row.ok) return null;
+    const originTool = row.output.toolName ?? "";
+    let level = resolveDefaultTaintForTool(originTool);
+    // §9.1: contact/maps results are low for structured fields but HIGH
+    // when they carry unvalidated free text (summaries/reasoning).
+    if (
+      level === "low" &&
+      (originTool === "extract_contact_info" ||
+        originTool === "search_maps_businesses" ||
+        originTool === "extract_emails_from_urls")
+    ) {
+      level = "high";
+    }
+    return { level, origin: "external" };
+  } catch {
+    return null;
+  }
 }
 
 function resolveUntrustedSourceOrigin(payload: Record<string, unknown>): string | null {

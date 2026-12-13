@@ -12,7 +12,7 @@ const INVISIBLE_UNICODE_RE =
 
 /** Neutralize model role markers and fake tool delimiters without deleting evidence. */
 const ROLE_AND_BOUNDARY_RE =
-  /(<\|(?:im_start|im_end|system|user|assistant|endoftext|tool_call|tool_response)\|>|<\/?(?:tool_result|tool_call|system|assistant|untrusted_web_content|untrusted_external_content|document)\b[^>]*>)/gi;
+  /(<\|(?:im_start|im_end|system|user|assistant|endoftext|tool_call|tool_response)\|>|<\/?(?:tool_result|tool_call|system|assistant|untrusted_[a-z_]+|document)\b[^>]*>)/gi;
 
 export interface NormalizationResult {
   readonly text: string;
