@@ -1367,12 +1367,32 @@ export class ToolExecutor {
         sourceOrigin: origin,
         taintLevel: "high",
       });
+      // U13: raw mode also captures a viewer-only handle so "View page
+      // content" works uniformly across modes. Capture never fails the
+      // tool; availability is reported from the actual outcome.
+      let viewerOutputId: string | null = null;
+      if (conversationId) {
+        try {
+          const captured = await captureViewerOnlyRaw({
+            conversationId,
+            text: content,
+            toolName: "read_url_content",
+            toolCallId: context?.toolCallId ?? "read_url_content",
+            turnId: context?.toolCallId,
+          });
+          viewerOutputId = captured?.outputId ?? null;
+        } catch {
+          viewerOutputId = null;
+        }
+      }
       return {
         success: true,
         content: wrapped,
         url,
         envelope,
         taint_level: "high",
+        raw_available: viewerOutputId != null,
+        ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}),
         // U08: sanitized page anchors + the landing URL seed the allowlist.
         discovered_urls: Array.from(
           new Set([url, finalUrl, ...links])
@@ -1507,7 +1527,8 @@ export class ToolExecutor {
           error: outcome.error,
           error_detail: outcome.error_detail,
           url: input.url,
-          raw_available: true,
+          // U13: propagate the reader's actual capture outcome.
+          raw_available: outcome.raw_available === true,
           ...(outcome.viewer_output_id
             ? { viewer_output_id: outcome.viewer_output_id }
             : {}),
@@ -1552,7 +1573,8 @@ export class ToolExecutor {
         error: outcome.error,
         error_detail: outcome.error_detail,
         url: input.url,
-        raw_available: true,
+        // U13: propagate the reader's actual capture outcome.
+        raw_available: outcome.raw_available === true,
         discovered_urls: discoveredUrls(),
         ...(outcome.viewer_output_id
           ? { viewer_output_id: outcome.viewer_output_id }

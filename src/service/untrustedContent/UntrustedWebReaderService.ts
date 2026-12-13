@@ -5,7 +5,8 @@
  * receives the schema-validated, code-grounded extraction — never raw page
  * text. Chunking merges strictly in TypeScript (never a second LLM call).
  * Fail-closed: on any extraction failure the caller gets
- * `{ success: false, error: "extraction_failed", raw_available: true }`.
+ * `{ success: false, error: "extraction_failed", raw_available: <actual> }`
+ * where raw_available is true only when a viewer-only capture succeeded.
  */
 import { createHash, randomBytes } from "crypto";
 import type {
@@ -77,7 +78,12 @@ export interface ReaderFailure {
   readonly error: "extraction_failed";
   readonly error_detail: string;
   readonly url: string;
-  readonly raw_available: true;
+  /**
+   * U13: true ONLY when a viewer-only capture actually succeeded (scrape
+   * completed AND storage returned an id). A failed scrape or a failed
+   * capture reports false — never advertised speculatively.
+   */
+  readonly raw_available: boolean;
   readonly viewer_output_id?: string;
 }
 
@@ -288,12 +294,15 @@ export class UntrustedWebReaderService {
         error: "extraction_failed",
         error_detail: snapshot.error,
         url: input.url,
-        raw_available: true,
+        // U13: no scrape succeeded, so no raw page exists to view.
+        raw_available: false,
       };
     }
-    const viewerOutputId = input.captureViewerOnly
-      ? await input.captureViewerOnly(snapshot.value.markdown).catch(() => null)
-      : null;
+    const viewerOutputId = await this.captureViewer(
+      input.captureViewerOnly,
+      input.url,
+      snapshot.value.markdown
+    );
     const contacts = this.contactExtractor.extract({
       markdown: snapshot.value.markdown,
       title: snapshot.value.title,
@@ -321,9 +330,11 @@ export class UntrustedWebReaderService {
       return this.failClosed(input.url, snapshot.error);
     }
     const page = snapshot.value;
-    const viewerOutputId = input.captureViewerOnly
-      ? await input.captureViewerOnly(page.markdown).catch(() => null)
-      : undefined;
+    const viewerOutputId = await this.captureViewer(
+      input.captureViewerOnly,
+      input.url,
+      page.markdown
+    );
 
     // Extraction cache (UCS-23): key = url | content hash | purpose hash.
     const contentHash = createHash("sha256").update(page.markdown).digest("hex");
@@ -353,7 +364,12 @@ export class UntrustedWebReaderService {
     });
 
     if (!attempt.outcome.success) {
-      return { ...attempt.outcome, ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}) };
+      // U13: raw availability reflects the ACTUAL capture outcome.
+      return {
+        ...attempt.outcome,
+        raw_available: viewerOutputId != null,
+        ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}),
+      };
     }
     const outcome: ReaderExtractionSuccess = {
       ...attempt.outcome,
@@ -747,14 +763,45 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
     );
   }
 
-  private failClosed(url: string, detail: string): ReaderFailure {
+  private failClosed(
+    url: string,
+    detail: string,
+    opts?: { viewerCaptured?: boolean }
+  ): ReaderFailure {
     return {
       success: false,
       error: "extraction_failed",
       error_detail: detail,
       url,
-      raw_available: true,
+      raw_available: opts?.viewerCaptured === true,
     };
+  }
+
+  /** Capture viewer-only raw text; failures are logged (counts/hosts only) and yield null. */
+  private async captureViewer(
+    capture: ((text: string) => Promise<string | null>) | undefined,
+    url: string,
+    markdown: string
+  ): Promise<string | null> {
+    if (!capture) return null;
+    try {
+      return await capture(markdown);
+    } catch (error) {
+      let urlHost = "";
+      try {
+        urlHost = new URL(url).hostname;
+      } catch {
+        urlHost = "";
+      }
+      log.warn(
+        `[untrusted-reader] ${JSON.stringify({
+          event: "viewer_capture_failed",
+          urlHost,
+          reason: error instanceof Error ? error.name : "unknown",
+        })}`
+      );
+      return null;
+    }
   }
 }
 

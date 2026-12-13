@@ -86,7 +86,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** one extraction serves a typical headed page. Long pages use at most three truly token-bounded chunks. The documented single schema repair uses the invalid response and schema feedback without re-sending the page or reopening fallback. Merge by confidence and deduplicate as designed. Show ten-minute reuse through real tool calls, with conversation-scoped viewer references and request-shape tests for disabled, direct normal, hosted small, cooldown, and fallback routes.
 
-### [ ] P2 · U13 — Make raw viewer availability accurate
+### [x] P2 · U13 — Make raw viewer availability accurate
 
 **UCS-06, UCS-08.** Viewer-only storage and model read/search rejection exist. The direct raw route omits a viewer capture ID. Other paths swallow capture failures, and an extraction failure can advertise `raw_available: true` with no successful scrape or resulting viewer handle. [Executor :1344–1380, :1416–1433](../../src/service/ToolExecutor.ts) · [Reader :255–298, :630–637](../../src/service/untrustedContent/UntrustedWebReaderService.ts) · [Retrieval :296, :425](../../src/service/toolResult/ToolResultRetrievalService.ts)
 

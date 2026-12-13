@@ -144,7 +144,8 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
     expect(outcome.success).toBe(false);
     if (!outcome.success) {
       expect(outcome.error).toBe("extraction_failed");
-      expect(outcome.raw_available).toBe(true);
+      // U13: no viewer capture was configured, so raw is NOT available.
+      expect(outcome.raw_available).toBe(false);
     }
   });
 
@@ -489,5 +490,106 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
     expect(second.success).toBe(true);
     expect(scrapeProvider).toHaveBeenCalledTimes(1);
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports raw_available false when the scrape itself fails (U13)", async () => {
+    const complete = vi.fn<CompleteFn>();
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => {
+        throw new Error("network down");
+      },
+      captureViewerOnly: async () => "out_should-not-be-used",
+    });
+    expect(outcome.success).toBe(false);
+    if (!outcome.success) {
+      expect(outcome.raw_available).toBe(false);
+      expect(outcome.viewer_output_id).toBeUndefined();
+    }
+    const contacts = await service.extractContacts({
+      url: "https://acme-corp.io/",
+      scrapeProvider: async () => {
+        throw new Error("network down");
+      },
+    });
+    expect(contacts.success).toBe(false);
+    if (!contacts.success) {
+      expect(contacts.raw_available).toBe(false);
+    }
+  });
+
+  it("reports raw_available true with viewer id when capture succeeded but extraction failed (U13)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockRejectedValue(new Error("provider down"));
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+      captureViewerOnly: async () => "out_abc123",
+    });
+    expect(outcome.success).toBe(false);
+    if (!outcome.success) {
+      expect(outcome.raw_available).toBe(true);
+      expect(outcome.viewer_output_id).toBe("out_abc123");
+    }
+  });
+
+  it("reports raw_available false when capture returns null or throws (U13)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockRejectedValue(new Error("provider down"));
+    const service = makeService(complete);
+    const nullCapture = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+      captureViewerOnly: async () => null,
+    });
+    expect(nullCapture.success).toBe(false);
+    if (!nullCapture.success) {
+      expect(nullCapture.raw_available).toBe(false);
+      expect(nullCapture.viewer_output_id).toBeUndefined();
+    }
+
+    const throwingService = makeService(complete);
+    const throwingCapture = await throwingService.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+      captureViewerOnly: async () => {
+        throw new Error("storage full");
+      },
+    });
+    expect(throwingCapture.success).toBe(false);
+    if (!throwingCapture.success) {
+      expect(throwingCapture.raw_available).toBe(false);
+      expect(throwingCapture.viewer_output_id).toBeUndefined();
+    }
+  });
+
+  it("propagates viewer_output_id on successful extraction (U13)", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+      captureViewerOnly: async () => "out_ok999",
+    });
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.viewer_output_id).toBe("out_ok999");
+    }
   });
 });
