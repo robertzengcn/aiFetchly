@@ -1,5 +1,6 @@
 import { BaseModule } from "@/modules/baseModule";
 import { AIChatTaintLedgerModel } from "@/model/AIChatTaintLedger.model";
+import { AIChatMessageModel } from "@/model/AIChatMessage.model";
 import type { AIChatTaintLedgerEntity } from "@/entity/AIChatTaintLedger.entity";
 import type {
   ConversationTaintLevel,
@@ -10,7 +11,10 @@ import type {
   TaintSourceRecord,
   UntrustedSourceKind,
 } from "@/entityTypes/untrustedContentTypes";
-import { emptyTaintIndicators } from "@/entityTypes/untrustedContentTypes";
+import {
+  INJECTION_CATEGORIES,
+  emptyTaintIndicators,
+} from "@/entityTypes/untrustedContentTypes";
 import { log } from "@/modules/Logger";
 
 /**
@@ -100,6 +104,232 @@ function dedupeAppend(bucket: string[], incoming: readonly string[], cap: number
     merged.push(normalized);
   }
   return merged.length > cap ? merged.slice(merged.length - cap) : merged;
+}
+
+/** Minimal message shape for ledger rebuilds (U14). */
+export interface LedgerRebuildMessage {
+  readonly content: string;
+  readonly metadata?: unknown;
+}
+
+const SOURCE_KINDS: ReadonlySet<string> = new Set([
+  "web_page",
+  "web_extract",
+  "web_contacts",
+  "search_results",
+  "email_message",
+  "attachment",
+  "knowledge_document",
+  "browser_observation",
+  "mcp_tool",
+]);
+
+interface EnvelopeFacts {
+  readonly toolName: string;
+  readonly sourceKind: UntrustedSourceKind;
+  readonly origin: string;
+  readonly level: "low" | "high";
+  readonly injectionDetected: boolean;
+  readonly injectionCategory?: InjectionCategory;
+}
+
+/** Extract untrusted-envelope facts from one persisted message, or null. */
+function envelopeFactsFromMessage(
+  message: LedgerRebuildMessage
+): EnvelopeFacts | null {
+  let metadata: unknown = message.metadata;
+  if (typeof metadata === "string") {
+    try {
+      metadata = JSON.parse(metadata) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (!metadata || typeof metadata !== "object") return null;
+  const record = metadata as Record<string, unknown>;
+  const envelope = record.envelope as Record<string, unknown> | undefined;
+  if (!envelope || envelope.content_trust !== "untrusted_external") {
+    return null;
+  }
+  const sourceKindRaw = envelope.source_kind;
+  const sourceKind: UntrustedSourceKind =
+    typeof sourceKindRaw === "string" && SOURCE_KINDS.has(sourceKindRaw)
+      ? (sourceKindRaw as UntrustedSourceKind)
+      : "web_page";
+  const originRaw = envelope.source_origin;
+  const origin =
+    typeof originRaw === "string" && originRaw.trim().length > 0
+      ? originRaw.slice(0, 200)
+      : "external";
+  const injectionDetected = envelope.injection_detected === true;
+  const level: "low" | "high" =
+    envelope.taint_level === "high" || injectionDetected ? "high" : "low";
+  const categoryRaw = envelope.injection_category;
+  const injectionCategory = (
+    INJECTION_CATEGORIES as readonly string[]
+  ).includes(categoryRaw as string)
+    ? (categoryRaw as InjectionCategory)
+    : undefined;
+  const toolNameRaw = record.toolName;
+  return {
+    toolName:
+      typeof toolNameRaw === "string" && toolNameRaw.length > 0
+        ? toolNameRaw
+        : "unknown_tool",
+    sourceKind,
+    origin,
+    level,
+    injectionDetected,
+    injectionCategory:
+      injectionCategory && injectionCategory !== "none"
+        ? injectionCategory
+        : undefined,
+  };
+}
+
+function discoveredUrlsFromMessage(message: LedgerRebuildMessage): string[] {
+  let metadata: unknown = message.metadata;
+  if (typeof metadata === "string") {
+    try {
+      metadata = JSON.parse(metadata) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!metadata || typeof metadata !== "object") return [];
+  const record = metadata as Record<string, unknown>;
+  const collect = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === "string")
+      : [];
+  const toolResult = record.toolResult as Record<string, unknown> | undefined;
+  return [
+    ...collect(record.discovered_urls),
+    ...(toolResult ? collect(toolResult.discovered_urls) : []),
+  ];
+}
+
+/**
+ * U14: rebuild taint state purely from persisted message envelopes.
+ * Distinct (tool, kind, origin, level, injection) tuples become one source
+ * record each; indicators are re-extracted from message content.
+ */
+function buildStateFromMessages(
+  messages: readonly LedgerRebuildMessage[]
+): TaintState {
+  interface Accum {
+    facts: EnvelopeFacts;
+    indicators: TaintIndicators;
+  }
+  const tuples = new Map<string, Accum>();
+  let discoveredUrls: string[] = [];
+  for (const message of messages) {
+    if (typeof message.content !== "string") continue;
+    const facts = envelopeFactsFromMessage(message);
+    if (!facts) continue;
+    const key = [
+      facts.toolName,
+      facts.sourceKind,
+      facts.origin,
+      facts.level,
+      facts.injectionDetected ? facts.injectionCategory ?? "injection" : "",
+    ].join("|");
+    const indicators = extractIndicatorsFromText(message.content);
+    const existing = tuples.get(key);
+    if (existing) {
+      existing.indicators.emails = dedupeAppend(
+        existing.indicators.emails,
+        indicators.emails,
+        MAX_INDICATORS_PER_BUCKET
+      );
+      existing.indicators.domains = dedupeAppend(
+        existing.indicators.domains,
+        indicators.domains,
+        MAX_INDICATORS_PER_BUCKET
+      );
+      existing.indicators.urls = dedupeAppend(
+        existing.indicators.urls,
+        indicators.urls,
+        MAX_INDICATORS_PER_BUCKET
+      );
+      existing.indicators.phones = dedupeAppend(
+        existing.indicators.phones,
+        indicators.phones,
+        MAX_INDICATORS_PER_BUCKET
+      );
+      existing.indicators.paths = dedupeAppend(
+        existing.indicators.paths ?? [],
+        indicators.paths ?? [],
+        MAX_INDICATORS_PER_BUCKET
+      );
+    } else {
+      tuples.set(key, { facts, indicators });
+    }
+    discoveredUrls = dedupeAppend(
+      discoveredUrls,
+      discoveredUrlsFromMessage(message),
+      MAX_DISCOVERED_URLS
+    );
+  }
+
+  const state = emptyState();
+  const now = new Date().toISOString();
+  for (const { facts, indicators } of tuples.values()) {
+    state.sources.push({
+      toolName: facts.toolName,
+      sourceKind: facts.sourceKind,
+      origin: facts.origin,
+      level: facts.level,
+      injectionDetected: facts.injectionDetected,
+      ...(facts.injectionCategory
+        ? { injectionCategory: facts.injectionCategory }
+        : {}),
+      recordedAt: now,
+      indicators: {
+        emails: indicators.emails.slice(0, 20),
+        domains: indicators.domains.slice(0, 20),
+        urls: indicators.urls.slice(0, 20),
+        phones: indicators.phones.slice(0, 20),
+        paths: (indicators.paths ?? []).slice(0, 20),
+      },
+    });
+    state.sourceCount += 1;
+    state.taintLevel = maxLevel(state.taintLevel, facts.level);
+    if (facts.injectionDetected) {
+      state.injectionWarningCount += 1;
+      state.taintLevel = "high";
+    }
+    state.untrusted.emails = dedupeAppend(
+      state.untrusted.emails,
+      indicators.emails,
+      MAX_INDICATORS_PER_BUCKET
+    );
+    state.untrusted.domains = dedupeAppend(
+      state.untrusted.domains,
+      indicators.domains,
+      MAX_INDICATORS_PER_BUCKET
+    );
+    state.untrusted.urls = dedupeAppend(
+      state.untrusted.urls,
+      indicators.urls,
+      MAX_INDICATORS_PER_BUCKET
+    );
+    state.untrusted.phones = dedupeAppend(
+      state.untrusted.phones,
+      indicators.phones,
+      MAX_INDICATORS_PER_BUCKET
+    );
+    state.untrusted.paths = dedupeAppend(
+      state.untrusted.paths ?? [],
+      indicators.paths ?? [],
+      MAX_INDICATORS_PER_BUCKET
+    );
+  }
+  if (state.sources.length > MAX_SOURCES) {
+    state.sources = state.sources.slice(state.sources.length - MAX_SOURCES);
+  }
+  state.discoveredUrls = discoveredUrls;
+  return state;
 }
 
 export function extractIndicatorsFromText(text: string): TaintIndicators {  const emails = new Set<string>();
@@ -292,6 +522,50 @@ export class AIChatTaintModule extends BaseModule {
     await this.model.deleteByConversationId(conversationId);
   }
 
+  /**
+   * U14 duplication restore: deep-copy a conversation's ledger (state,
+   * sources, both indicator buckets, discovered URLs) to a new conversation
+   * id. Returns false when the source has no durable/cached state at all
+   * (caller then rebuilds from copied message envelopes).
+   */
+  async copyLedgerToConversation(
+    sourceConversationId: string,
+    targetConversationId: string
+  ): Promise<boolean> {
+    await this.ensureConnection();
+    const cached = sharedTaintCache.get(sourceConversationId);
+    let state: TaintState | null = null;
+    if (cached) {
+      state = cached;
+    } else {
+      const row = await this.model.getByConversationId(sourceConversationId);
+      if (row) state = this.fromRow(row);
+    }
+    if (!state) return false;
+    const copy = JSON.parse(JSON.stringify(state)) as TaintState;
+    sharedTaintCache.set(targetConversationId, copy);
+    await this.persist(targetConversationId, copy);
+    return true;
+  }
+
+  /**
+   * U14 restoration: rebuild ledger state from persisted message envelopes
+   * (legacy pre-ledger history, duplication without a source ledger, or a
+   * ledger write lost across restart). Distinct envelope tuples become one
+   * source record each; indicators are re-extracted from message content.
+   * Persists the rebuilt state (best-effort via the cache-first persist).
+   */
+  async rebuildLedgerFromMessages(
+    conversationId: string,
+    messages: readonly LedgerRebuildMessage[]
+  ): Promise<ConversationTaintSnapshot> {
+    await this.ensureConnection();
+    const state = buildStateFromMessages(messages);
+    sharedTaintCache.set(conversationId, state);
+    await this.persist(conversationId, state);
+    return this.toSnapshot(state);
+  }
+
   /** Cache-first load; cache misses hydrate from SQLite (restart survival). */
   private async loadState(conversationId: string): Promise<TaintState> {
     const cached = sharedTaintCache.get(conversationId);
@@ -299,9 +573,31 @@ export class AIChatTaintModule extends BaseModule {
       return cached;
     }
     const row = await this.model.getByConversationId(conversationId);
-    const state = row ? this.fromRow(row) : emptyState();
-    sharedTaintCache.set(conversationId, state);
-    return state;
+    if (row) {
+      const state = this.fromRow(row);
+      sharedTaintCache.set(conversationId, state);
+      return state;
+    }
+    // U14: no durable row (legacy history, or a ledger write that only ever
+    // reached the shared cache before a restart). Rebuild from persisted
+    // message envelopes instead of silently reporting taint none. Query
+    // failures PROPAGATE so gates fail closed on an unknown ledger.
+    const messages = await new AIChatMessageModel(this.dbpath)
+      .getMessagesByConversation(conversationId, 1000)
+      .catch((error: unknown) => {
+        throw error;
+      });
+    const rebuilt = buildStateFromMessages(
+      messages.map((message) => ({
+        content: message.content,
+        metadata: message.metadata,
+      }))
+    );
+    sharedTaintCache.set(conversationId, rebuilt);
+    if (rebuilt.sourceCount > 0) {
+      await this.persist(conversationId, rebuilt);
+    }
+    return rebuilt;
   }
 
   private async persist(conversationId: string, state: TaintState): Promise<void> {

@@ -92,7 +92,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** each completed scrape can produce a renderer-only handle in raw, contacts, and extract modes, including model extraction failure. The response accurately reports scrape/storage availability, and viewer reads never append raw text to model context.
 
-### [ ] P2 · U14 — Complete the ledger lifecycle and restoration
+### [x] P2 · U14 — Complete the ledger lifecycle and restoration
 
 **UCS-11, UCS-12, UCS-17.** Single-conversation deletion attempts ledger and audit cleanup. Bulk history deletion does not, and the migration supplies no cascade. Duplication copies content and tool metadata without restoring its ledger. A DB write failure retains taint only in process memory, so restart can lose taint for history that contains external content. [History :596–662](../../src/modules/AIChatV2Module.ts) · [Duplication :811–837](../../src/modules/AIChatConversationModule.ts) · [Ledger write :292–315](../../src/modules/AIChatTaintModule.ts) · [Migration :40–78](../../src/migrations/1788560000000-0006-untrusted-content-safety.ts)
 

@@ -620,6 +620,16 @@ export class AIChatV2Module extends BaseModule {
         );
       }
       total += await this.chatModule.clearConversation(s.conversationId);
+      // UCS-11/U14: the taint ledger + audit rows follow every bulk delete
+      // too (single-conversation clear already handles its own).
+      try {
+        await new AIChatTaintModule().deleteForConversation(s.conversationId);
+      } catch (err) {
+        log.error(
+          "[ai-chat-v2] clearAllV2History: taint ledger clear failed:",
+          err
+        );
+      }
       // Remove generated artifacts scoped to this v2 conversation.
       try {
         await new AIArtifactModule().deleteByConversation(s.conversationId);

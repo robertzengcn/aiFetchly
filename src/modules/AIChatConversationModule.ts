@@ -6,6 +6,8 @@ import { WorkspaceModel } from "@/model/Workspace.model";
 import { AIChatMessageModel } from "@/model/AIChatMessage.model";
 import { AIChatMessageEntity } from "@/entity/AIChatMessage.entity";
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
+import { log } from "@/modules/Logger";
 import { WorkspaceEntity } from "@/entity/Workspace.entity";
 import { WorkspaceKeyService } from "@/service/WorkspaceKeyService";
 import { MessageType } from "@/entityTypes/commonType";
@@ -854,6 +856,32 @@ export class AIChatConversationModule extends BaseModule {
       await this
         .convModel()
         .renameWithOwnership(newConversationId, source.title);
+    }
+    // U14: the duplicate must not silently lose taint. Copy the source
+    // ledger when one exists; otherwise rebuild it from the copied
+    // messages' envelopes (legacy pre-ledger history). A failure here is
+    // best-effort — the load-time rebuild in AIChatTaintModule reconstructs
+    // from the same envelopes on first gate read.
+    try {
+      const taintModule = new AIChatTaintModule();
+      const copied = await taintModule.copyLedgerToConversation(
+        conversationId,
+        newConversationId
+      );
+      if (!copied) {
+        await taintModule.rebuildLedgerFromMessages(
+          newConversationId,
+          rows.map((row) => ({
+            content: row.content,
+            metadata: row.metadata,
+          }))
+        );
+      }
+    } catch (err) {
+      log.error(
+        "[ai-chat-conversation] duplicateConversation: taint restore failed:",
+        err
+      );
     }
     return newConversationId;
   }
