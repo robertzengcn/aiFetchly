@@ -256,6 +256,28 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
     expect(result.reasonCode).toBe("user_cancelled");
     expect(failures).toHaveLength(0);
   });
+
+  it("does not ask for a password when the live page is already signed in", async () => {
+    const reg = getCredentialCardWaitRegistry();
+    requestHandoffMock.mockClear();
+    observeMock.mockResolvedValueOnce({
+      ...observation,
+      url: "https://www.example.test/feed",
+      notices: [{ code: "untrusted_content" }],
+    });
+    const service = new BrowserCredentialLoginService();
+    const result = await service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-already",
+      intent: "login",
+    });
+    expect(result).toMatchObject({
+      status: "already_signed_in",
+      reasonCode: "already_signed_in",
+    });
+    expect(reg.listForConversation("conv-already")).toHaveLength(0);
+    expect(requestHandoffMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("account creation card", () => {

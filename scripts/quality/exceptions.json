@@ -1141,24 +1141,24 @@
       "path": "src/childprocess/managed-browser/BrowserObservationService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-09: the 2026-10-24 identity (line 200) no longer matched this file. Three over-threshold functions were already present on HEAD, so the managed-browser handoff fix could not land. Ceilings match those current functions.",
+      "reason": "Re-pinned 2026-12-13: signed-in page detection shifted the collector. Ceilings unchanged (21, 19, 35).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 35,
       "maxTotalComplexity": 75,
       "functions": [
         {
-          "line": 245,
+          "line": 257,
           "column": 17,
           "maxComplexity": 21
         },
         {
-          "line": 313,
+          "line": 325,
           "column": 17,
           "maxComplexity": 19
         },
         {
-          "line": 452,
+          "line": 464,
           "column": 16,
           "maxComplexity": 35
         }
@@ -4218,44 +4218,44 @@
       "path": "src/modules/ManagedBrowserModule.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 7,
-      "reason": "Re-pinned 2026-12-12 (browser sign-in card fixes): the 2026-11-24 identities no longer matched HEAD, which already had seven over-threshold functions. The card-email parameter shifted the fillLoginForm (69) and verifyManualLogin (23) identities; ceilings match the current functions and may only shrink.",
+      "reason": "Re-pinned 2026-12-13: clearing a stale login_required flag shifted line identities. Ceilings unchanged (worst 110, total 279).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 110,
       "maxTotalComplexity": 279,
       "functions": [
         {
-          "line": 633,
+          "line": 634,
           "column": 16,
           "maxComplexity": 110
         },
         {
-          "line": 1834,
+          "line": 1851,
           "column": 16,
           "maxComplexity": 22
         },
         {
-          "line": 2012,
+          "line": 2029,
           "column": 11,
           "maxComplexity": 16
         },
         {
-          "line": 2270,
+          "line": 2287,
           "column": 17,
           "maxComplexity": 23
         },
         {
-          "line": 2493,
+          "line": 2510,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 2821,
+          "line": 2838,
           "column": 17,
           "maxComplexity": 69
         },
         {
-          "line": 3460,
+          "line": 3477,
           "column": 16,
           "maxComplexity": 23
         }
@@ -19670,34 +19670,34 @@
       "path": "src/service/ManagedBrowserAiToolService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 5,
-      "reason": "Re-pinned 2026-12-09: these findings were already on HEAD and blocked the account-creation card. Counts and per-function ceilings match the current file and may only shrink.",
+      "reason": "Re-pinned 2026-12-13: signed-in handoff skip shifted line identities. Ceilings unchanged (worst 80, total 183).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 80,
       "maxTotalComplexity": 183,
       "functions": [
         {
-          "line": 472,
+          "line": 476,
           "column": 16,
           "maxComplexity": 23
         },
         {
-          "line": 698,
+          "line": 705,
           "column": 17,
           "maxComplexity": 34
         },
         {
-          "line": 1154,
+          "line": 1161,
           "column": 16,
           "maxComplexity": 28
         },
         {
-          "line": 1451,
+          "line": 1465,
           "column": 16,
           "maxComplexity": 18
         },
         {
-          "line": 1545,
+          "line": 1559,
           "column": 16,
           "maxComplexity": 80
         }
@@ -19715,24 +19715,24 @@
       "path": "src/service/browserDecision/BrowserTaskRunner.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-09: these findings were already on HEAD and blocked the account-creation card. Counts and per-function ceilings match the current file and may only shrink.",
+      "reason": "Re-pinned 2026-12-13: sign-in handling moved out of run() (observed 534, ceiling stays 564). Other identities only shifted lines.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 564,
       "maxTotalComplexity": 619,
       "functions": [
         {
-          "line": 481,
+          "line": 497,
           "column": 16,
           "maxComplexity": 564
         },
         {
-          "line": 2317,
+          "line": 2403,
           "column": 17,
           "maxComplexity": 32
         },
         {
-          "line": 2542,
+          "line": 2628,
           "column": 11,
           "maxComplexity": 23
         }
@@ -19796,24 +19796,24 @@
       "path": "src/service/browserLogin/BrowserCredentialLoginService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-12 (browser sign-in card fixes): the card-email pass-through and the captcha/verify outcome handling decomposed fillAndAssess (61 -> 53; the failure ledger and handoff-reason selection moved into helpers); the other two identities only shifted lines. Counts and per-function ceilings match the current file and may only shrink.",
+      "reason": "Re-pinned 2026-12-13: the already-signed-in gate moved out of signIn (observed 33, ceiling stays 34). Other identities only shifted lines.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 53,
       "maxTotalComplexity": 113,
       "functions": [
         {
-          "line": 530,
+          "line": 532,
           "column": 16,
           "maxComplexity": 34
         },
         {
-          "line": 1061,
+          "line": 1068,
           "column": 17,
           "maxComplexity": 26
         },
         {
-          "line": 1359,
+          "line": 1366,
           "column": 17,
           "maxComplexity": 53
         }

@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { getDefaultAgentTaskControlService } from "@/service/browserAgents/AgentTaskControlService";
 import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
 import { SocialAccountModule } from "@/modules/socialAccountModule";
+import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 
 export interface BrowserSignInInput {
   readonly sessionId: string;
@@ -97,6 +98,7 @@ export function displayConversationOf(
 export interface BrowserSignInResult {
   readonly status:
     | "signed_in"
+    | "already_signed_in"
     | "awaiting_user_credentials"
     | "handoff_required"
     | "failed";
@@ -542,13 +544,18 @@ export class BrowserCredentialLoginService {
     const observation = await browserModule.observe(input.sessionId).catch(() => undefined);
     const refreshed = browserModule.getStatus(input.sessionId);
     const origin = refreshed?.currentOrigin ?? status.currentOrigin;
-    if (!origin || !origin.startsWith("https://")) {
-      return { status: "failed", reasonCode: "insecure_page" };
+    const gated = gateSignInPage(input, origin, observation);
+    if (!gated.ok) {
+      return gated.result;
     }
     const hasVisibleCredentialField = observation?.notices.some(
       (notice) => notice.code === "sensitive_field_visible"
     ) ?? false;
-    const prepared = await this.prepareSignInSite(input, origin, hasVisibleCredentialField);
+    const prepared = await this.prepareSignInSite(
+      input,
+      gated.origin,
+      hasVisibleCredentialField
+    );
     if ("result" in prepared) {
       return prepared.result;
     }
@@ -1641,6 +1648,41 @@ function safeParseRecipe(raw: string): {
   } catch {
     return null;
   }
+}
+
+type SignInPageGate =
+  | { readonly ok: false; readonly result: BrowserSignInResult }
+  | { readonly ok: true; readonly origin: string };
+
+/**
+ * Refuse sign-in before any card is posted. An insecure page fails closed.
+ * A page that is not a login or registration form is already signed in.
+ */
+function gateSignInPage(
+  input: BrowserSignInInput,
+  origin: string | null | undefined,
+  observation: {
+    readonly url?: string;
+    readonly notices?: ReadonlyArray<{ readonly code: string }>;
+  } | undefined
+): SignInPageGate {
+  if (!origin || !origin.startsWith("https://")) {
+    return { ok: false, result: { status: "failed", reasonCode: "insecure_page" } };
+  }
+  const pageUrl = observation?.url ?? origin;
+  if (
+    input.intent !== "register" &&
+    !pageIsLoginWall({ url: pageUrl, notices: observation?.notices })
+  ) {
+    console.log(
+      `[browser-sign-in-card] skipped already signed in session=${input.sessionId} url=${pageUrl}`
+    );
+    return {
+      ok: false,
+      result: { status: "already_signed_in", reasonCode: "already_signed_in" },
+    };
+  }
+  return { ok: true, origin };
 }
 
 let defaultService: BrowserCredentialLoginService | null = null;

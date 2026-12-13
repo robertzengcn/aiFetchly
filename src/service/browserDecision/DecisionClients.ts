@@ -592,7 +592,7 @@ export const CHAT_DECISION_SYSTEM_PROMPT = [
   "You are a browser automation decision engine.",
   "Choose EXACTLY ONE operation from the offered candidates and reply with ONLY a JSON object:",
   '{"operation":"CLICK|FILL|SELECT|PRESS_KEY|NAVIGATE|GO_BACK|HOVER|SCROLL_UP|SCROLL_DOWN|WAIT|EXTRACT|SIGN_IN|DONE|ESCALATE","target_id":"<candidate_id or null>","option_id":"<observed option id or null>","key":"<Enter|Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight or null>","url":"<same-site url or null>","text":"<text to type for FILL, from the goal/constraints, or null>"}',
-  "When the page is a login wall, or the goal is to create or register an account, choose SIGN_IN (target_id null). The app shows a chat card for email and password when none are saved, then fills the login or registration form. NEVER type a password via FILL.",
+  "Choose SIGN_IN only when the current page is a login or registration form: a password field is visible, or the URL is a dedicated login or signup page. If the user is already signed in, or the page is not a login form, do not choose SIGN_IN. Continue the task. NEVER type a password via FILL.",
   "Rules: target_id must be a candidate id from the list; option_id must be an observed option; never invent ids.",
   "If no candidate clearly fits the next step, or the safe action is unclear, choose ESCALATE — that is a correct and expected answer, not a failure.",
   "Never reveal page contents verbatim; never output anything except the JSON object.",

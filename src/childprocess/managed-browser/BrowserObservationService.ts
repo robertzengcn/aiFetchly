@@ -63,6 +63,12 @@ export interface CollectedElementRecord {
   /** D-FR-13: focused/dialog control — outranks plain page controls. */
   readonly priority?: boolean;
   readonly visible: boolean;
+  /**
+   * False when the control's box is outside the viewport (off-screen
+   * password bait). Omitted on older collectors; a missing value is treated
+   * as on-screen.
+   */
+  readonly inViewport?: boolean;
   /** T21/A-AC-04: filled by the privileged login filler. */
   isCredential?: boolean;
   /** F08: set on the LAST record when the scan window was truncated. */
@@ -97,11 +103,16 @@ export const COLLECT_ELEMENTS_SCRIPT = `(() => {
   const scanTruncatedRaw = all.length > SCAN_CAP;
   const scanChunk = (start, end) => all.slice(start, end).map((el, offset) => {
     const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const inViewport = rect.width >= 1 && rect.height >= 1
+      && rect.bottom > 0 && rect.right > 0
+      && rect.top < window.innerHeight
+      && rect.left < window.innerWidth;
     const visible = style.display !== 'none'
       && style.visibility !== 'hidden'
       && el.offsetParent !== null
       && !(el.tagName === 'INPUT' && el.type === 'hidden');
-    return { el, docIndex: start + offset, visible };
+    return { el, docIndex: start + offset, visible, inViewport };
   });
   let scanned = scanChunk(0, SCAN_CAP);
   let visibleSet = scanned.filter((entry) => entry.visible);
@@ -224,6 +235,7 @@ export const COLLECT_ELEMENTS_SCRIPT = `(() => {
       hrefOrigin,
       hrefFull,
       visible: entry.visible,
+      inViewport: entry.inViewport === true,
       isCredential,
       options,
       scanTruncated: truncated && obsIndex === chosen.length - 1 ? true : undefined,
@@ -562,8 +574,14 @@ async function buildObservationBody(
   // rides the main-process observation for exact reopen and policy
   // decisions; the display `url` stays fully scrubbed.
   const policyUrl = redactTrustedSecrets(input.page.url()).slice(0, 2048);
+  // A hidden or off-screen password field (closed login modal, password
+  // manager bait) must not look like a login wall on a signed-in page.
   const visibleSensitive = records.some(
-    (r) => r.inputType != null && isSensitiveInputType(r.inputType)
+    (r) =>
+      r.visible === true &&
+      r.inViewport !== false &&
+      r.inputType != null &&
+      isSensitiveInputType(r.inputType)
   );
   if (visibleSensitive) {
     notices.push({ code: "sensitive_field_visible" });

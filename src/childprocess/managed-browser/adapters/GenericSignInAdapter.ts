@@ -103,7 +103,8 @@ const GENERIC_AUTH_ASSESS_SCRIPT = `(() => {
   ).find(visible);
   const passwordVisible = password !== undefined;
   const path = location.pathname.toLowerCase();
-  const onLoginPath = /login|signin|sign-in|auth|session|register/.test(path);
+  // Whole path segments only. "author" and "sessions" are not login walls.
+  const onLoginPath = /(?:^|\\/)(?:login|log-in|log_in|signin|sign-in|sign_in|signup|sign-up|sign_up|register|auth|session|sso)(?:\\/|$)/.test(path);
   // R-PROBE-01: the error region is scoped to the login form's container
   // and only consulted while a password field is still visible — a
   // page-wide alert on the DESTINATION page (banner, a11y container,

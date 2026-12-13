@@ -5351,7 +5351,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "no saved AiFetchly account is required to open the browser. " +
         "Only supply a real existing account_id when the user needs its saved login (YouTube pilot). " +
         "Never refuse browser use because accounts are missing or the site needs login. " +
-        "Open the site first and use browser_sign_in for login or registration forms. " +
+        "Open the site first. Use browser_sign_in only on a visible login or registration form. " +
+        "If the user is already signed in, continue the task and do not ask them to log in. " +
         "Use browser_request_handoff for a CAPTCHA or two-factor challenge that needs the user. " +
         "Never invent an account id. Preserve the requested hostname. " +
         "Returns a session_id used by every other browser_* tool. " +
@@ -5540,8 +5541,10 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_request_handoff",
       description:
-        "Pause AI control and hand the browser window to the user (e.g. for a login, CAPTCHA, or " +
-        "verification step). The session waits; the user confirms via the session card.",
+        "Pause AI control and hand the browser window to the user for a CAPTCHA or two-factor " +
+        "challenge. Do not use this to ask the user to log in. If the page is already signed in, " +
+        "or it is not a sign-in form, do not call this tool. Sign-in uses browser_sign_in, and " +
+        "only on a visible login or registration form. The session waits; the user confirms via the session card.",
       parameters: {
         type: "object",
         properties: {
@@ -5851,6 +5854,9 @@ function managedBrowserToolEntries(): SkillDefinition[] {
       name: "browser_sign_in",
       description:
         "Sign in to the CURRENT site, or create an account there (PRD A-FR-01/A-FR-12). " +
+        "Call this only when the page is a visible login or registration form. " +
+        "If the user is already signed in, the tool returns already_signed_in and shows no card. " +
+        "Do not then request a takeover to log in. Continue the task. " +
         "Open the intended sign-in or registration form before calling. " +
         "Use intent \"register\" to create an account. You may pass account_id (from " +
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +

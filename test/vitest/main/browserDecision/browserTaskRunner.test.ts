@@ -2869,6 +2869,8 @@ describe("BrowserTaskRunner B13 resume instructions", () => {
   });
 });
 
+const loginWallObservation = { passwordFieldVisible: true };
+
 describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   const signInEntry = (): BrowserDecisionResultWireLike => ({
     status: "decided",
@@ -2882,7 +2884,7 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   });
 
   it("routes the login wall to the credential service and continues", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     const signInCalls: Array<Record<string, unknown>> = [];
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
@@ -2905,8 +2907,32 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("a handoff resolution from the card ends the task honestly", async () => {
+  it("does not ask for credentials when the page is already signed in", async () => {
     const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const signInCalls: string[] = [];
+    (deps as unknown as {
+      signIn: () => Promise<{ status: string }>;
+    }).signIn = async (): Promise<{ status: string }> => {
+      signInCalls.push("called");
+      return { status: "signed_in" };
+    };
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_signin-signed-in",
+        conversationId: "conv-1",
+        goal: "check the logged-in feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(signInCalls).toEqual([]);
+    expect(result.evidence).toContain("sign_in_skipped:already_signed_in");
+    expect(result.status).toBe("completed");
+  });
+
+  it("a handoff resolution from the card ends the task honestly", async () => {
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -2925,12 +2951,15 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   });
 
   it("the credential attempts are bounded at two", async () => {
-    const deps = makeRunnerDeps([
-      signInEntry(),
-      signInEntry(),
-      signInEntry(),
-      doneEntry(),
-    ]);
+    const deps = makeRunnerDeps(
+      [
+        signInEntry(),
+        signInEntry(),
+        signInEntry(),
+        doneEntry(),
+      ],
+      loginWallObservation
+    );
     let calls = 0;
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
@@ -3096,7 +3125,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("waits in-job and resumes with a fresh observation when the user resolves", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -3118,7 +3147,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("expiry interrupts the task (handoff_expired)", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: () => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -3140,7 +3169,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("a bare fake without awaitHandoff still terminates sign_in_handoff", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: () => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });

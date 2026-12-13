@@ -110,7 +110,7 @@ function buildBrowserCapabilityRows(
   }
   if (browser.signIn) {
     rows.push(
-      "| A login wall, or the user asks to create an account and no saved account exists | Call browser_sign_in to sign in or create an account (intent `login` or `register`) as soon as the observation reports `sensitive_field_visible` on the intended sign-in or registration page. If the tool is deferred, load it now. The notice alone is informational. Calling the tool opens the secure chat card when credentials are needed. Never ask for credentials in the chat transcript | `browser_sign_in login wall create account register signup` |"
+      "| A visible login or registration form, and the user is not already signed in | Call browser_sign_in to sign in or create an account (intent `login` or `register`) only when the observation reports `login_wall` or `sensitive_field_visible` on that form. If `session_note` says the user is already signed in, continue the task. Do not call browser_sign_in or browser_request_handoff to ask them to log in again. Never ask for credentials in the chat transcript | `browser_sign_in login wall create account register signup` |"
     );
   }
   if (browser.proxy) {

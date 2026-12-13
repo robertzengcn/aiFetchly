@@ -22,6 +22,7 @@ import {
   parseUrlIdentity,
   registrableDomainOf,
 } from "@/service/browserDecision/RegistrableDomain";
+import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import type { WorkerLoginRecipe } from "@/schemas/worker/managedBrowser";
 import type { BrowserProxySelection } from "@/service/browserProxy/BrowserProxySelectionService";
 import {
@@ -1591,6 +1592,22 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     // become a model or renderer field (it bypasses display URL
     // sanitization by design; it stays on the internal interface).
     const publicObservation = publicObservationOf(message.observation);
+    // A login_required flag from session start goes stale once the live
+    // page is a normal signed-in page. Clear it so the model does not ask
+    // the user to type a password or take over the browser to log in.
+    if (
+      record.state === "login_required" &&
+      !pageIsLoginWall({
+        url: publicObservation.url,
+        notices: publicObservation.notices,
+      })
+    ) {
+      record.state = "ready";
+      record.authenticated = true;
+      record.handoffReason = null;
+      this.clearHandoffWindow(record);
+      this.pushStatus(record);
+    }
     // Cache the sanitized observation so risk classification can resolve
     // element refs to their role/name descriptors (GAP-01).
     this.cacheObservation(record, publicObservation);

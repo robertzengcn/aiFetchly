@@ -20,6 +20,10 @@ import { browserSiteUpsertToolSchema } from "@/schemas/aiTools/browserSite";
 import { getDefaultBrowserSiteModule } from "@/modules/BrowserSiteModule";
 import { browserSignInToolSchema } from "@/schemas/aiTools/browserSignIn";
 import { getDefaultBrowserCredentialLoginService } from "@/service/browserLogin/BrowserCredentialLoginService";
+import {
+  ALREADY_SIGNED_IN_GUIDANCE,
+  recordIsLoginWall,
+} from "@/service/browserLogin/loginWall";
 import { browserExecuteTaskToolSchema } from "@/schemas/aiTools/browserTask";
 import {
   BrowserTaskRunner,
@@ -584,10 +588,13 @@ export class ManagedBrowserAiToolService {
       const observation = await this.browserModule.observe(
         parsed.data.session_id
       );
+      const loginWall = recordIsLoginWall(observation);
       // Page-derived content is UNTRUSTED: stamped with the standing notice
       // so the model treats it as data, never as instructions (§14).
       return {
         ...observation,
+        login_wall: loginWall,
+        ...(loginWall ? {} : { session_note: ALREADY_SIGNED_IN_GUIDANCE }),
         contentNotice: UNTRUSTED_CONTENT_NOTICE,
       } as unknown as Record<string, unknown>;
     } catch (error) {
@@ -1335,6 +1342,13 @@ export class ManagedBrowserAiToolService {
     const requestedReason = parsed.data.reason?.toLowerCase();
     const handoffReason =
       requestedReason != null ? (REASON_MAP[requestedReason] ?? "user_requested") : "user_requested";
+    const skippedHandoff = await this.skipSignedInLoginHandoff(
+      parsed.data.session_id,
+      handoffReason
+    );
+    if (skippedHandoff !== null) {
+      return skippedHandoff;
+    }
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
       reason: handoffReason,
@@ -2585,6 +2599,37 @@ export class ManagedBrowserAiToolService {
       return cached?.advertised === true;
     }
     return cached.advertised;
+  }
+
+  /**
+   * A login takeover is for a real sign-in form or a challenge. A page the
+   * user is already signed into must not open the "log in yourself" card.
+   */
+  private async skipSignedInLoginHandoff(
+    sessionId: string,
+    handoffReason: string
+  ): Promise<Record<string, unknown> | null> {
+    if (handoffReason === "captcha_sensitive_flow") {
+      return null;
+    }
+    const live = await this.browserModule.observe(sessionId).catch(() => null);
+    const liveStatus = this.browserModule.getStatus(sessionId);
+    const challenged =
+      liveStatus?.state === "challenge_detected" ||
+      liveStatus?.state === "challenge_resolving";
+    if (challenged || live === null) {
+      return null;
+    }
+    if (recordIsLoginWall(live)) {
+      return null;
+    }
+    return {
+      ...(liveStatus ?? {}),
+      sessionId,
+      handoff_skipped: true,
+      reason: "already_signed_in",
+      message: ALREADY_SIGNED_IN_GUIDANCE,
+    };
   }
 
   private async probeDecisionAdvertised(): Promise<boolean> {

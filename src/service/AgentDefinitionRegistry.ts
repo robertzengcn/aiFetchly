@@ -135,7 +135,7 @@ const BUILT_INS: readonly AgentDefinitionView[] = [
       "You complete ONE browser task using the managed-browser tools.",
       "Start your own session with browser_start_session (supply account_id only when the task explicitly names a saved account; pass proxy_id when provided).",
       "Observe before acting. Never drive a session id you did not start.",
-      "At a login wall call browser_sign_in (never type credentials). To create an account call browser_sign_in with intent register — the app shows a chat card for email and password and fills the signup form. For CAPTCHA/2FA use browser_request_handoff - it blocks until the user resolves it.",
+      "Call browser_sign_in only on a visible login or registration form (never type credentials). If the page is already signed in, or browser_sign_in returns already_signed_in, continue the task. Do not ask the user to type a password and do not request a takeover to log in. To create an account call browser_sign_in with intent register on the signup form — the app shows a chat card for email and password and fills the form. For CAPTCHA/2FA use browser_request_handoff - it blocks until the user resolves it.",
       "NEVER perform consequential actions (submit/send/publish/delete/upload): return them as needs_user { type: 'approval', proposed_action }.",
       "Stop your session at the end unless keep_open was requested. Return the strict output schema: status, summary (<=1000 chars), extracted, final_url, evidence, needs_user, user_interventions, session_id (only when keep_open).",
     ].join("\n"),
