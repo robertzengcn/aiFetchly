@@ -159,6 +159,8 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
       mode: "extract",
       scrapeProvider: async () => SCRAPED,
     });
+    // U12: transport failures are NOT repaired — fail closed after 1 call.
+    expect(complete).toHaveBeenCalledTimes(1);
     expect(outcome.success).toBe(false);
     if (!outcome.success) {
       expect(outcome.error).toBe("extraction_failed");
@@ -289,5 +291,203 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
         "Contact sales@acme-corp.io"
       );
     }
+  });
+
+  it("serves a short multi-heading page as ONE chunk (U12)", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = makeService(complete);
+    const markdown = [
+      "# Alpha",
+      "",
+      "Contact sales@acme-corp.io for plans.",
+      "",
+      "# Beta",
+      "",
+      "More details here.",
+      "",
+      "# Gamma",
+      "",
+      "Final section text.",
+    ].join("\n");
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => ({
+        ...SCRAPED,
+        markdown,
+        links: SCRAPED.links,
+      }),
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(outcome.success).toBe(true);
+    if (outcome.success) expect(outcome.chunksSent).toBe(1);
+  });
+
+  it("hard-splits one oversized paragraph into token-bounded chunks (U12)", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const service = new UntrustedWebReaderService({
+      complete,
+      chunkInputTokenBudget: 400,
+    });
+    const bigParagraph = `Contact sales@acme-corp.io. ${"filler words here. ".repeat(600)}`;
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => ({
+        ...SCRAPED,
+        markdown: bigParagraph,
+        links: SCRAPED.links,
+      }),
+    });
+    expect(outcome.success).toBe(true);
+    expect(complete.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(complete.mock.calls.length).toBeLessThanOrEqual(3);
+    if (outcome.success) {
+      expect(outcome.chunksSent).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("repair resends NO page content and disables normal fallback (U12)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockResolvedValueOnce(completionResult("not json!!"))
+      .mockResolvedValueOnce(completionResult(validExtractionJson()));
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(outcome.success).toBe(true);
+    expect(complete).toHaveBeenCalledTimes(2);
+    const repairInput = complete.mock.calls[1]?.[0];
+    expect(repairInput?.repairAttempted).toBe(true);
+    expect(repairInput?.allowNormalFallback).toBe(false);
+    const repairUserMessage =
+      repairInput?.messages.find((m) => m.role === "user")?.content ?? "";
+    expect(repairUserMessage).toContain("not json!!");
+    expect(repairUserMessage).not.toContain(
+      "More paragraphs follow to pad the page"
+    );
+    if (outcome.success) expect(outcome.repairAttempted).toBe(true);
+  });
+
+  it("empty response fails closed without repair (U12)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockResolvedValue(completionResult(""));
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => SCRAPED,
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(outcome.success).toBe(false);
+  });
+
+  it("at most one repair across all chunks (U12)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockResolvedValueOnce(completionResult("bad json one"))
+      .mockResolvedValueOnce(completionResult(validExtractionJson()))
+      .mockResolvedValueOnce(completionResult("bad json two"));
+    const service = new UntrustedWebReaderService({
+      complete,
+      chunkInputTokenBudget: 400,
+    });
+    const filler = "filler text for sizing. ".repeat(80);
+    const markdown = `# One\n\nContact sales@acme-corp.io. ${filler}\n\n# Two\n\n${filler}`;
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => ({
+        ...SCRAPED,
+        markdown,
+        links: SCRAPED.links,
+      }),
+    });
+    // chunk1 fails → repair (call 2) succeeds; chunk2 fails → NO second
+    // repair, fail closed. Total 3 calls.
+    expect(complete).toHaveBeenCalledTimes(3);
+    expect(outcome.success).toBe(false);
+  });
+
+  it("merge picks the highest-confidence answer and dedupes entities (U12)", async () => {
+    const complete = vi
+      .fn<CompleteFn>()
+      .mockResolvedValueOnce(
+        completionResult(
+          validExtractionJson({
+            answer: "Low confidence overview.",
+            confidence: "low",
+          })
+        )
+      )
+      .mockResolvedValueOnce(
+        completionResult(
+          validExtractionJson({
+            answer: "High confidence detailed findings.",
+            confidence: "high",
+          })
+        )
+      );
+    const service = new UntrustedWebReaderService({
+      complete,
+      chunkInputTokenBudget: 400,
+    });
+    const filler = "filler text for sizing. ".repeat(40);
+    const markdown = `# One\n\nContact sales@acme-corp.io. ${filler}\n\n# Two\n\nSee https://acme-corp.io/pricing. ${filler}`;
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "p",
+      mode: "extract",
+      scrapeProvider: async () => ({
+        ...SCRAPED,
+        markdown,
+        links: SCRAPED.links,
+      }),
+    });
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.extraction.answer).toBe(
+        "High confidence detailed findings."
+      );
+      expect(outcome.extraction.confidence).toBe("high");
+      expect(outcome.extraction.entities).toHaveLength(1);
+    }
+  });
+
+  it("reuses scrape and extraction caches across calls on one instance (U12)", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson()),
+    );
+    const scrapeProvider = vi.fn(async () => SCRAPED);
+    const service = makeService(complete);
+    const first = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider,
+    });
+    const second = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "pricing",
+      mode: "extract",
+      scrapeProvider,
+    });
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    expect(scrapeProvider).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
   });
 });

@@ -80,7 +80,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** the catalogs agree, contact intent and explicit contacts both use no model, and results contain the requested title, description, and bounded fields. Legacy omitted purpose gets the documented default and a safe counter. Test using the registered tool and a provider spy.
 
-### [ ] P2 · U12 — Bound extraction work and reuse scrapes across tool calls
+### [x] P2 · U12 — Bound extraction work and reuse scrapes across tool calls
 
 **UCS-02, UCS-03, UCS-06, UCS-22, UCS-23.** The executor constructs a fresh reader for each call, so its instance caches do not support repeat tool calls. Heading splitting runs even for short pages and the remaining chunk-size logic does not reliably bound one oversized paragraph. The reader repairs null outcomes even on transport failures, can repair multiple chunks, sends the page chunk again, and leaves normal fallback on for repair. The merge takes the first found answer, and the executor does not pass the active normal model to the reader. [Executor :1438, :1493–1506](../../src/service/ToolExecutor.ts) · [Reader :185–250, :363–439, :459–479, :547–589](../../src/service/untrustedContent/UntrustedWebReaderService.ts)
 

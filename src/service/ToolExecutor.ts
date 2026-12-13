@@ -228,6 +228,20 @@ export interface PartialSnapshot {
 }
 
 /**
+ * U12: process-shared quarantined reader so its 10-minute scrape/extraction
+ * caches actually span tool calls (a fresh instance per call made the
+ * caches useless). Mirrors getSharedLightweightCompletionService.
+ */
+let sharedUntrustedWebReader: UntrustedWebReaderService | null = null;
+function getSharedUntrustedWebReader(): UntrustedWebReaderService {
+  sharedUntrustedWebReader ??= new UntrustedWebReaderService({
+    complete: (completionInput) =>
+      getSharedLightweightCompletionService().complete(completionInput),
+  });
+  return sharedUntrustedWebReader;
+}
+
+/**
  * Execute tools called by the AI
  */
 export class ToolExecutor {
@@ -1480,10 +1494,7 @@ export class ToolExecutor {
     if (resolveContactsRouting(input.mode, purpose) === "contacts") {
       emit("fetching", "Fetching page…");
       // §7.1 backward-compat: contact-intent purposes route deterministically.
-      const reader = new UntrustedWebReaderService({
-        complete: (completionInput) =>
-          getSharedLightweightCompletionService().complete(completionInput),
-      });
+      const reader = getSharedUntrustedWebReader();
       const outcome = await reader.extractContacts({
         url: input.url,
         scrapeProvider,
@@ -1522,15 +1533,14 @@ export class ToolExecutor {
     // Extract mode (default). `purpose` resolved above (§7.1 defaulting).
 
     emit("fetching", "Fetching page…");
-    const reader = new UntrustedWebReaderService({
-      complete: (completionInput) =>
-        getSharedLightweightCompletionService().complete(completionInput),
-    });
+    const reader = getSharedUntrustedWebReader();
     const outcome = await reader.extract({
       url: input.url,
       purpose,
       mode: "extract",
       scrapeProvider,
+      // U12: forward the parent turn's model as the normal-fallback route.
+      normalModel: context?.model,
       signal: context?.signal,
       captureViewerOnly,
       onProgress: (event) => emit(event.phase, event.message),

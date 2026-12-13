@@ -952,6 +952,7 @@ async function executeViaToolExecutor(
         signal: context.signal,
         deadlineEpochMs: context.deadlineEpochMs,
         deadlinePerfMs: context.deadlinePerfMs,
+        model: context.model,
       }
     );
     // Preserve a plugin domain envelope's `success: false` instead of

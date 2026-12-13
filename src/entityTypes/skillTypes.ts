@@ -450,6 +450,11 @@ export interface ModuleExecutionContext {
   readonly deadlinePerfMs?: number;
   /** Trusted per-job execution id shared by context, staging, and promotion (H1). */
   readonly executionId?: string;
+  /**
+   * Chat model selected for the parent turn (U12): forwarded to the
+   * quarantined reader as its normal-model fallback route identity.
+   */
+  readonly model?: string;
   /** Recovery attempt the host ledger authorized for this call (H1/H3). */
   readonly authorizedRecovery?: HostAuthorizedRecoveryV1;
 }
