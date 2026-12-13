@@ -225,6 +225,8 @@ export class AIChatTaintModule extends BaseModule {
   ): Promise<ConversationTaintSnapshot> {
     await this.ensureConnection();
     const state = await this.loadState(conversationId);
+    const cap = (values: readonly string[] | undefined): string[] | undefined =>
+      values && values.length > 0 ? values.slice(0, 20) : undefined;
     const record: TaintSourceRecord = {
       toolName: event.toolName,
       sourceKind: event.sourceKind,
@@ -233,6 +235,19 @@ export class AIChatTaintModule extends BaseModule {
       injectionDetected: event.injectionDetected ?? false,
       ...(event.injectionCategory ? { injectionCategory: event.injectionCategory } : {}),
       recordedAt: new Date().toISOString(),
+      // U04: stamp the capped indicators so findings attribute to the
+      // source that actually surfaced each value.
+      ...(event.indicators
+        ? {
+            indicators: {
+              emails: cap(event.indicators.emails) ?? [],
+              domains: cap(event.indicators.domains) ?? [],
+              urls: cap(event.indicators.urls) ?? [],
+              phones: cap(event.indicators.phones) ?? [],
+              paths: cap(event.indicators.paths) ?? [],
+            },
+          }
+        : {}),
     };
     state.sources.push(record);
     if (state.sources.length > MAX_SOURCES) {

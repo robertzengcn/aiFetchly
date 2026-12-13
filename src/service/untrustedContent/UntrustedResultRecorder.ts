@@ -25,10 +25,32 @@ export async function recordUntrustedToolResult(
   context: { conversationId?: string }
 ): Promise<void> {
   const conversationId = context.conversationId;
-  if (!conversationId || !isUntrustedSourceTool(toolName)) {
+  if (!conversationId) {
     return;
   }
-  if (result.success === false) {
+  // U04: trusted DB tools that return the user's OWN known addresses /
+  // thread metadata register those entities as TRUSTED indicators so
+  // provenance can separate them from values that only appeared in
+  // untrusted output.
+  if (TRUSTED_ENTITY_TOOLS.has(toolName) && result.success !== false) {
+    try {
+      const payload = result.result as Record<string, unknown> | undefined;
+      if (payload && typeof payload === "object") {
+        const indicators = extractIndicatorsFromText(JSON.stringify(payload));
+        await new AIChatTaintModule().recordTrustedEntities(
+          conversationId,
+          indicators
+        );
+      }
+    } catch (err) {
+      console.warn(
+        "[untrusted-recorder] trusted entity registration failed:",
+        err
+      );
+    }
+    return;
+  }
+  if (!isUntrustedSourceTool(toolName)) {
     return;
   }
   const payload = result.result as Record<string, unknown> | undefined;
@@ -131,3 +153,11 @@ export function isEnvelopeMeta(value: unknown): value is UntrustedContentEnvelop
     typeof candidate.notice === "string"
   );
 }
+
+/** U04: trusted DB tools whose results carry the user's OWN entities. */
+const TRUSTED_ENTITY_TOOLS = new Set([
+  "list_email_search_tasks",
+  "get_email_search_task_emails",
+  "list_email_inboxes",
+  "fetch_unread_emails",
+]);

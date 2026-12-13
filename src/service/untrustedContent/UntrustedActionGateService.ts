@@ -7,6 +7,7 @@
 import { createHash } from "crypto";
 import { isSinkTool, isEscalationTool } from "@/config/untrustedToolPolicy";
 import { ArgumentProvenanceService } from "@/service/untrustedContent/ArgumentProvenanceService";
+import { resolveEffectIndicators } from "@/service/untrustedContent/ProvenanceEffectResolver";
 import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import type { SinkAuditEntry } from "@/modules/AIChatTaintModule";
 import type {
@@ -105,10 +106,27 @@ export class UntrustedActionGateService {
       return { action: "normal", decisionKind: "allowed_normal", oneShotOnly: false };
     }
 
+    // U04: schema-aware effect resolution — the provenance check runs
+    // against the union of raw args AND the actual effect (e.g. the
+    // recipients stored on a draft record), so a steered draft cannot hide
+    // an untrusted-origin recipient behind a referenced id.
+    const effectIndicators = await resolveEffectIndicators(
+      input.toolName,
+      input.args
+    );
     const provenanceResult = this.provenance.check({
       toolName: input.toolName,
       args: input.args,
-      snapshot,
+      snapshot: {
+        ...snapshot,
+        untrustedIndicators: {
+          emails: [...snapshot.untrustedIndicators.emails, ...effectIndicators.emails],
+          domains: [...snapshot.untrustedIndicators.domains, ...effectIndicators.domains],
+          urls: [...snapshot.untrustedIndicators.urls, ...effectIndicators.urls],
+          phones: [...snapshot.untrustedIndicators.phones, ...effectIndicators.phones],
+          paths: [...snapshot.untrustedIndicators.paths, ...effectIndicators.paths],
+        },
+      },
     });
     const escalation = isEscalationTool(input.toolName);
     const sourceOrigins = [

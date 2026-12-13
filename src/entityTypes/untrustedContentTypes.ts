@@ -51,6 +51,8 @@ export interface TaintSourceRecord {
   readonly injectionDetected: boolean;
   readonly injectionCategory?: InjectionCategory;
   readonly recordedAt: string;
+  /** U04: capped indicators seen in THIS source, for finding attribution. */
+  readonly indicators?: TaintIndicators;
 }
 
 /** Normalized indicators extracted from tool output or trusted text. */

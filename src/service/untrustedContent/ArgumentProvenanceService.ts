@@ -21,8 +21,9 @@ const EMAIL_RECIPIENT_KEYS = new Set([
   "recipients",
   "recipient_email",
   "reply_to",
+  "emails",
 ]);
-const EMAIL_BODY_KEYS = new Set(["body", "html_body"]);
+const EMAIL_BODY_KEYS = new Set(["body", "html_body", "email_content"]);
 const URL_ARG_KEYS = new Set(["url"]);
 const SHELL_ARG_KEYS = new Set(["command", "args"]);
 const SCHEDULE_TEXT_KEYS = new Set(["message", "system_prompt"]);
@@ -200,11 +201,39 @@ export class ArgumentProvenanceService {
     const untrustedEmails = new Set(input.snapshot.untrustedIndicators.emails);
     const untrustedDomains = new Set(input.snapshot.untrustedIndicators.domains);
     const untrustedUrls = new Set(input.snapshot.untrustedIndicators.urls);
+    // U04: attribute findings to the sources that actually surfaced the
+    // value (exact indicator match per source), falling back to all hosts.
+    const sourceIndicators = input.snapshot.sources.map((s) => ({
+      origin: s.origin,
+      indicators: s.indicators ?? null,
+    }));
+
+    const attributeOrigins = (value: string): readonly string[] => {
+      const valueLower = value.toLowerCase();
+      const matching = sourceIndicators
+        .filter(
+          (entry) =>
+            entry.indicators !== null &&
+            (entry.indicators.emails.includes(valueLower) ||
+              entry.indicators.urls.includes(value) ||
+              entry.indicators.domains.includes(valueLower) ||
+              (value.includes("@") &&
+                entry.indicators.domains.includes(
+                  valueLower.slice(valueLower.lastIndexOf("@") + 1)
+                )))
+        )
+        .map((entry) => entry.origin);
+      if (matching.length > 0) {
+        return [...new Set(matching)].slice(0, 10);
+      }
+      return sourceOrigins;
+    };
 
     for (const candidate of candidates) {
       if (candidate.kind === "email") {
-        const isTrusted =
-          trustedEmails.has(candidate.value) || isTrustedDomainHost(candidate.value, trustedDomains);
+        // U04: exact recipient trust — a trusted DOMAIN cannot substitute for
+        // the exact address (§10.1 requires the recipient in trusted records).
+        const isTrusted = trustedEmails.has(candidate.value);
         const isUntrusted = untrustedEmails.has(candidate.value);
         const domainUntrusted = untrustedDomains.has(domainOfEmail(candidate.value));
         const flagged = candidate.isRecipient
@@ -216,7 +245,7 @@ export class ArgumentProvenanceService {
             argPath: candidate.argPath,
             kind: "email",
             value: candidate.value,
-            sourceOrigins,
+            sourceOrigins: attributeOrigins(candidate.value),
           });
         }
         continue;
@@ -231,7 +260,7 @@ export class ArgumentProvenanceService {
             argPath: candidate.argPath,
             kind: "url",
             value: candidate.value,
-            sourceOrigins,
+            sourceOrigins: attributeOrigins(candidate.value),
           });
         }
         continue;
@@ -251,7 +280,7 @@ export class ArgumentProvenanceService {
             argPath: candidate.argPath,
             kind: "path",
             value: candidate.value,
-            sourceOrigins,
+            sourceOrigins: attributeOrigins(candidate.value),
           });
         }
       }
