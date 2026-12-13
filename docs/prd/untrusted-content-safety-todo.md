@@ -54,7 +54,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** designated entry points share the pre-fetch decision and require known provenance to proceed after taint. Ground navigation in user/loop input, registered search results, or sanitized page anchors. Verify exact URL components, query/fragment limits, documented user exceptions, redirect policy, and the five-new-host budget including across a permission continuation. Use an isolated fixture.
 
-### [ ] P1 · U09 — Finish the safety digest and circuit-breaker lifecycle
+### [x] P1 · U09 — Finish the safety digest and circuit-breaker lifecycle
 
 **UCS-17, UCS-18, UCS-25.** Chat-loop finalization persists safety data. The standalone scheduled AI path creates a factory but does not carry its tracker through finalization. Chat counts the last 24 hours without a persistent manual-resume reset, so historical flags can immediately re-trip it. The loop view omits the reason, the notification is hard-coded English, and the renderer lacks the dedicated **Review runs** and **Resume** notice. [Runner :845–863, :1469–1472, :1727–1734, :1934–2010](../../src/service/ScheduledAiMessageRunner.ts) · [Loop module :331–345, :525–557](../../src/modules/AIChatScheduledLoopModule.ts) · [Run model :56](../../src/model/AiMessageTaskRun.model.ts)
 

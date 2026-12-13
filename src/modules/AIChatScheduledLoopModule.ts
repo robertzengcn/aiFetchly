@@ -554,6 +554,7 @@ export class AIChatScheduledLoopModule extends BaseModule {
       expiresAt: expiresAt.toISOString(),
       latestRunId: latest?.id,
       latestErrorCode: latest?.error_code ?? undefined,
+      reason: schedule.terminal_reason ?? undefined,
     };
   }
 

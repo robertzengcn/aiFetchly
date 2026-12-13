@@ -942,6 +942,7 @@ export class ScheduleTaskModel extends BaseDb {
    */
   async resumeIntervalSchedule(id: number, nextRunAt: Date): Promise<void> {
     assertNotWorker("resumeIntervalSchedule");
+    const now = new Date();
     await this.repository.update(
       { id },
       {
@@ -950,7 +951,10 @@ export class ScheduleTaskModel extends BaseDb {
         next_run_time: nextRunAt,
         terminal_reason: null,
         consecutive_failure_count: 0,
-        last_modified: new Date(),
+        // UCS-18: an explicit user resume resets the circuit-breaker window so
+        // historical flags cannot immediately re-trip the loop.
+        safety_window_reset_at: now,
+        last_modified: now,
       }
     );
   }

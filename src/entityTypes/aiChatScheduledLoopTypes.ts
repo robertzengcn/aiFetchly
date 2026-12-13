@@ -129,6 +129,26 @@ export interface ScheduledLoopView {
   readonly expiresAt: string;
   readonly latestRunId?: number;
   readonly latestErrorCode?: string;
+  /**
+   * Stable schedule terminal/pause reason (e.g.
+   * `UNTRUSTED_INJECTION_CIRCUIT_BREAKER`). Absent when active.
+   */
+  readonly reason?: string;
+}
+
+/**
+ * Renderer-safe recent-run item for the scheduled-loop run review (UCS-18).
+ * Counts only — never assistant content, tool output, or external content.
+ */
+export interface ScheduledLoopRunReviewItem {
+  readonly id: number;
+  readonly status: string;
+  readonly startedAt: string | null;
+  readonly flagged: boolean;
+  readonly sourcesRead: number;
+  readonly injectionWarnings: number;
+  readonly executed: number;
+  readonly blocked: number;
 }
 
 /** Response returned after creating a scheduled loop. */

@@ -2881,6 +2881,23 @@ export default {
         "Resumen de seguridad: {sources} fuentes leídas, {warnings} avisos, {executed} acciones ejecutadas, {blocked} bloqueadas",
       circuitBreaker:
         "Bucle pausado: el contenido externo intentó instruir a la IA repetidamente.",
+      reviewRuns: "Revisar ejecuciones",
+      reviewRunsTitle: "Ejecuciones recientes",
+      reviewRunsEmpty: "Aún no hay ejecuciones registradas.",
+      resumeLoop: "Reanudar bucle",
+      runFlagged: "Aviso de contenido externo",
+      runClean: "Sin avisos",
+      runStatus: "Estado",
+      runStarted: "Inicio",
+      close: "Cerrar",
+      notifications: {
+        permissionRequiredTitle: "AiFetchly — permiso necesario",
+        permissionRequiredBody:
+          "Una ejecución programada quiere usar {tool}. Haz clic para revisar.",
+        pausedTitle: "AiFetchly — bucle en pausa",
+        pausedBody:
+          "El contenido externo intentó instruir a la IA repetidamente. Revisa las ejecuciones recientes antes de reanudar.",
+      },
       enableTools: "Permitir herramientas integradas sin supervisión",
       extendedCapabilities: "Capacidades extendidas",
       allowSkills: "Permitir skills importadas",

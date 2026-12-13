@@ -526,7 +526,7 @@ const handleSubmit = async () => {
           maxRuntimeMs: aiMessageFormState.value.maxRuntimeMs,
           maxContinueCalls: aiMessageFormState.value.maxContinueCalls,
           workspacePath: aiMessageFormState.value.workspacePath.trim() || null,
-          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload() ?? null,
+          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload?.() ?? null,
         });
         // UCS-16: a prompt/tool edit that invalidated consent tells the user
         // to confirm again (localized notice).
@@ -550,7 +550,7 @@ const handleSubmit = async () => {
           maxRuntimeMs: aiMessageFormState.value.maxRuntimeMs,
           maxContinueCalls: aiMessageFormState.value.maxContinueCalls,
           workspacePath: aiMessageFormState.value.workspacePath.trim() || undefined,
-          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload() ?? null,
+          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload?.() ?? null,
         })
         submitData.task_id = taskId
       }

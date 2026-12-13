@@ -2866,6 +2866,23 @@ export default {
         "Sicherheitszusammenfassung: {sources} Quellen gelesen, {warnings} Warnungen, {executed} Aktionen ausgeführt, {blocked} blockiert",
       circuitBreaker:
         "Schleife pausiert: Externer Inhalt hat wiederholt versucht, die KI zu instruieren.",
+      reviewRuns: "Läufe prüfen",
+      reviewRunsTitle: "Letzte Läufe",
+      reviewRunsEmpty: "Noch keine Läufe aufgezeichnet.",
+      resumeLoop: "Schleife fortsetzen",
+      runFlagged: "Warnung zu externem Inhalt",
+      runClean: "Keine Warnung",
+      runStatus: "Status",
+      runStarted: "Gestartet",
+      close: "Schließen",
+      notifications: {
+        permissionRequiredTitle: "AiFetchly — Berechtigung erforderlich",
+        permissionRequiredBody:
+          "Ein geplanter Lauf möchte {tool} verwenden. Klicken zum Prüfen.",
+        pausedTitle: "AiFetchly — Schleife pausiert",
+        pausedBody:
+          "Externer Inhalt hat wiederholt versucht, die KI zu instruieren. Prüfe die letzten Läufe, bevor du fortsetzt.",
+      },
       enableTools: "Integrierte Tools unbeaufsichtigt ausführen erlauben",
       extendedCapabilities: "Erweiterte Fähigkeiten",
       allowSkills: "Importierte Skills erlauben",

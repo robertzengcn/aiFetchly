@@ -12,6 +12,15 @@ import { Token } from "@/modules/token";
 import { log } from "@/modules/Logger";
 import { ScheduledRunSafetyTracker } from "@/service/untrustedContent/ScheduledRunSafetyTracker";
 import {
+  hasPersistableSafetyDigest,
+  resolveBreakerWindowStart,
+  shouldTripCircuitBreaker,
+  UNTRUSTED_CIRCUIT_BREAKER_REASON,
+} from "@/service/untrustedContent/ScheduledSafetyCircuitBreaker";
+import type { ScheduledLoopNotificationKind } from "@/service/untrustedContent/ScheduledLoopNotificationText";
+import { resolveScheduledLoopNotificationText } from "@/service/untrustedContent/ScheduledLoopNotificationText";
+import { SystemSettingController } from "@/controller/SystemSettingController";
+import {
   CIRCUIT_BREAKER_THRESHOLD,
   CIRCUIT_BREAKER_WINDOW_MS,
   DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
@@ -602,14 +611,7 @@ export class ScheduledAiMessageRunner {
           engineRegistry.setPendingPermission(conversationId, {
             toolId: event.toolCallId,
           });
-          try {
-            showNotification(
-              "AiFetchly — permission required",
-              `A scheduled run wants to use ${event.toolName}. Click to review.`
-            );
-          } catch {
-            /* notification must never fail the run */
-          }
+          void this.notifyScheduledLoop("permission_required", event.toolName);
           try {
             this.broadcaster.emit({
               conversationId,
@@ -1441,6 +1443,10 @@ export class ScheduledAiMessageRunner {
     // this to honor skip_review=true even for blocking reason codes.
     const outboundSendPreAuthorized =
       await this.resolveOutboundSendPreAuthorized(conversationId, policy);
+    // UCS-18: the standalone path must carry the factory-owned tracker through
+    // finalization so every run (completed, interrupted, or timed out)
+    // persists one safety digest.
+    let safetyTracker: ScheduledRunSafetyTracker | null = null;
 
     let registeredEngine = false;
     try {
@@ -1466,10 +1472,9 @@ export class ScheduledAiMessageRunner {
         };
       }
 
-      const engine = await new AIChatQueryEngineFactory().createScheduled(
-        policy,
-        conversationId
-      );
+      const engineFactory = new AIChatQueryEngineFactory();
+      const engine = await engineFactory.createScheduled(policy, conversationId);
+      safetyTracker = engineFactory.getSafetyTracker();
       engineRegistry.register({
         conversationId,
         engine,
@@ -1507,14 +1512,7 @@ export class ScheduledAiMessageRunner {
           engineRegistry.setPendingPermission(conversationId, {
             toolId: event.toolCallId,
           });
-          try {
-            showNotification(
-              "AiFetchly — permission required",
-              `A scheduled run wants to use ${event.toolName}. Click to review.`
-            );
-          } catch {
-            /* notification must never fail the run */
-          }
+          void this.notifyScheduledLoop("permission_required", event.toolName);
           try {
             this.broadcaster.emit({
               conversationId,
@@ -1703,6 +1701,16 @@ export class ScheduledAiMessageRunner {
           runId,
           "scheduled_turn_failed"
         );
+        if (safetyTracker) {
+          await this.recordRunSafetyDigestAndCircuitBreaker({
+            runId,
+            taskId: task.id,
+            scheduleId: scheduleKey,
+            conversationId,
+            assistantMessageId: `scheduled-assistant-${scheduleKey}-${runId}`,
+            safetyTracker,
+          });
+        }
         return {
           runId,
           status: "timeout",
@@ -1731,6 +1739,7 @@ export class ScheduledAiMessageRunner {
       conversationId,
       startedAt,
       outcome,
+      safetyTracker,
     });
   }
 
@@ -1744,6 +1753,7 @@ export class ScheduledAiMessageRunner {
     conversationId: string;
     startedAt: Date;
     outcome: ScheduledTurnOutcome;
+    safetyTracker?: ScheduledRunSafetyTracker | null;
   }): Promise<ScheduledAiMessageRunResult> {
     const { runId, taskId, scheduleId, conversationId, startedAt, outcome } =
       input;
@@ -1813,6 +1823,18 @@ export class ScheduledAiMessageRunner {
         : "scheduled_turn_failed",
       assistantMessageId
     );
+
+    if (input.safetyTracker) {
+      await this.recordRunSafetyDigestAndCircuitBreaker({
+        runId,
+        taskId,
+        scheduleId,
+        conversationId,
+        assistantMessageId:
+          assistantMessageId ?? `scheduled-assistant-${scheduleId}-${runId}`,
+        safetyTracker: input.safetyTracker,
+      });
+    }
 
     return {
       runId,
@@ -1933,7 +1955,7 @@ export class ScheduledAiMessageRunner {
     try {
       const digest = input.safetyTracker.buildDigest();
       const hadSignal = input.safetyTracker.hadSecuritySignal();
-      if (digest.sourcesRead <= 0 && !hadSignal) {
+      if (!hasPersistableSafetyDigest(digest.sourcesRead, hadSignal)) {
         return;
       }
       await this.runModule.updateSafetyDigest(
@@ -1973,19 +1995,27 @@ export class ScheduledAiMessageRunner {
       if (!hadSignal) {
         return;
       }
-      const since = new Date(Date.now() - CIRCUIT_BREAKER_WINDOW_MS);
+      // UCS-18: the 24-hour window is anchored to the most recent explicit
+      // user resume, so flags the user already reviewed cannot immediately
+      // re-trip the loop after resuming.
+      const resetAt = await this.readSafetyWindowResetAt(input.scheduleId);
+      const since = resolveBreakerWindowStart({
+        nowMs: Date.now(),
+        windowMs: CIRCUIT_BREAKER_WINDOW_MS,
+        resetAt,
+      });
       const flaggedRuns = await this.runModule.countSecuritySignaledRunsSince(
         input.taskId,
         since
       );
-      if (flaggedRuns < CIRCUIT_BREAKER_THRESHOLD) {
+      if (!shouldTripCircuitBreaker(flaggedRuns, CIRCUIT_BREAKER_THRESHOLD)) {
         return;
       }
       // Circuit breaker: pause the loop and notify (UCS-18). Resuming needs
       // explicit user action via the scheduled-loop resume IPC.
       await this.scheduleModel.pauseWithReason(
         input.scheduleId,
-        "UNTRUSTED_INJECTION_CIRCUIT_BREAKER"
+        UNTRUSTED_CIRCUIT_BREAKER_REASON
       );
       log.info(
         `[scheduled-safety] ${JSON.stringify({
@@ -1996,10 +2026,7 @@ export class ScheduledAiMessageRunner {
         })}`
       );
       try {
-        showNotification(
-          "AiFetchly — loop paused",
-          "External content repeatedly tried to instruct the AI. Review the recent runs before resuming."
-        );
+        await this.notifyScheduledLoop("circuit_breaker");
       } catch {
         /* notification must never fail the run */
       }
@@ -2009,6 +2036,46 @@ export class ScheduledAiMessageRunner {
       // Safety bookkeeping must never fail the run result.
       console.warn("[scheduled-safety] digest/circuit-breaker failed:", err);
     }
+  }
+
+  /**
+   * Read the persistent manual-resume baseline for the circuit breaker. A read
+   * failure must not suppress the breaker, so it falls back to the plain
+   * window.
+   */
+  private async readSafetyWindowResetAt(
+    scheduleId: number
+  ): Promise<Date | null> {
+    try {
+      const schedule = await this.scheduleModel.getScheduleById(scheduleId);
+      return schedule?.safety_window_reset_at ?? null;
+    } catch (err) {
+      console.warn("[scheduled-safety] breaker baseline read failed:", err);
+      return null;
+    }
+  }
+
+  /**
+   * Emit a localized scheduled-loop notification (UCS-18/UCS-25). Locale
+   * resolution is best-effort; the resolver already falls back to English.
+   */
+  private async notifyScheduledLoop(
+    kind: ScheduledLoopNotificationKind,
+    toolName?: string
+  ): Promise<void> {
+    let locale = "en";
+    try {
+      const controller = new SystemSettingController();
+      await controller.ensureConnection();
+      locale = await controller.getLanguagePreference();
+    } catch {
+      /* fall back to English */
+    }
+    const text = resolveScheduledLoopNotificationText(locale, kind, toolName);
+    if (!text.title && !text.body) {
+      return;
+    }
+    showNotification(text.title, text.body);
   }
 
   private async failFast(

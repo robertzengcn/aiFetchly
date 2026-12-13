@@ -2862,6 +2862,23 @@ export default {
       autoApprove: "Run approved tools without asking",
       autoApproveWarning:
         "These tools will run automatically on every occurrence while the loop is active.",
+      reviewRuns: "Review runs",
+      reviewRunsTitle: "Recent runs",
+      reviewRunsEmpty: "No runs recorded yet.",
+      resumeLoop: "Resume loop",
+      runFlagged: "External content warning",
+      runClean: "No warning",
+      runStatus: "Status",
+      runStarted: "Started",
+      close: "Close",
+      notifications: {
+        permissionRequiredTitle: "AiFetchly — permission required",
+        permissionRequiredBody:
+          "A scheduled run wants to use {tool}. Click to review.",
+        pausedTitle: "AiFetchly — loop paused",
+        pausedBody:
+          "External content repeatedly tried to instruct the AI. Review the recent runs before resuming.",
+      },
       enableTools: "Allow built-in tools to run unattended",
       extendedCapabilities: "Extended capabilities",
       allowSkills: "Allow imported skills",

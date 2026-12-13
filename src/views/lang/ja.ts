@@ -2827,6 +2827,23 @@ export default {
         "安全サマリー: {sources} 件のソースを読み取り、{warnings} 件の警告、{executed} 件のアクションを実行、{blocked} 件をブロック",
       circuitBreaker:
         "ループを一時停止しました：外部コンテンツが繰り返し AI に指示しようとしました。",
+      reviewRuns: "実行履歴を確認",
+      reviewRunsTitle: "最近の実行",
+      reviewRunsEmpty: "実行履歴はまだありません。",
+      resumeLoop: "ループを再開",
+      runFlagged: "外部コンテンツの警告",
+      runClean: "警告なし",
+      runStatus: "状態",
+      runStarted: "開始",
+      close: "閉じる",
+      notifications: {
+        permissionRequiredTitle: "AiFetchly — 権限が必要です",
+        permissionRequiredBody:
+          "定期実行が {tool} を使用しようとしています。クリックして確認してください。",
+        pausedTitle: "AiFetchly — ループを一時停止しました",
+        pausedBody:
+          "外部コンテンツが繰り返し AI に指示しようとしました。再開する前に最近の実行を確認してください。",
+      },
       enableTools: "組み込みツールの無人実行を許可",
       extendedCapabilities: "拡張機能",
       allowSkills: "インポートスキルを許可",

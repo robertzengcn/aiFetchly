@@ -46,6 +46,22 @@ const SCHEDULED_LOOP_UNTRUSTED_KEYS: readonly (readonly string[])[] = [
   ["confirmPhrase"],
 ];
 
+const SCHEDULED_LOOP_RUN_REVIEW_KEYS: readonly (readonly string[])[] = [
+  ["reviewRuns"],
+  ["reviewRunsTitle"],
+  ["reviewRunsEmpty"],
+  ["resumeLoop"],
+  ["runFlagged"],
+  ["runClean"],
+  ["runStatus"],
+  ["runStarted"],
+  ["close"],
+  ["notifications", "permissionRequiredTitle"],
+  ["notifications", "permissionRequiredBody"],
+  ["notifications", "pausedTitle"],
+  ["notifications", "pausedBody"],
+];
+
 function assertLocalizedValue(localeName: string, value: unknown, path: readonly string[]): void {
   expect(
     typeof value === "string" && value.trim().length > 0,
@@ -87,6 +103,13 @@ describe("UCS-25 locale parity for untrusted-content safety UI", () => {
         resolve(scheduledLoop as Section, ["circuitBreaker"]),
         ["scheduledLoop", "circuitBreaker"],
       );
+      for (const path of SCHEDULED_LOOP_RUN_REVIEW_KEYS) {
+        assertLocalizedValue(
+          localeName,
+          resolve(scheduledLoop as Section, path),
+          ["scheduledLoop", ...path],
+        );
+      }
     });
   }
 

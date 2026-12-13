@@ -216,4 +216,16 @@ export class ScheduleTaskEntity extends AuditableEntity {
     comment: "Stable stop/expiry/failure reason code",
   })
   terminal_reason!: string | null;
+
+  /**
+   * UCS-18: baseline for the untrusted-content circuit breaker's 24-hour
+   * flagged-run count. Written ONLY by an explicit user resume so historical
+   * flags cannot immediately re-trip a loop the user just reviewed.
+   */
+  @Column("datetime", {
+    nullable: true,
+    comment:
+      "Untrusted circuit-breaker window baseline; set on explicit user resume",
+  })
+  safety_window_reset_at!: Date | null;
 }

@@ -106,6 +106,17 @@
             @click="runScheduledLoopControl('resume')"
           />
           <v-btn
+            size="x-small"
+            variant="text"
+            icon="mdi-history"
+            data-testid="scheduled-loop-review-runs"
+            :aria-label="
+              t('aiChatV2.scheduledLoop.reviewRuns') || 'Review runs'
+            "
+            :title="t('aiChatV2.scheduledLoop.reviewRuns') || 'Review runs'"
+            @click="openScheduledLoopRunReview"
+          />
+          <v-btn
             v-if="
               activeScheduledLoop.status !== 'stopped' &&
               activeScheduledLoop.status !== 'expired'
@@ -404,6 +415,29 @@
         {{ t('aiProvider.tool_warning') || 'This local provider has not confirmed tool support. Tools are disabled for this conversation.' }}
       </v-alert>
 
+      <v-alert
+        v-if="isCircuitBreakerPaused"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="mb-2"
+        data-testid="scheduled-loop-circuit-breaker-notice"
+      >
+        <span>{{
+          t("aiChatV2.scheduledLoop.circuitBreaker") ||
+          "Loop paused: external content repeatedly tried to instruct the AI."
+        }}</span>
+        <v-btn
+          size="x-small"
+          variant="text"
+          class="ml-2"
+          data-testid="scheduled-loop-circuit-breaker-review"
+          @click="openScheduledLoopRunReview"
+        >
+          {{ t("aiChatV2.scheduledLoop.reviewRuns") || "Review runs" }}
+        </v-btn>
+      </v-alert>
+
       <v-dialog v-model="showWorkspaceMemory" max-width="760">
         <v-card>
           <v-card-title class="d-flex align-center">
@@ -524,6 +558,15 @@
       :prompt="pendingScheduledLoop.action.prompt"
       @confirm="onScheduledLoopApprovalConfirm"
       @cancel="onScheduledLoopApprovalCancel"
+    />
+
+    <ScheduledLoopRunReviewDialog
+      v-model="showScheduledLoopRunReview"
+      :runs="scheduledLoopRuns"
+      :loading="scheduledLoopRunsLoading"
+      :can-resume="activeScheduledLoop?.status === 'paused'"
+      :circuit-breaker-paused="isCircuitBreakerPaused"
+      @resume="onScheduledLoopReviewResume"
     />
 
     <!-- Ambiguity chooser (shared component — capability parity FR-IMG-006). -->
@@ -838,6 +881,9 @@ import SkillApprovalCard from "../aiChat/SkillApprovalCard.vue";
 import MCPToolManager from "../aiChat/MCPToolManager.vue";
 import AgentTaskListDialog from "./AgentTaskListDialog.vue";
 import ScheduledLoopToolApprovalDialog from "./ScheduledLoopToolApprovalDialog.vue";
+import ScheduledLoopRunReviewDialog from "./ScheduledLoopRunReviewDialog.vue";
+import { listAiMessageTaskRuns } from "@/views/api/aiMessageTask";
+import { UNTRUSTED_CIRCUIT_BREAKER_REASON } from "@/service/untrustedContent/ScheduledSafetyCircuitBreaker";
 import GeneratedImageChooserDialog from "./GeneratedImageChooserDialog.vue";
 import { cancelAgentTask } from "@/views/api/agentRuntime";
 import GeneratedImageBatchConfirmDialog from "./GeneratedImageBatchConfirmDialog.vue";
@@ -888,6 +934,7 @@ import type {
 import type {
   ScheduledLoopView,
   ScheduledLoopParseErrorCode,
+  ScheduledLoopRunReviewItem,
   ChatV2ConversationUpdatedEvent,
   ChatV2ScheduledStreamEvent,
 } from "@/entityTypes/aiChatScheduledLoopTypes";
@@ -2593,6 +2640,9 @@ function resetScheduledLoopViewState(): void {
   pendingScheduledLoop.value = null;
   stagedScheduledLoopAccept = null;
   showScheduledLoopApproval.value = false;
+  showScheduledLoopRunReview.value = false;
+  scheduledLoopRuns.value = [];
+  scheduledLoopRunsLoading.value = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3062,6 +3112,91 @@ async function runScheduledLoopControl(
     return false;
   }
   return true;
+}
+
+/** UCS-18: map one persisted run row to the renderer-safe review item. */
+function toScheduledLoopRunReviewItem(
+  raw: unknown
+): ScheduledLoopRunReviewItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const id = Number(row.id);
+  if (!Number.isFinite(id)) return null;
+  const flagValue = row.had_untrusted_security_signal;
+  const flagged =
+    flagValue === true || flagValue === 1 || flagValue === "true";
+  let sourcesRead = 0;
+  let injectionWarnings = 0;
+  let executed = 0;
+  let blocked = 0;
+  const digestRaw = row.safety_digest_json;
+  if (typeof digestRaw === "string" && digestRaw.trim().length > 0) {
+    try {
+      const digest = JSON.parse(digestRaw) as Record<string, unknown>;
+      sourcesRead = Number(digest.sourcesRead) || 0;
+      injectionWarnings = Number(digest.injectionWarnings) || 0;
+      const sinksExecuted = digest.sinksExecuted as
+        | Record<string, unknown>
+        | undefined;
+      executed =
+        (Number(sinksExecuted?.emailActions) || 0) +
+        (Number(sinksExecuted?.fileWrites) || 0) +
+        (Number(sinksExecuted?.other) || 0);
+      blocked =
+        (Array.isArray(digest.sinksBlocked) ? digest.sinksBlocked.length : 0) +
+        (Array.isArray(digest.sinksPaused) ? digest.sinksPaused.length : 0);
+    } catch {
+      /* malformed digest: counts stay zero, flag still shown */
+    }
+  }
+  const startedRaw = row.started_at;
+  const startedAt =
+    typeof startedRaw === "string"
+      ? startedRaw
+      : typeof startedRaw === "number"
+        ? new Date(startedRaw).toISOString()
+        : null;
+  return {
+    id,
+    status: typeof row.status === "string" ? row.status : "unknown",
+    startedAt,
+    flagged,
+    sourcesRead,
+    injectionWarnings,
+    executed,
+    blocked,
+  };
+}
+
+/** UCS-18: open the run review and load recent runs for the active loop. */
+async function openScheduledLoopRunReview(): Promise<void> {
+  const loop = activeScheduledLoop.value;
+  showScheduledLoopRunReview.value = true;
+  scheduledLoopRuns.value = [];
+  if (!loop) return;
+  scheduledLoopRunsLoading.value = true;
+  try {
+    const result = await listAiMessageTaskRuns(loop.taskId, 1, 20);
+    // Ignore stale responses after a conversation switch (dialog was reset).
+    if (!showScheduledLoopRunReview.value) return;
+    if (activeScheduledLoop.value?.taskId !== loop.taskId) return;
+    scheduledLoopRuns.value = (result.items ?? [])
+      .map(toScheduledLoopRunReviewItem)
+      .filter(
+        (item): item is ScheduledLoopRunReviewItem => item !== null
+      );
+  } catch {
+    scheduledLoopRuns.value = [];
+  } finally {
+    scheduledLoopRunsLoading.value = false;
+  }
+}
+
+/** UCS-18: resume from the review dialog closes it on success. */
+async function onScheduledLoopReviewResume(): Promise<void> {
+  if (await runScheduledLoopControl("resume")) {
+    showScheduledLoopRunReview.value = false;
+  }
 }
 
 /**
@@ -3717,6 +3852,15 @@ const activeSuccessorTurns = ref(new Map<string, SuccessorTurnState>());
 /** Active scheduled loop for the current conversation (renderer display only;
  * the main process is authoritative via getScheduledLoopStatus). */
 const activeScheduledLoop = ref<ScheduledLoopView | null>(null);
+/** UCS-18: circuit-breaker pause derived from the persisted terminal reason. */
+const isCircuitBreakerPaused = computed<boolean>(
+  () =>
+    activeScheduledLoop.value?.status === "paused" &&
+    activeScheduledLoop.value?.reason === UNTRUSTED_CIRCUIT_BREAKER_REASON
+);
+const showScheduledLoopRunReview = ref(false);
+const scheduledLoopRuns = ref<ScheduledLoopRunReviewItem[]>([]);
+const scheduledLoopRunsLoading = ref(false);
 /** Parsed scheduled-loop action staged for tool approval before persistence. */
 type PendingScheduledLoop = {
   readonly action: {

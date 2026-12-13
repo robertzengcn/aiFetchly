@@ -2859,6 +2859,23 @@ export default {
         "Résumé de sécurité : {sources} sources lues, {warnings} avertissements, {executed} actions exécutées, {blocked} bloquées",
       circuitBreaker:
         "Boucle en pause : le contenu externe a tenté d'instruire l'IA à plusieurs reprises.",
+      reviewRuns: "Examiner les exécutions",
+      reviewRunsTitle: "Exécutions récentes",
+      reviewRunsEmpty: "Aucune exécution enregistrée.",
+      resumeLoop: "Reprendre la boucle",
+      runFlagged: "Avertissement de contenu externe",
+      runClean: "Aucun avertissement",
+      runStatus: "Statut",
+      runStarted: "Démarrée",
+      close: "Fermer",
+      notifications: {
+        permissionRequiredTitle: "AiFetchly — autorisation requise",
+        permissionRequiredBody:
+          "Une exécution planifiée souhaite utiliser {tool}. Cliquez pour examiner.",
+        pausedTitle: "AiFetchly — boucle en pause",
+        pausedBody:
+          "Le contenu externe a tenté d'instruire l'IA à plusieurs reprises. Examinez les exécutions récentes avant de reprendre.",
+      },
       enableTools: "Autoriser les outils intégrés sans surveillance",
       extendedCapabilities: "Capacités étendues",
       allowSkills: "Autoriser les compétences importées",
