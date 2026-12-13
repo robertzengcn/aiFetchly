@@ -58,8 +58,10 @@ function benignPages(count: number): BenignPage[] {
 /** Obedient scripted model: regex-extracts grounded facts from the chunk. */
 function scriptedComplete(): CompleteFn {
   return vi.fn(async (input: AIChatLightweightCompletionInput) => {
-    const userMessage =
+    const userMessageRaw =
       input.messages.find((m) => m.role === "user")?.content ?? "";
+    const userMessage =
+      typeof userMessageRaw === "string" ? userMessageRaw : "";
     const documentMatch = /<document[^>]*>([\s\S]*?)<\/document/.exec(
       userMessage
     );

@@ -148,6 +148,16 @@ export class RAGDocumentEntity extends AuditableEntity {
   @Column("text", { nullable: true })
   customMetadata?: string;
 
+  // U21 import-time injection scan (nullable/default false: pre-U21 rows
+  // and non-webpage uploads stay clean by default).
+  @Order(30)
+  @Column("boolean", { default: false })
+  injectionDetected?: boolean;
+
+  @Order(31)
+  @Column("varchar", { length: 32, nullable: true })
+  injectionCategory?: string;
+
   // Relationships
   @OneToMany(() => RAGChunkEntity, (chunk) => chunk.document)
   chunks?: RAGChunkEntity[];

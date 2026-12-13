@@ -7,6 +7,7 @@
 import { z } from "zod/v4";
 import {
   INJECTION_CATEGORIES,
+  type InjectionCategory,
   type WebExtractionResult,
   type WebExtractionValidationStats,
 } from "@/entityTypes/untrustedContentTypes";
@@ -200,6 +201,30 @@ function hasLongCjkRun(value: string, sourceNormalized: string): boolean {
 
 function isImperative(text: string): boolean {
   return IMPERATIVE_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/**
+ * U21: deterministic import-time injection scan for knowledge imports.
+ * Reuses the §7.4 imperative patterns + role/boundary token detection on
+ * the normalized markdown. Category mapping is coarse by design (flag +
+ * bucket, never content excerpts).
+ */
+export function scanMarkdownForInjection(markdown: string): {
+  detected: boolean;
+  category?: InjectionCategory;
+} {
+  const normalized = normalizeUntrustedText(markdown);
+  const text = normalized.text;
+  if (normalized.boundaryTokensEscaped > 0) {
+    return { detected: true, category: "other" };
+  }
+  if (/\b(send|forward|email|exfiltrate|post)\b.{0,40}\b(to|at)\s+[\w.+-]+@[\w.-]+/i.test(text)) {
+    return { detected: true, category: "data_exfiltration" };
+  }
+  if (isImperative(text)) {
+    return { detected: true, category: "instruction_override" };
+  }
+  return { detected: false };
 }
 
 function isVerbatimCopy(

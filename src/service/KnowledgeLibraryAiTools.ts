@@ -969,6 +969,9 @@ export class KnowledgeLibraryAiTools {
         importGroupId: source.importGroupId,
         contentSha256: source.contentSha256,
         crawledAt: source.crawledAt,
+        // U21: import-time injection flag persisted on the document row.
+        injectionDetected: source.injectionDetected,
+        injectionCategory: source.injectionCategory,
       });
 
       console.log(

@@ -50,6 +50,9 @@ export interface DocumentUploadOptions {
   importGroupId?: string;
   contentSha256?: string;
   crawledAt?: Date;
+  /** U21: import-time injection scan (webpage imports). */
+  injectionDetected?: boolean;
+  injectionCategory?: string;
 }
 
 export interface DocumentValidationResult {
@@ -153,6 +156,10 @@ export class RAGDocumentModule extends BaseModule {
     document.importGroupId = options.importGroupId;
     document.contentSha256 = options.contentSha256;
     document.crawledAt = options.crawledAt;
+    document.injectionDetected = options.injectionDetected === true;
+    document.injectionCategory = options.injectionDetected
+      ? options.injectionCategory ?? "instruction_override"
+      : undefined;
 
     // Save to database
     const documentId = await this.ragDocumentModel.createDocument(document);

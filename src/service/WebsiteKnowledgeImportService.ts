@@ -22,6 +22,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
 import { UrlGuard } from "@/service/UrlGuard";
+import { scanMarkdownForInjection } from "@/service/untrustedContent/WebExtractionValidator";
+import type { InjectionCategory } from "@/entityTypes/untrustedContentTypes";
 import {
   WebsiteContentScrapeService,
   type WebsitePageScrapeResult,
@@ -84,6 +86,9 @@ export interface WebsiteImportSource {
   readonly importGroupId: string;
   readonly sourceRootUrl?: string;
   readonly crawledAt: Date;
+  /** U21: import-time injection scan result (persisted on the document row). */
+  readonly injectionDetected: boolean;
+  readonly injectionCategory?: InjectionCategory;
 }
 
 /** One webpage that could not be scraped/staged. */
@@ -443,12 +448,17 @@ export class WebsiteKnowledgeImportService {
       };
     }
 
+    // U21: import-time injection scan BEFORE staging — the flag rides the
+    // staged header + source record into the document row.
+    const injectionScan = scanMarkdownForInjection(body);
     const staged = buildStagedMarkdown({
       title: scrape.title,
       sourceUrl: safeUrl,
       finalUrl: scrape.finalUrl,
       body,
       crawledAt: new Date(),
+      injectionDetected: injectionScan.detected,
+      injectionCategory: injectionScan.category,
     });
     if (Buffer.byteLength(staged, "utf8") > MAX_MARKDOWN_BYTES_PER_PAGE) {
       return {
@@ -483,7 +493,8 @@ export class WebsiteKnowledgeImportService {
         `finalUrl=${scrape.finalUrl ?? "(same)"} ` +
         `canonical=${canonicalUrl ?? "(none)"} ` +
         `file=${fileName} sizeBytes=${stats.size} ` +
-        `markdownLength=${body.length} links=${scrape.links.length}`
+        `markdownLength=${body.length} links=${scrape.links.length} ` +
+        `injectionDetected=${injectionScan.detected}`
     );
     return {
       source: {
@@ -498,6 +509,10 @@ export class WebsiteKnowledgeImportService {
         importGroupId,
         sourceRootUrl: rootUrl,
         crawledAt: new Date(),
+        injectionDetected: injectionScan.detected,
+        ...(injectionScan.category
+          ? { injectionCategory: injectionScan.category }
+          : {}),
       },
       links: scrape.links,
     };
@@ -634,11 +649,18 @@ function buildStagedMarkdown(args: {
   finalUrl?: string;
   body: string;
   crawledAt: Date;
+  injectionDetected?: boolean;
+  injectionCategory?: InjectionCategory;
 }): string {
   const heading = args.title?.trim() || args.sourceUrl;
   const lines: string[] = [`# ${heading}`, "", `Source URL: ${args.sourceUrl}`];
   if (args.finalUrl && args.finalUrl !== args.sourceUrl) {
     lines.push(`Final URL: ${args.finalUrl}`);
+  }
+  if (args.injectionDetected) {
+    lines.push(
+      `Injection Detected: ${args.injectionCategory ?? "instruction_override"}`
+    );
   }
   lines.push(`Imported At: ${args.crawledAt.toISOString()}`);
   lines.push("", args.body.trimEnd(), "");

@@ -136,7 +136,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** release records hosted small-route readiness and fallback status in release notes as applicable, Mocha and scheduled E2E pass in a supported environment, and the offline evaluation and pilot publish adequacy (≥85%), raw fallback (≤15%), median hosted-small added latency (≤3s), extraction failure (≤3%), benign false positives (≤5%), and median taint prompts per interactive conversation (≤1).
 
-### [ ] Phase 3 · U21 — Extend quarantine to additional sources
+### [x] Phase 3 · U21 — Extend quarantine to additional sources
 
 **PRD §4, design §15.3 item 11.** Extend coverage to website analysis variants, contact extraction, email triage, and website knowledge import. Website import uses the shared scraper today without the designed import-time signal. [Analysis :244–255](../../src/service/WebsiteAnalysisService.ts) · [Knowledge import :418](../../src/service/WebsiteKnowledgeImportService.ts)
 
