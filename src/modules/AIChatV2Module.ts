@@ -435,8 +435,13 @@ export class AIChatV2Module extends BaseModule {
   /** Does this row carry the result receipt for the given toolCallId? */
   private isToolResultFor(
     row: AIChatMessageEntity,
+    conversationId: string,
     toolCallId: string
   ): boolean {
+    // The scan input is already conversation-scoped; this re-check is cheap
+    // defense-in-depth so a broader model query could never leak another
+    // conversation's receipt into this conversation's detail view.
+    if (row.conversationId !== conversationId) return false;
     if (row.messageType !== MessageType.TOOL_RESULT) return false;
     return parseMetadataRecord(row.metadata)?.toolCallId === toolCallId;
   }
@@ -457,7 +462,10 @@ export class AIChatV2Module extends BaseModule {
     );
     if (direct) return direct;
     const rows = await this.chatModule.getConversationMessages(conversationId);
-    return rows.find((row) => this.isToolResultFor(row, toolCallId)) ?? null;
+    return (
+      rows.find((row) => this.isToolResultFor(row, conversationId, toolCallId)) ??
+      null
+    );
   }
 
   /** Build the result section of the detail view from a persisted result row. */

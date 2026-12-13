@@ -57,6 +57,7 @@
         <div v-if="message.metadata?.toolName" class="v2-message__tool-field">
           <strong>{{ t("aiChatV2.tool_name") || "Tool" }}:</strong>
           <button
+            v-if="hasToolCallId"
             type="button"
             class="v2-message__tool-name-link"
             data-testid="tool-call-name-link"
@@ -65,6 +66,7 @@
           >
             {{ message.metadata.toolName }}
           </button>
+          <span v-else>{{ message.metadata.toolName }}</span>
         </div>
         <v-progress-linear
           v-if="toolProgress && typeof toolProgress.progress === 'number'"
@@ -156,6 +158,7 @@
           <div v-if="message.metadata?.toolName" class="v2-message__tool-field">
             <strong>{{ t("aiChatV2.tool_name") || "Tool" }}:</strong>
             <button
+              v-if="hasToolCallId"
               type="button"
               class="v2-message__tool-name-link"
               data-testid="tool-call-name-link"
@@ -164,6 +167,7 @@
             >
               {{ message.metadata.toolName }}
             </button>
+            <span v-else>{{ message.metadata.toolName }}</span>
           </div>
           <div
             v-if="message.metadata?.error || attachLocalImagesErrorLabel"
