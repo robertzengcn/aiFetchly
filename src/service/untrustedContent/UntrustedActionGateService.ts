@@ -86,14 +86,19 @@ export class UntrustedActionGateService {
 
   async evaluate(input: UntrustedGateInput): Promise<UntrustedGateDecision> {
     let snapshot: ConversationTaintSnapshot;
+    // U03: distinguish an unknown ledger state from a known-high snapshot —
+    // unknown state requires a HUMAN decision on every path (scheduled runs
+    // pause even with stored opt-in; interactive prompts one-shot).
+    let ledgerState: "ok" | "unknown" = "ok";
     try {
       snapshot = await this.ledger.getSnapshot(input.conversationId);
     } catch (error) {
       log.error(
-        "[untrusted-gate] ledger read failed; failing closed to high taint:",
+        "[untrusted-gate] ledger read failed; treating state as UNKNOWN (fail closed):",
         error,
       );
       snapshot = failClosedSnapshot();
+      ledgerState = "unknown";
     }
 
     if (!isSinkTool(input.toolName) || snapshot.taintLevel === "none") {
@@ -162,19 +167,50 @@ export class UntrustedActionGateService {
       );
     };
 
-    // Escalation tools are NEVER auto-approved after taint (UCS-17b).
-    if (escalation) {
+    // U03: unknown ledger state requires a human decision on every path —
+    // a stored opt-in can never auto-run a scheduled sink here.
+    if (ledgerState === "unknown") {
+      const flags = ["ledger_state_unknown"];
       if (input.origin === "interactive") {
-        audit("prompted_interactive", ["escalation_tool"]);
+        audit("prompted_interactive", flags);
         emitLog("prompted_interactive");
         return { action: "prompt", decisionKind: "prompted_interactive", oneShotOnly: true, provenance: provenanceResult, promptPreview: preview };
       }
-      audit("blocked_escalation", ["escalation_tool"]);
+      audit("paused_scheduled", flags);
+      emitLog("paused_scheduled");
+      return {
+        action: "pause",
+        decisionKind: "paused_scheduled",
+        oneShotOnly: true,
+        provenance: provenanceResult,
+        promptPreview: preview,
+        blockMessage:
+          "Paused: the conversation's external-content state could not be read, so this action needs explicit confirmation.",
+      };
+    }
+
+    // Escalation tools are NEVER auto-approved after taint (UCS-17b). The
+    // audit carries provenance flags when findings exist (U03/U04).
+    if (escalation) {
+      const escalationFlags = provenanceResult.hasUntrustedOriginArgs
+        ? [
+            "escalation_tool",
+            ...provenanceResult.findings.map((f) => `${f.argPath}:${f.kind}`),
+          ]
+        : ["escalation_tool"];
+      if (input.origin === "interactive") {
+        audit("prompted_interactive", escalationFlags);
+        emitLog("prompted_interactive");
+        return { action: "prompt", decisionKind: "prompted_interactive", oneShotOnly: true, provenance: provenanceResult, promptPreview: preview };
+      }
+      audit("blocked_escalation", escalationFlags);
       emitLog("blocked_escalation");
       return {
         action: "pause",
         decisionKind: "blocked_escalation",
         oneShotOnly: true,
+        provenance: provenanceResult,
+        promptPreview: preview,
         blockMessage: "Escalation tools require explicit confirmation after external content was read.",
       };
     }
@@ -235,25 +271,25 @@ export class UntrustedActionGateService {
       }
     }
 
-    if (snapshot.taintLevel === "high") {
-      if (input.optInValid === true) {
-        audit("allowed_opt_in");
-        emitLog("allowed_opt_in");
-        return { action: "allow", decisionKind: "allowed_opt_in", oneShotOnly: false };
-      }
-      audit("paused_scheduled");
-      emitLog("paused_scheduled");
-      return {
-        action: "pause",
-        decisionKind: "paused_scheduled",
-        oneShotOnly: true,
-        blockMessage:
-          "Paused: this run read external content; acting on it needs the loop's explicit opt-in or your confirmation.",
-      };
+    // U06 decision (PRD §6/§9 as acceptance baseline): an unattended
+    // scheduled sink requires the explicit typed opt-in after ANY taint —
+    // quarantined extractions count as low taint, and clean low-taint calls
+    // still need consent before they run unattended.
+    if (input.optInValid === true) {
+      audit("allowed_opt_in");
+      emitLog("allowed_opt_in");
+      return { action: "allow", decisionKind: "allowed_opt_in", oneShotOnly: false };
     }
-
-    audit("allowed_normal");
-    emitLog("allowed_normal");
-    return { action: "allow", decisionKind: "allowed_normal", oneShotOnly: false };
+    audit("paused_scheduled");
+    emitLog("paused_scheduled");
+    return {
+      action: "pause",
+      decisionKind: "paused_scheduled",
+      oneShotOnly: true,
+      provenance: provenanceResult,
+      promptPreview: preview,
+      blockMessage:
+        "Paused: this run read external content; acting on it needs the loop's explicit opt-in or your confirmation.",
+    };
   }
 }

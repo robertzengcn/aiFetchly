@@ -98,6 +98,13 @@ export async function enforceScheduledUntrustedGate(
         result: {
           error: "Permission required",
           needsPermissionPrompt: true,
+          // U03: the scheduled pause card carries the one-shot contract and
+          // the taint provenance preview so the renderer renders the
+          // provenance card instead of a generic prompt.
+          oneShotOnly: decision.oneShotOnly === true,
+          ...(decision.promptPreview
+            ? { taintProvenance: decision.promptPreview }
+            : {}),
           ...(decision.blockMessage ? { gateReason: decision.blockMessage } : {}),
         },
         execution_time_ms: 0,

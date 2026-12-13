@@ -33,6 +33,7 @@ import { AIChatCompactionModule } from "@/modules/AIChatCompactionModule";
 import { AIChatArchiveModule } from "@/modules/AIChatArchiveModule";
 import { AIChatToolApprovalModule } from "@/modules/AIChatToolApprovalModule";
 import { ToolResultModule } from "@/modules/ToolResultModule";
+import { AiMessageTaskModule } from "@/modules/AiMessageTaskModule";
 
 /**
  * Builds production {@link AIChatQueryEngine} instances for non-interactive
@@ -68,6 +69,8 @@ export class AIChatQueryEngineFactory {
     emailCap: DEFAULT_MAX_UNTRUSTED_EMAIL_ACTIONS_PER_RUN,
     fileCap: DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN,
   });
+  private taskRunId: number | null = null;
+  private scheduledConversationId: string | undefined = undefined;
 
   /** Per-run safety tracker for the current scheduled engine (UCS-18). */
   getSafetyTracker(): ScheduledRunSafetyTracker {
@@ -88,8 +91,11 @@ export class AIChatQueryEngineFactory {
   async createScheduled(
     policy: AiMessageTaskToolPolicy,
     conversationId?: string,
-    safetyTracker?: ScheduledRunSafetyTracker
+    safetyTracker?: ScheduledRunSafetyTracker,
+    taskRunId?: number
   ): Promise<AIChatQueryEngine> {
+    this.taskRunId = taskRunId ?? null;
+    this.scheduledConversationId = conversationId;
     this.safetyTracker =
       safetyTracker ??
       new ScheduledRunSafetyTracker({
@@ -167,6 +173,26 @@ export class AIChatQueryEngineFactory {
       toolFilter: (name) => this.isToolAllowed(name, policy, approvalMode),
       compactionCoordinator: coordinator,
       contextAssembler: assembler,
+      // U03: recheck the scheduled hard requirements with CURRENT state when
+      // a paused sink is approved and resumed — provenance blocks, caps,
+      // unknown ledger state, and mid-run consent revocation stay binding.
+      resumeGateCheck: async ({ toolName, args }) => {
+        if (!isSinkTool(toolName)) return null;
+        const gateOutcome = await enforceScheduledUntrustedGate({
+          gate: new UntrustedActionGateService(),
+          toolName,
+          args,
+          context: {
+            conversationId: this.scheduledConversationId,
+            toolCallId: toolName,
+          },
+          taskRunId: this.taskRunId ?? policy.taskId ?? null,
+          optInValid: await this.computeOptInValidFresh(policy, toolName),
+          safetyTracker: this.safetyTracker,
+          taskPolicy: policy,
+        });
+        return gateOutcome.action === "proceed" ? null : gateOutcome.toolResult;
+      },
     });
   }
 
@@ -259,6 +285,26 @@ export class AIChatQueryEngineFactory {
       approvalMode: mode,
     });
 
+    // §12.3 + U03: the taint gate runs BEFORE the base-policy pause so a
+    // gated tool's permission card still carries the hard taint requirements
+    // (one-shot, provenance highlight). A gate pause/block always wins; the
+    // base-policy pause otherwise still applies afterwards.
+    if (isSinkTool(name) && context.conversationId) {
+      const gateOutcome = await enforceScheduledUntrustedGate({
+        gate: new UntrustedActionGateService(),
+        toolName: name,
+        args,
+        context,
+        taskRunId: this.taskRunId ?? policy.taskId ?? null,
+        optInValid: await this.computeOptInValidFresh(policy, name),
+        safetyTracker: this.safetyTracker,
+        taskPolicy: policy,
+      });
+      if (gateOutcome.action !== "proceed") {
+        return gateOutcome.toolResult;
+      }
+    }
+
     // Gated high-impact/automation tool not in the allowlist → pause for the
     // user. Synthesize the same needsPermissionPrompt result shape that
     // SkillExecutor produces so the loop's isPermissionPromptResult detection
@@ -286,8 +332,8 @@ export class AIChatQueryEngineFactory {
         toolName: name,
         args,
         context,
-        taskRunId: policy.taskId ?? null,
-        optInValid: this.computeOptInValid(policy, name),
+        taskRunId: this.taskRunId ?? policy.taskId ?? null,
+        optInValid: await this.computeOptInValidFresh(policy, name),
         safetyTracker: this.safetyTracker,
         taskPolicy: policy,
       });
@@ -322,14 +368,37 @@ export class AIChatQueryEngineFactory {
   }
 
   /**
-   * §12.2 rule 4: re-verify the opt-in binding against the live policy at
-   * tool-call time. Fails closed to "no opt-in" on any mismatch.
+   * §12.2 rule 4 (U03/U06): re-verify the opt-in binding against the LATEST
+   * persisted task row at tool-call time — prompt or tool edits during a run
+   * revoke consent mid-run. Fails closed to "no opt-in" on any mismatch or
+   * read failure.
    */
-  private computeOptInValid(
+  private async computeOptInValidFresh(
     policy: AiMessageTaskToolPolicy,
     toolName: string
-  ): boolean {
-    const raw = policy.untrustedSinkOptInJson;
+  ): Promise<boolean> {
+    let message = policy.taskMessage ?? "";
+    let allowedTools = policy.allowedTools;
+    let allowSkills = policy.allowSkills;
+    let allowMcp = policy.allowMcp;
+    let allowSubagents = policy.allowSubagents;
+    let raw = policy.untrustedSinkOptInJson;
+    if (policy.taskId) {
+      try {
+        const live = await new AiMessageTaskModule().getTask(policy.taskId);
+        if (live) {
+          message = live.message ?? message;
+          allowedTools = new AiMessageTaskModule().parseAllowedTools(live);
+          allowSkills = live.allow_skills === true;
+          allowMcp = live.allow_mcp === true;
+          allowSubagents = live.allow_subagents === true;
+          raw = live.untrusted_sink_opt_in_json ?? null;
+        }
+      } catch {
+        // Read failure → stale consent unknown → fail closed to "no opt-in".
+        return false;
+      }
+    }
     if (!raw) {
       return false;
     }
@@ -338,11 +407,11 @@ export class AIChatQueryEngineFactory {
       return isOptInValidForTool(
         record,
         {
-          message: policy.taskMessage ?? "",
-          allowedTools: policy.allowedTools,
-          allowSkills: policy.allowSkills,
-          allowMcp: policy.allowMcp,
-          allowSubagents: policy.allowSubagents,
+          message,
+          allowedTools,
+          allowSkills,
+          allowMcp,
+          allowSubagents,
         },
         toolName
       );

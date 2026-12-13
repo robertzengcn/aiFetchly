@@ -25,6 +25,7 @@ import {
 import { CHAT_IMAGE_LIMITS } from "@/config/chatImageLimits";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import { SkillExecutor } from "@/service/SkillExecutor";
+import type { ToolExecutionResult } from "@/api/aiChatApi";
 import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
 import { recordUntrustedToolResult } from "@/service/untrustedContent/UntrustedResultRecorder";
 import { HookDispatcher } from "@/service/hooks/HookDispatcher";
@@ -576,6 +577,17 @@ export interface AIChatQueryEngineDeps {
   /** Optional compaction coordinator for budget-pressure relief (dev §8.5). */
   compactionCoordinator?: import("@/service/AIChatCompactionCoordinator").AIChatCompactionCoordinator;
   /**
+   * U03: rechecks the scheduled hard requirements (ledger state, provenance,
+   * caps, opt-in against the LATEST task row) for a resumed pending sink
+   * BEFORE the tool re-executes. Returns a tool result to short-circuit the
+   * execution (pause/block), or null to proceed. Wired only by the scheduled
+   * engine factory; interactive resumes run without it.
+   */
+  resumeGateCheck?: (input: {
+    toolName: string;
+    args: Record<string, unknown>;
+  }) => Promise<ToolExecutionResult | null>;
+  /**
    * Stage B §16 (FR-018): delivery-mode provider. Default reads
    * AI_CHAT_STREAM_IMPLEMENTATION once (invalid/absent → callback). The mode
    * is captured at acceptance; every segment and resume of that run uses it.
@@ -655,6 +667,12 @@ export class AIChatQueryEngine {
     }
   >();
   private pendingPermissions = new Map<string, PendingPermissionTurn>();
+
+  /** U03: scheduled hard-requirement recheck for resumed sinks (optional). */
+  private resumeGateCheck?: (input: {
+    toolName: string;
+    args: Record<string, unknown>;
+  }) => Promise<ToolExecutionResult | null>;
 
   /**
    * Preserved-output pipeline, one per conversation.
@@ -827,6 +845,7 @@ export class AIChatQueryEngine {
       deps?.streamImplementation ?? getStartupStreamImplementationConfig();
     this.historyRetrievalServiceFactory = deps?.historyRetrievalServiceFactory;
     this.compactionCoordinator = deps?.compactionCoordinator;
+    this.resumeGateCheck = deps?.resumeGateCheck;
   }
 
   /**
@@ -4283,36 +4302,60 @@ export class AIChatQueryEngine {
     const eventSink = this.createPersistingEventSink(module, baseSink);
 
     try {
-      const toolResult = await SkillExecutor.execute(
-        matchedByToolId.toolName,
-        matchedByToolId.toolArguments,
-        {
-          conversationId: matchedByToolId.conversationId,
-          toolCallId: matchedByToolId.toolCallId,
-          args: matchedByToolId.toolArguments,
-          skipPermissionCheck: true,
-          // Trusted intent context (technical design §9/§14.2): re-thread the
-          // originating turn's persisted user-message id + intent decision id
-          // so outbound-email tools bind the draft to the exact user message
-          // even when executed via the permission-resume path.
-          sourceUserMessageId: matchedByToolId.sourceUserMessageId,
-          intentDecisionId: matchedByToolId.intentDecisionId,
-          // Re-thread the gate-resolved outbound authorization (§14.2/§15.1)
-          // so the approved send claims the draft batch instead of silently
-          // falling to the legacy send path (RC4).
-          outboundAuthorization: matchedByToolId.outboundAuthorization,
-          // Mirror the loop's foreground context: combined request image
-          // capacity + cumulative data-URL budget (enforced by the tool), and
-          // the abort signal so the user can still cancel after approval.
-          currentRequestImageCount: countImageContentParts(
-            matchedByToolId.conversationMessages
-          ),
-          currentRequestImageDataUrlChars: countImageDataUrlChars(
-            matchedByToolId.conversationMessages
-          ),
-          signal: matchedByToolId.abortController.signal,
-        }
-      );
+      // U03: recheck the scheduled hard requirements with CURRENT state
+      // BEFORE re-executing a claimed pending sink. A scheduled engine wires
+      // resumeGateCheck so provenance blocks, caps, unknown ledger state,
+      // and mid-run consent revocation stay binding after approval. When it
+      // returns a result, that result REPLACES the execution and flows
+      // through the normal persist/emit/park-or-complete machinery (a pause
+      // result re-parks through the isPermissionPromptResult branch below).
+      let toolResult: ToolExecutionResult;
+      const gateResult = this.resumeGateCheck
+        ? await this.resumeGateCheck({
+            toolName: matchedByToolId.toolName,
+            args: matchedByToolId.toolArguments,
+          })
+        : null;
+      if (gateResult) {
+        // Consume the one-shot registry entry: this approval has been spent
+        // on this exact pending tuple.
+        UntrustedOneShotRegistry.clearOneShotPending(
+          matchedByToolId.conversationId,
+          matchedByToolId.toolName
+        );
+        toolResult = gateResult;
+      } else {
+        toolResult = await SkillExecutor.execute(
+          matchedByToolId.toolName,
+          matchedByToolId.toolArguments,
+          {
+            conversationId: matchedByToolId.conversationId,
+            toolCallId: matchedByToolId.toolCallId,
+            args: matchedByToolId.toolArguments,
+            skipPermissionCheck: true,
+            // Trusted intent context (technical design §9/§14.2): re-thread the
+            // originating turn's persisted user-message id + intent decision id
+            // so outbound-email tools bind the draft to the exact user message
+            // even when executed via the permission-resume path.
+            sourceUserMessageId: matchedByToolId.sourceUserMessageId,
+            intentDecisionId: matchedByToolId.intentDecisionId,
+            // Re-thread the gate-resolved outbound authorization (§14.2/§15.1)
+            // so the approved send claims the draft batch instead of silently
+            // falling to the legacy send path (RC4).
+            outboundAuthorization: matchedByToolId.outboundAuthorization,
+            // Mirror the loop's foreground context: combined request image
+            // capacity + cumulative data-URL budget (enforced by the tool), and
+            // the abort signal so the user can still cancel after approval.
+            currentRequestImageCount: countImageContentParts(
+              matchedByToolId.conversationMessages
+            ),
+            currentRequestImageDataUrlChars: countImageDataUrlChars(
+              matchedByToolId.conversationMessages
+            ),
+            signal: matchedByToolId.abortController.signal,
+          }
+        );
+      }
 
       // §10.3: the resumed execution ran exactly ONE pending (toolCallId,
       // toolName) tuple with skipPermissionCheck — consume the one-shot

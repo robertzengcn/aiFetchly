@@ -217,13 +217,40 @@ describe("UntrustedActionGateService — scheduled", () => {
     expect(audits[0]?.decision satisfies TaintSinkDecisionKind).toBe("blocked_escalation");
   });
 
-  it("low taint scheduled: clean sink executes without opt-in", async () => {
+  it("low taint scheduled: clean sink pauses without opt-in (U06 decision — PRD §9 baseline)", async () => {
     const { port, audits } = makePort(
       snapshot({ taintLevel: "low", untrustedIndicators: emptyTaintIndicators() }),
     );
     const decision = await decide(port, { origin: "scheduled", optInValid: false, caps: CAPS });
+    // U06: PRD §6/§9 require explicit opt-in for unattended sinks after ANY
+    // taint — quarantined extractions count as low taint.
+    expect(decision.action).toBe("pause");
+    expect(decision.promptPreview).toBeDefined();
+    expect(audits[0]?.decision satisfies TaintSinkDecisionKind).toBe("paused_scheduled");
+  });
+
+  it("low taint scheduled: clean sink executes WITH opt-in (allowed_opt_in)", async () => {
+    const { port, audits } = makePort(
+      snapshot({ taintLevel: "low", untrustedIndicators: emptyTaintIndicators() }),
+    );
+    const decision = await decide(port, { origin: "scheduled", optInValid: true, caps: CAPS });
     expect(decision.action).toBe("allow");
-    expect(audits[0]?.decision satisfies TaintSinkDecisionKind).toBe("allowed_normal");
+    expect(audits[0]?.decision satisfies TaintSinkDecisionKind).toBe("allowed_opt_in");
+  });
+
+  it("unknown ledger state on scheduled origin pauses even WITH opt-in (U03)", async () => {
+    const { port, audits } = makePort(snapshot(), true);
+    const decision = await decide(port, { origin: "scheduled", optInValid: true, caps: CAPS });
+    expect(decision.action).toBe("pause");
+    expect(audits[0]?.decision satisfies TaintSinkDecisionKind).toBe("paused_scheduled");
+    expect(audits[0]?.provenanceFlags).toContain("ledger_state_unknown");
+  });
+
+  it("unknown ledger state on interactive origin prompts (U03)", async () => {
+    const { port } = makePort(snapshot(), true);
+    const decision = await decide(port, { origin: "interactive" });
+    expect(decision.action).toBe("prompt");
+    expect(decision.oneShotOnly).toBe(true);
   });
 
   it("audit rows never contain raw provenance values", async () => {
