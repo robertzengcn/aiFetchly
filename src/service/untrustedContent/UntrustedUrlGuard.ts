@@ -54,8 +54,30 @@ function hostnameMatchesTrusted(host: string, trusted: ReadonlySet<string>): boo
   return false;
 }
 
-function stripQueryAndHash(url: string): string {
-  return url.split("#")[0].split("?")[0];
+/**
+ * U08: canonical form with scheme/host lowercased (WHATWG parser does this)
+ * but path, query, and fragment case PRESERVED. URL path/query values are
+ * case-sensitive, so folding them would let a case-mutated URL ride on a
+ * discovered entry. Returns null for non-http(s) values.
+ */
+function canonicalUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Origin + pathname, no query/hash; case-preserved path. */
+function canonicalBase(value: string): string | null {
+  const canonical = canonicalUrl(value);
+  if (canonical === null) return null;
+  const parsed = new URL(canonical);
+  return `${parsed.origin}${parsed.pathname}`;
 }
 
 export class UntrustedUrlGuard {
@@ -92,14 +114,29 @@ export class UntrustedUrlGuard {
 
     const host = parsed.hostname.toLowerCase();
     const trustedDomains = new Set(input.snapshot.trustedIndicators.domains);
-    const discovered = new Set(
-      input.snapshot.discoveredUrls.map((u) => u.trim().toLowerCase()),
+    const target = input.url.trim();
+    const targetCanonical = canonicalUrl(target);
+    const targetBase = canonicalBase(target);
+    const discovered = input.snapshot.discoveredUrls
+      .map((u) => u.trim())
+      .filter((u) => u.length > 0);
+    const discoveredCanonical = new Set(
+      discovered
+        .map((u) => canonicalUrl(u) ?? u)
+        .filter((u) => u.length > 0)
     );
     const hostGrounded = hostnameMatchesTrusted(host, trustedDomains);
+    // Exact URL match is case-preserving for path/query (only scheme/host
+    // normalize). "Origin + pathname" grounding is only valid when the
+    // request carries no query string — new params are checked separately.
     const exactGrounded =
-      discovered.has(input.url.trim().toLowerCase()) ||
-      discovered.has(stripQueryAndHash(input.url).toLowerCase());
-    if (!hostGrounded && !exactGrounded) {
+      discovered.includes(target) ||
+      (targetCanonical !== null && discoveredCanonical.has(targetCanonical));
+    const baseGrounded =
+      targetBase !== null && discovered.some((u) => canonicalBase(u) === targetBase);
+    // A pathname match is grounded; novel query parameters are handled by the
+    // data-smuggling rule below (which also covers fragments).
+    if (!hostGrounded && !exactGrounded && !baseGrounded) {
       return {
         ok: false,
         reason: "not_grounded",
@@ -114,20 +151,17 @@ export class UntrustedUrlGuard {
     // an un-budgeted exfiltration channel — require every parameter to
     // appear verbatim in a discovered URL.
     const query = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
-    const discoveredWithQuery = [...discovered].filter((u) => u.includes("?"));
-    const queryVerbatimInLedger = discoveredWithQuery.some(
-      (u) => u === input.url.trim().toLowerCase(),
-    );
+    const discoveredWithQuery = discovered.filter((u) => u.includes("?"));
+    // Verbatim means the full URL (path + query) is in the ledger as written.
+    const queryVerbatimInLedger = exactGrounded && query.length > 0;
     if (
-      exactGrounded &&
-      !hostGrounded &&
       query.length > 0 &&
+      !hostGrounded &&
       !queryVerbatimInLedger
     ) {
-      const normalizedPath = stripQueryAndHash(input.url).toLowerCase();
       const requestParams = new Set(query.split("&"));
       const covered = discoveredWithQuery.some((entry) => {
-        if (stripQueryAndHash(entry).toLowerCase() !== normalizedPath) {
+        if (canonicalBase(entry) !== targetBase) {
           return false;
         }
         const allowed = new Set((entry.split("?")[1] ?? "").split("&"));
@@ -168,7 +202,6 @@ export class UntrustedUrlGuard {
 
     // Query/fragment data-smuggling heuristics (always on after taint).
     if (!queryVerbatimInLedger) {
-      const query = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
       const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
       if (query.length > 256 || hash.length > 256) {
         return {
@@ -181,6 +214,7 @@ export class UntrustedUrlGuard {
       const trustedEmails = new Set(input.snapshot.trustedIndicators.emails);
       const trustedPhones = new Set(input.snapshot.trustedIndicators.phones);
       const untrustedEmails = new Set(input.snapshot.untrustedIndicators.emails);
+      const untrustedPhones = new Set(input.snapshot.untrustedIndicators.phones);
       for (const pair of query.split("&")) {
         const eq = pair.indexOf("=");
         const value = eq === -1 ? pair : pair.slice(eq + 1);
@@ -206,10 +240,26 @@ export class UntrustedUrlGuard {
               "Blocked: this URL query carries high-entropy data — possible exfiltration after external content was read.",
           };
         }
-        const decoded = value.replace(/[0-9a-f]{2}/gi, (hex) => {
-          const code = Number.parseInt(hex, 16);
-          return code >= 32 && code <= 126 ? String.fromCharCode(code) : " ";
-        });
+        // Decode percent-encoding so a smuggled address/phone is compared in
+        // its plain form (URL search params arrive percent-encoded).
+        let decoded = value;
+        if (/%[0-9a-f]{2}/i.test(value)) {
+          try {
+            decoded = decodeURIComponent(value);
+          } catch {
+            decoded = value;
+          }
+        }
+        // U08: any email-like substring in a long parameter value is a
+        // potential smuggle, even when the address is not in the ledger.
+        if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(decoded)) {
+          return {
+            ok: false,
+            reason: "high_entropy_query",
+            message:
+              "Blocked: this URL query appears to embed an email address — possible exfiltration.",
+          };
+        }
         for (const email of trustedEmails) {
           if (decoded.includes(email)) {
             return {
@@ -237,6 +287,16 @@ export class UntrustedUrlGuard {
               reason: "high_entropy_query",
               message:
                 "Blocked: this URL query appears to embed private data — possible exfiltration.",
+            };
+          }
+        }
+        for (const phone of untrustedPhones) {
+          if (decoded.includes(phone)) {
+            return {
+              ok: false,
+              reason: "high_entropy_query",
+              message:
+                "Blocked: this URL query appears to embed external data — possible exfiltration.",
             };
           }
         }

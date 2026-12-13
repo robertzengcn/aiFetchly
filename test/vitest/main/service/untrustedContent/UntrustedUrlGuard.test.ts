@@ -232,6 +232,86 @@ describe("UntrustedUrlGuard.check", () => {
   });
 });
 
+describe("UntrustedUrlGuard U08 exact components", () => {
+  const guard = new UntrustedUrlGuard();
+
+  it("normalizes scheme/host case but preserves path case", () => {
+    const allowed = guard.check({
+      url: "https://EXAMPLE.com/pricing",
+      snapshot: snapshot({ discoveredUrls: ["https://example.com/pricing"] }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(),
+    });
+    expect(allowed.ok).toBe(true);
+
+    const refused = guard.check({
+      url: "https://example.com/PRICING",
+      snapshot: snapshot({ discoveredUrls: ["https://example.com/pricing"] }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(),
+    });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.reason).toBe("not_grounded");
+    }
+  });
+
+  it("rejects over-long fragments on a grounded page", () => {
+    const result = guard.check({
+      url: `https://example.com/pricing#${"x".repeat(300)}`,
+      snapshot: snapshot(),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("long_query");
+    }
+  });
+
+  it("rejects a query value that embeds an email address on a user-named host", () => {
+    const result = guard.check({
+      url: "https://example.com/search?q=please-contact-john.smith.and.jane.doe@corp.example",
+      snapshot: snapshot({
+        trustedIndicators: { ...emptyTaintIndicators(), domains: ["example.com"] },
+      }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(["example.com"]),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("high_entropy_query");
+      expect(result.message).toContain("email");
+    }
+  });
+
+  it("rejects a query value that embeds a phone from untrusted output", () => {
+    const phone = "+1-555-0100-9876-5432-1098-7654-3210-1111";
+    const result = guard.check({
+      url: `https://example.com/search?q=${encodeURIComponent(phone)}`,
+      snapshot: snapshot({
+        trustedIndicators: { ...emptyTaintIndicators(), domains: ["example.com"] },
+        untrustedIndicators: {
+          emails: [],
+          domains: ["evil.tld"],
+          urls: [],
+          phones: [phone],
+          paths: [],
+        },
+      }),
+      turnHosts: new Set(),
+      userNamedHosts: new Set(["example.com"]),
+      turnFetchCount: 0,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("high_entropy_query");
+    }
+  });
+});
+
 describe("UntrustedUrlGuard.isSafeExtractedUrl", () => {
   it("rejects non-http schemes and base64 query payloads", () => {
     const paddedBase64 = Buffer.from("exfiltrated contact data payload!").toString("base64");

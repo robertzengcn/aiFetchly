@@ -18,6 +18,7 @@ import { AIChatTaintModule, extractIndicatorsFromText } from "@/modules/AIChatTa
 import type { UntrustedSourceKind } from "@/entityTypes/untrustedContentTypes";
 import type { ToolExecutionResult } from "@/api/aiChatApi";
 import { ToolResultModule } from "@/modules/ToolResultModule";
+import { UntrustedUrlGuard } from "@/service/untrustedContent/UntrustedUrlGuard";
 
 export async function recordUntrustedToolResult(
   toolName: string,
@@ -93,7 +94,10 @@ export async function recordUntrustedToolResult(
       injectionDetected: envelope?.injection_detected ?? false,
       injectionCategory: envelope?.injection_category,
       indicators,
-      discoveredUrls: indicators.urls.slice(0, 30),
+      // U08: only STRUCTURED, sanitized URLs seed the navigation allowlist —
+      // never free-text URLs found inside untrusted output, which an injected
+      // page could use to grant itself new fetch targets.
+      discoveredUrls: collectDiscoveredUrls(toolName, decorated),
     });
   } catch (err) {
     // Taint recording must never fail the tool result; the gate fails closed
@@ -220,3 +224,50 @@ const TRUSTED_ENTITY_TOOLS = new Set([
   "list_email_inboxes",
   "fetch_unread_emails",
 ]);
+
+/**
+ * U08: tools whose structured `results[].url` entries are REGISTERED search
+ * results and therefore valid navigation grounding (§11.1 rule 1).
+ */
+const SEARCH_RESULT_TOOLS: ReadonlySet<string> = new Set([
+  "scrape_urls_from_search_engine",
+]);
+
+/**
+ * U08: collect navigation-grounded URLs from structured result fields only —
+ * sanitized page anchors (`discovered_urls` emitted by a read) and registered
+ * search results. Free-text URLs found inside untrusted output are deliberately
+ * EXCLUDED: otherwise an injected page could whitelist its own exfiltration
+ * target by mentioning it in the body.
+ */
+function collectDiscoveredUrls(
+  toolName: string,
+  payload: Record<string, unknown>
+): string[] {
+  const candidates: string[] = [];
+  if (Array.isArray(payload.discovered_urls)) {
+    for (const value of payload.discovered_urls) {
+      if (typeof value === "string") candidates.push(value);
+    }
+  }
+  if (SEARCH_RESULT_TOOLS.has(toolName) && Array.isArray(payload.results)) {
+    for (const row of payload.results) {
+      if (!row || typeof row !== "object") continue;
+      const url = (row as Record<string, unknown>).url;
+      if (typeof url === "string") candidates.push(url);
+    }
+  }
+  const guard = new UntrustedUrlGuard();
+  const seen = new Set<string>();
+  const discovered: string[] = [];
+  for (const candidate of candidates) {
+    const value = candidate.trim();
+    if (value.length === 0 || value.length > 2048) continue;
+    if (!guard.isSafeExtractedUrl(value)) continue;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    discovered.push(value);
+    if (discovered.length >= 50) break;
+  }
+  return discovered;
+}

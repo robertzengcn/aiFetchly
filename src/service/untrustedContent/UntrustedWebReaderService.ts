@@ -30,6 +30,8 @@ export interface ScrapeSnapshot {
   readonly markdown: string;
   readonly title?: string;
   readonly links: readonly string[];
+  /** URL the browser ended on after redirects (U08 redirect policy). */
+  readonly finalUrl?: string;
 }
 
 export interface ReaderProgressEvent {

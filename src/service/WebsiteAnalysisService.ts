@@ -5,6 +5,8 @@ import { AiChatApi, WebsiteAnalysisRequest } from "@/api/aiChatApi";
 import { v4 as uuidv4 } from "uuid";
 import { UrlGuard } from "@/service/UrlGuard";
 import { WebsiteContentScrapeService } from "@/service/WebsiteContentScrapeService";
+import { evaluateFetchProvenance, checkRedirectProvenance } from "@/service/untrustedContent/UntrustedFetchGuard";
+import { turnHostTracker } from "@/service/untrustedContent/UntrustedUrlGuard";
 
 /**
  * Configuration constants for website analysis
@@ -244,10 +246,16 @@ export class WebsiteAnalysisService {
    * @param url Website URL to scrape
    * @returns Markdown content of the website
    */
-  private static async scrapeWebsite(url: string): Promise<string> {
+  private static async scrapeWebsite(
+    url: string
+  ): Promise<{ markdown: string; links: readonly string[]; finalUrl: string }> {
     const service = new WebsiteContentScrapeService();
     const result = await service.scrapePage(url);
-    return result.markdown;
+    return {
+      markdown: result.markdown,
+      links: result.links,
+      finalUrl: result.finalUrl,
+    };
   }
 
   /**
@@ -259,11 +267,28 @@ export class WebsiteAnalysisService {
    */
   static async getPageContentAsMarkdown(
     url: string,
-    options?: { maxLength?: number }
-  ): Promise<{ content: string; truncated: boolean }> {
+    options?: { maxLength?: number; conversationId?: string }
+  ): Promise<{
+    content: string;
+    truncated: boolean;
+    links: readonly string[];
+    finalUrl: string;
+  }> {
     const trimmed = typeof url === "string" ? url.trim() : "";
     if (!trimmed) {
       throw new Error("url is required and must be a non-empty string");
+    }
+    // U08/§11.1: the designated conversation provenance decision runs before
+    // DNS validation so every model-initiated navigation shares one gate.
+    const provenance = await evaluateFetchProvenance({
+      url: trimmed,
+      conversationId: options?.conversationId,
+    });
+    if (!provenance.ok) {
+      throw new Error(
+        provenance.message ??
+          "URL provenance could not be verified after external content was read."
+      );
     }
     // F3 fix — fail-closed at the service boundary before reaching the worker.
     // The worker re-validates, but blocking here means we never spawn a
@@ -273,7 +298,34 @@ export class WebsiteAnalysisService {
       throw new Error(`URL rejected by SSRF guard: ${urlCheck.error}`);
     }
 
-    const markdown = await this.scrapeWebsite(urlCheck.normalizedUrl!);
+    const page = await this.scrapeWebsite(urlCheck.normalizedUrl!);
+    // U08 redirect policy: a cross-site redirect must not launder an ungrounded
+    // destination past the pre-fetch check.
+    const redirect = await checkRedirectProvenance({
+      requestedUrl: urlCheck.normalizedUrl!,
+      finalUrl: page.finalUrl,
+      conversationId: options?.conversationId,
+    });
+    if (!redirect.ok) {
+      throw new Error(
+        redirect.message ?? "URL redirected to an unverified destination."
+      );
+    }
+    if (options?.conversationId) {
+      try {
+        turnHostTracker.recordFetch(
+          options.conversationId,
+          new URL(urlCheck.normalizedUrl!).hostname
+        );
+        const landingHost = new URL(page.finalUrl).hostname;
+        if (landingHost !== new URL(urlCheck.normalizedUrl!).hostname) {
+          turnHostTracker.recordFetch(options.conversationId, landingHost);
+        }
+      } catch {
+        // tracker bookkeeping never fails the fetch
+      }
+    }
+    const markdown = page.markdown;
     const maxLength =
       options?.maxLength ?? ANALYSIS_CONFIG.READ_URL_DEFAULT_MAX_LENGTH;
     const truncated = markdown.length > maxLength;
@@ -282,7 +334,12 @@ export class WebsiteAnalysisService {
         "\n\n[Content truncated due to length limit.]"
       : markdown;
 
-    return { content, truncated };
+    return {
+      content,
+      truncated,
+      links: page.links,
+      finalUrl: page.finalUrl,
+    };
   }
 
   /**
@@ -295,7 +352,8 @@ export class WebsiteAnalysisService {
   static async analyzeWebsitesDirectly(
     urls: string[],
     clientBusiness: string,
-    temperature: number = ANALYSIS_CONFIG.DEFAULT_TEMPERATURE
+    temperature: number = ANALYSIS_CONFIG.DEFAULT_TEMPERATURE,
+    conversationId?: string
   ): Promise<
     Array<{
       url: string;
@@ -348,8 +406,48 @@ export class WebsiteAnalysisService {
 
     for (const url of validUrls) {
       try {
+        // U08/§11.1: website analysis is a designated fetch entry point and
+        // shares the post-taint provenance decision before scraping.
+        const provenance = await evaluateFetchProvenance({ url, conversationId });
+        if (!provenance.ok) {
+          results.push({
+            url,
+            success: false,
+            error: "url_not_grounded_after_taint",
+            reasoning: provenance.message,
+          });
+          continue;
+        }
         // Scrape website content
-        const markdown = await this.scrapeWebsite(url);
+        const page = await this.scrapeWebsite(url);
+        // U08 redirect policy: refuse a cross-site redirect to an
+        // ungrounded destination.
+        const redirect = await checkRedirectProvenance({
+          requestedUrl: url,
+          finalUrl: page.finalUrl,
+          conversationId,
+        });
+        if (!redirect.ok) {
+          results.push({
+            url,
+            success: false,
+            error: "url_not_grounded_after_taint",
+            reasoning: redirect.message,
+          });
+          continue;
+        }
+        if (conversationId) {
+          try {
+            turnHostTracker.recordFetch(conversationId, new URL(url).hostname);
+            const landingHost = new URL(page.finalUrl).hostname;
+            if (landingHost !== new URL(url).hostname) {
+              turnHostTracker.recordFetch(conversationId, landingHost);
+            }
+          } catch {
+            // tracker bookkeeping never fails the fetch
+          }
+        }
+        const markdown = page.markdown;
 
         if (!markdown) {
           results.push({

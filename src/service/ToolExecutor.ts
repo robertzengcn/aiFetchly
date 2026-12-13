@@ -1,11 +1,10 @@
 import { SearchModule } from "@/modules/SearchModule";
 import { log } from "@/modules/Logger";
-import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
+import { turnHostTracker } from "@/service/untrustedContent/UntrustedUrlGuard";
 import {
-  UntrustedUrlGuard,
-  turnHostTracker,
-  userNamedHostsFromSnapshot,
-} from "@/service/untrustedContent/UntrustedUrlGuard";
+  evaluateFetchProvenance,
+  checkRedirectProvenance,
+} from "@/service/untrustedContent/UntrustedFetchGuard";
 import {
   UntrustedWebReaderService,
 } from "@/service/untrustedContent/UntrustedWebReaderService";
@@ -379,13 +378,13 @@ export class ToolExecutor {
         return await this.executeEmailExtraction(toolParams);
 
       case "analyze_website":
-        return await this.executeWebsiteSingleAnalysis(toolParams);
+        return await this.executeWebsiteSingleAnalysis(toolParams, conversationId);
 
       case "analyze_website_batch":
-        return await this.executeWebsiteBatchAnalysis(toolParams);
+        return await this.executeWebsiteBatchAnalysis(toolParams, conversationId);
 
       case "analyze_websites":
-        return await this.executeWebsiteDirectAnalysis(toolParams);
+        return await this.executeWebsiteDirectAnalysis(toolParams, conversationId);
 
       case "read_url_content":
         return await this.executeReadUrlContent(toolParams, conversationId, context);
@@ -994,7 +993,8 @@ export class ToolExecutor {
    * Execute single-website analysis for business relevance (no database save).
    */
   private static async executeWebsiteSingleAnalysis(
-    toolParams: Record<string, unknown>
+    toolParams: Record<string, unknown>,
+    conversationId?: string
   ): Promise<Record<string, unknown>> {
     const url = typeof toolParams.url === "string" ? toolParams.url.trim() : "";
     const clientBusiness =
@@ -1028,7 +1028,8 @@ export class ToolExecutor {
     const results = await WebsiteAnalysisService.analyzeWebsitesDirectly(
       [url],
       clientBusiness,
-      temperature
+      temperature,
+      conversationId
     );
     const r = results[0];
     if (!r) {
@@ -1063,7 +1064,8 @@ export class ToolExecutor {
    * Execute website batch analysis
    */
   private static async executeWebsiteBatchAnalysis(
-    toolParams: Record<string, unknown>
+    toolParams: Record<string, unknown>,
+    conversationId?: string
   ): Promise<Record<string, unknown>> {
     // Extract and validate parameters
     const resultIds = Array.isArray(toolParams.result_ids)
@@ -1168,7 +1170,8 @@ export class ToolExecutor {
    * Execute website direct analysis (no database save)
    */
   private static async executeWebsiteDirectAnalysis(
-    toolParams: Record<string, unknown>
+    toolParams: Record<string, unknown>,
+    conversationId?: string
   ): Promise<Record<string, unknown>> {
     // Extract and validate parameters
     const urls = Array.isArray(toolParams.urls)
@@ -1204,7 +1207,8 @@ export class ToolExecutor {
     const results = await WebsiteAnalysisService.analyzeWebsitesDirectly(
       urls,
       clientBusiness,
-      temperature
+      temperature,
+      conversationId
     );
 
     // Format results for LLM consumption
@@ -1285,37 +1289,23 @@ export class ToolExecutor {
     }
 
     if (conversationId) {
-      try {
-        const snapshot = await new AIChatTaintModule().getSnapshot(conversationId);
-        const guard = new UntrustedUrlGuard();
-        const decision = guard.check({
-          url,
-          snapshot,
-          turnHosts: turnHostTracker.getHosts(conversationId),
-          userNamedHosts: userNamedHostsFromSnapshot(snapshot),
-          turnFetchCount: turnHostTracker.getFetchCount(conversationId),
-        });
-        if (!decision.ok) {
-          log.info(
-            `[untrusted-url-guard] ${JSON.stringify({
-              event: "untrusted_url_guard_blocked",
-              targetHost: new URL(url).hostname,
-              reason: decision.reason,
-            })}`
-          );
-          return {
-            success: false,
-            error: "url_not_grounded_after_taint",
-            message: decision.message,
-          };
-        }
-      } catch (error) {
-        // Ledger read failure must not break basic reads; log and proceed.
-        // (Fail-closed enforcement applies to sinks, not to reads.)
-        log.warn(
-          "[untrusted-url-guard] taint snapshot unavailable; skipping URL provenance check:",
-          error
+      // U08: shared pre-fetch decision (fail-closed when the ledger is
+      // unreadable). Website analysis uses the same helper.
+      const decision = await evaluateFetchProvenance({ url, conversationId });
+      if (!decision.ok) {
+        log.info(
+          `[untrusted-url-guard] ${JSON.stringify({
+            event: "untrusted_url_guard_blocked",
+            targetHost: new URL(url).hostname,
+            reason: decision.reason,
+            ledgerUnavailable: decision.ledgerUnavailable === true,
+          })}`
         );
+        return {
+          success: false,
+          error: "url_not_grounded_after_taint",
+          message: decision.message,
+        };
       }
     }
 
@@ -1342,19 +1332,11 @@ export class ToolExecutor {
     }
 
     try {
-      const { content, truncated } =
-        await WebsiteAnalysisService.getPageContentAsMarkdown(
-          url,
-          maxLength !== undefined ? { maxLength } : undefined
-        );
-
-      if (conversationId) {
-        try {
-          turnHostTracker.recordFetch(conversationId, new URL(url).hostname);
-        } catch {
-          // never fail the fetch over tracker bookkeeping
-        }
-      }
+      const { content, truncated, links, finalUrl } =
+        await WebsiteAnalysisService.getPageContentAsMarkdown(url, {
+          ...(maxLength !== undefined ? { maxLength } : {}),
+          ...(conversationId ? { conversationId } : {}),
+        });
 
       // §7.1 raw mode: hygiene-processed markdown inside the untrusted
       // envelope; the executeTool seam records HIGH taint from this result.
@@ -1376,6 +1358,10 @@ export class ToolExecutor {
         url,
         envelope,
         taint_level: "high",
+        // U08: sanitized page anchors + the landing URL seed the allowlist.
+        discovered_urls: Array.from(
+          new Set([url, finalUrl, ...links])
+        ).slice(0, 50),
         ...(truncated && { truncated: true }),
       };
     } catch (error) {
@@ -1412,14 +1398,51 @@ export class ToolExecutor {
       origin = "external";
     }
 
+    let sanitizedLinks: string[] = [];
+    let landingUrl = input.url;
     const scrapeProvider = async () => {
-      const page = await new WebsiteContentScrapeService().scrapePage(input.url);
+      const page = await new WebsiteContentScrapeService().scrapePage(
+        input.url
+      );
+      // U08 redirect policy: a cross-site redirect must not launder an
+      // ungrounded destination past the pre-fetch provenance check.
+      const redirect = await checkRedirectProvenance({
+        requestedUrl: input.url,
+        finalUrl: page.finalUrl,
+        conversationId: input.conversationId,
+      });
+      if (!redirect.ok) {
+        throw new Error(
+          redirect.message ?? "URL redirected to an unverified destination."
+        );
+      }
+      sanitizedLinks = [...page.links];
+      landingUrl = page.finalUrl;
+      if (input.conversationId) {
+        try {
+          turnHostTracker.recordFetch(input.conversationId, origin);
+          const landingHost = new URL(page.finalUrl).hostname;
+          if (landingHost !== origin) {
+            turnHostTracker.recordFetch(input.conversationId, landingHost);
+          }
+        } catch {
+          // tracker bookkeeping never fails the tool
+        }
+      }
       return {
         markdown: page.markdown,
         title: page.title,
         links: [...page.links],
+        finalUrl: page.finalUrl,
       };
     };
+
+    /** U08: sanitized page anchors + requested/landing URLs seed the allowlist. */
+    const discoveredUrls = (): string[] =>
+      Array.from(new Set([input.url, landingUrl, ...sanitizedLinks])).slice(
+        0,
+        50
+      );
 
     const captureViewerOnly = input.conversationId
       ? (text: string) =>
@@ -1457,13 +1480,6 @@ export class ToolExecutor {
             : {}),
         };
       }
-      if (input.conversationId) {
-        try {
-          turnHostTracker.recordFetch(input.conversationId, origin);
-        } catch {
-          // tracker bookkeeping never fails the tool
-        }
-      }
       return {
         success: true,
         url: input.url,
@@ -1474,6 +1490,7 @@ export class ToolExecutor {
           taintLevel: "low",
         }),
         taint_level: "low",
+        discovered_urls: discoveredUrls(),
         ...(outcome.viewer_output_id
           ? { viewer_output_id: outcome.viewer_output_id }
           : {}),
@@ -1512,17 +1529,11 @@ export class ToolExecutor {
         error_detail: outcome.error_detail,
         url: input.url,
         raw_available: true,
+        discovered_urls: discoveredUrls(),
         ...(outcome.viewer_output_id
           ? { viewer_output_id: outcome.viewer_output_id }
           : {}),
       };
-    }
-    if (input.conversationId) {
-      try {
-        turnHostTracker.recordFetch(input.conversationId, origin);
-      } catch {
-        // tracker bookkeeping never fails the tool
-      }
     }
     return {
       success: true,
@@ -1539,6 +1550,7 @@ export class ToolExecutor {
       stats: outcome.stats,
       chunks_sent: outcome.chunksSent,
       repair_attempted: outcome.repairAttempted,
+      discovered_urls: discoveredUrls(),
       ...(outcome.viewer_output_id
         ? { viewer_output_id: outcome.viewer_output_id }
         : {}),
