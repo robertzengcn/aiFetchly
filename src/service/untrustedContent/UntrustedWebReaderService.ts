@@ -318,6 +318,7 @@ export class UntrustedWebReaderService {
       url: input.url,
       purpose: sanitizedPurpose,
       chunks,
+      links: page.links,
       nonce,
       normalModel: input.normalModel,
       signal: input.signal,
@@ -387,6 +388,7 @@ export class UntrustedWebReaderService {
     url: string;
     purpose: string;
     chunks: string[];
+    links: readonly string[];
     nonce: string;
     normalModel?: string;
     signal?: AbortSignal;
@@ -472,10 +474,11 @@ export class UntrustedWebReaderService {
       confidence: best?.confidence ?? "low",
     };
 
-    // Deterministic post-validation against the FULL source (§7.4).
+    // Deterministic post-validation against the FULL source (§7.4). Anchor
+    // metadata from the sanitized scrape participates in grounding (U07).
     const validation = validateExtraction(merged, {
       markdown: sourceMarkdown,
-      links: [],
+      links: params.links,
     });
     if (!validation.ok) {
       return {

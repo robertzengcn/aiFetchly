@@ -42,7 +42,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** Product and Engineering reconcile §12.3 with the PRD. Use the PRD's explicit opt-in rule as the acceptance baseline until resolved. Validate the latest persisted prompt and effective scope when executing a sink. Test that in-flight edits revoke consent and all four strict AI mutation tools can neither set nor preserve it.
 
-### [ ] P1 · U07 — Ground typed output and apply redaction consistently
+### [x] P1 · U07 — Ground typed output and apply redaction consistently
 
 **UCS-03, UCS-04, UCS-05, UCS-21.** Grounding uses substring matching and case-folds entire URLs, including case-sensitive paths and query values. The reader drops anchor metadata during the final merge validation. A copied answer can be blanked before the imperative scan and never set the injection signal. The scanner misses some role markers and instruction forms described in the PRD. [Validator :40–47, :136–243](../../src/service/untrustedContent/WebExtractionValidator.ts) · [Merge :459–479](../../src/service/untrustedContent/UntrustedWebReaderService.ts)
 

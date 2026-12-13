@@ -108,6 +108,26 @@ describe("UntrustedWebReaderService (UCS-01, UCS-23)", () => {
     expect(outcome.success).toBe(true);
   });
 
+  it("grounds an email surfaced only by an anchor link after the merge (U07)", async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(
+      completionResult(validExtractionJson({ emails: ["hello@acme.dev"] })),
+    );
+    const service = makeService(complete);
+    const outcome = await service.extract({
+      url: "https://acme-corp.io/",
+      purpose: "contact",
+      mode: "extract",
+      scrapeProvider: async () => ({
+        ...SCRAPED,
+        links: ["https://acme-corp.io/pricing", "mailto:hello@acme.dev"],
+      }),
+    });
+    expect(outcome.success).toBe(true);
+    if (outcome.success) {
+      expect(outcome.extraction.emails).toContain("hello@acme.dev");
+    }
+  });
+
   it("issues at most one repair attempt for invalid JSON, then fails closed", async () => {
     const complete = vi
       .fn<CompleteFn>()
