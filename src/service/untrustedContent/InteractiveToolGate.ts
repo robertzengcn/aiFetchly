@@ -71,6 +71,7 @@ export class InteractiveToolGate {
         toolName,
         args,
         origin: "interactive",
+        toolCallId: context.toolCallId,
       });
     } catch (err) {
       // Fail closed: a gate crash must NOT open the normal auto-approve
