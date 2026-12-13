@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { SearchModule } from "@/modules/SearchModule";
 import { log } from "@/modules/Logger";
 import { turnHostTracker } from "@/service/untrustedContent/UntrustedUrlGuard";
@@ -1318,6 +1319,10 @@ export class ToolExecutor {
         log.info(
           `[untrusted-url-guard] ${JSON.stringify({
             event: "untrusted_url_guard_blocked",
+            conversationIdHash: createHash("sha256")
+              .update(conversationId)
+              .digest("hex")
+              .slice(0, 12),
             targetHost: new URL(url).hostname,
             reason: decision.reason,
             ledgerUnavailable: decision.ledgerUnavailable === true,
@@ -1492,6 +1497,7 @@ export class ToolExecutor {
         title: page.title,
         links: [...page.links],
         finalUrl: page.finalUrl,
+        hiddenElementsRemoved: page.hiddenElementsRemoved,
       };
     };
 
@@ -1540,6 +1546,7 @@ export class ToolExecutor {
       const outcome = await reader.extractContacts({
         url: input.url,
         scrapeProvider,
+        conversationId: input.conversationId,
         captureViewerOnly,
         onProgress: (event) => emit(event.phase, event.message),
       });
@@ -1583,6 +1590,7 @@ export class ToolExecutor {
       scrapeProvider,
       // U12: forward the parent turn's model as the normal-fallback route.
       normalModel: context?.model,
+      conversationId: input.conversationId,
       signal: context?.signal,
       captureViewerOnly,
       onProgress: (event) => emit(event.phase, event.message),

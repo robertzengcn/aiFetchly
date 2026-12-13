@@ -66,6 +66,15 @@ function getErrorStack(error: unknown): string | undefined {
   return error instanceof Error ? error.stack : undefined;
 }
 
+/** U19: hostname-only rendering for logs — never full URLs with queries. */
+function safeUrlHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "invalid";
+  }
+}
+
 /**
  * Initialize browser instance
  */
@@ -270,7 +279,10 @@ async function scrapeWebsite(url: string): Promise<ScrapeWebsiteResult> {
       await page.close();
     }
   } catch (error) {
-    log.error("Error scraping website:", error);
+    // U19: error NAME only — exception text/stacks can embed full URLs.
+    log.error(
+      `[websiteContentScraper] scrape failed: ${error instanceof Error ? error.name : "unknown"}`
+    );
     throw error;
   }
 }
@@ -283,7 +295,9 @@ async function cleanupBrowser(): Promise<void> {
     try {
       await browser.close();
     } catch (error) {
-      log.error("Error closing browser:", error);
+      log.error(
+        `[websiteContentScraper] browser close failed: ${error instanceof Error ? error.name : "unknown"}`
+      );
     }
     browser = null;
   }
@@ -334,17 +348,21 @@ if (parentPort) {
         websiteContentScraperInboundSchema()
       );
       if (!validation.success) {
+        // U19: issue codes only — Zod errors can echo received values (URLs).
+        const codes = (
+          validation.error as { issues?: { code?: string }[] }
+        ).issues?.map((issue) => issue.code ?? "invalid") ?? ["invalid"];
         log.warn(
-          "[websiteContentScraper] dropped malformed SCRAPE_WEBSITE:",
-          validation.error
+          `[websiteContentScraper] dropped malformed SCRAPE_WEBSITE: ${codes.join(",")}`
         );
         return;
       }
       const message = validation.data;
 
       if (message.type === "SCRAPE_WEBSITE" && message.url) {
+        // U19: host only — full URLs (queries may carry secrets) never log.
         log.info(
-          `[websiteContentScraper] Starting scrape requestId=${message.requestId} url=${message.url}`
+          `[websiteContentScraper] Starting scrape requestId=${message.requestId} urlHost=${safeUrlHost(message.url)}`
         );
 
         try {
@@ -365,19 +383,17 @@ if (parentPort) {
             parentPort.postMessage(JSON.stringify(response));
           }
           log.info(
-            `[websiteContentScraper] Finished scrape requestId=${message.requestId} finalUrl=${
-              result.finalUrl ?? message.url
-            } markdownLength=${result.markdown.length}`
+            `[websiteContentScraper] Finished scrape requestId=${message.requestId} urlHost=${safeUrlHost(result.finalUrl ?? message.url)} markdownLength=${result.markdown.length}`
           );
         } catch (error) {
           const errorMessage = getErrorMessage(error);
           const stack = getErrorStack(error);
+          // U19: log host + error name only. The full message/stack still
+          // travel in the SCRAPE_ERROR response payload to the parent
+          // (never written to the log file here).
           log.error(
-            `[websiteContentScraper] Scraping error requestId=${message.requestId}: ${errorMessage}`
+            `[websiteContentScraper] Scraping error requestId=${message.requestId} urlHost=${safeUrlHost(message.url)} errorName=${error instanceof Error ? error.name : "unknown"}`
           );
-          if (stack) {
-            log.error(stack);
-          }
 
           const response: ScrapeWebsiteResponse = {
             type: "SCRAPE_ERROR",
@@ -391,10 +407,16 @@ if (parentPort) {
           }
         }
       } else {
-        log.warn("[websiteContentScraper] Unknown message type:", message);
+        // U19: type tag only — the raw message can carry a full URL.
+        const rawType = (raw as { type?: unknown } | null)?.type;
+        log.warn(
+          `[websiteContentScraper] Unknown message type: ${typeof rawType === "string" ? rawType : "unknown"}`
+        );
       }
     } catch (error) {
-      log.error("[websiteContentScraper] Error processing message:", error);
+      log.error(
+        `[websiteContentScraper] Error processing message: ${error instanceof Error ? error.name : "unknown"}`
+      );
       const errorResponse: ScrapeWebsiteResponse = {
         type: "SCRAPE_ERROR",
         requestId: "unknown",
@@ -409,12 +431,14 @@ if (parentPort) {
 }
 
 process.on("uncaughtException", (error: Error) => {
-  log.error("[websiteContentScraper] Uncaught exception:", error);
+  log.error(`[websiteContentScraper] Uncaught exception: ${error.name}`);
   process.exit(1);
 });
 
 process.on("unhandledRejection", (reason: unknown) => {
-  log.error("[websiteContentScraper] Unhandled rejection:", reason);
+  log.error(
+    `[websiteContentScraper] Unhandled rejection: ${reason instanceof Error ? reason.name : "unknown"}`
+  );
   process.exit(1);
 });
 

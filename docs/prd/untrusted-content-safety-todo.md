@@ -122,7 +122,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** Electron-level coverage shows the default preview makes zero outbound requests for resources and navigations and assistant text does not create remote images. Record a release decision on the optional permission mode and require scoped, explicit user consent if included.
 
-### [ ] P2 · U19 — Complete privacy-preserving telemetry
+### [x] P2 · U19 — Complete privacy-preserving telemetry
 
 **UCS-24.** The reader's completion event is success-only and lacks §14.1 fields including elapsed time, token totals, and hygiene counts. Error logging can include full URLs and unsanitized provider exceptions, and worker startup logs the complete URL. Decision telemetry lacks consistent run identity, explicit reasons and final outcomes. [Reader :494–509, :567–626](../../src/service/untrustedContent/UntrustedWebReaderService.ts) · [Worker :345–348](../../src/childprocess/websiteContentScraper.ts) · [Gate :129–162](../../src/service/untrustedContent/UntrustedActionGateService.ts)
 

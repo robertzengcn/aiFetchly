@@ -25,6 +25,7 @@ import {
 } from "@/service/untrustedContent/DeterministicContactExtractor";
 import { AIChatTokenEstimator } from "@/service/AIChatTokenEstimator";
 import { CONSERVATIVE_SMALL_CONTEXT_FALLBACK } from "@/service/AIChatPromptBudget";
+import { normalizeUntrustedText } from "@/service/untrustedContent/UntrustedTextNormalizer";
 import { log } from "@/modules/Logger";
 
 export interface ScrapeSnapshot {
@@ -33,6 +34,8 @@ export interface ScrapeSnapshot {
   readonly links: readonly string[];
   /** URL the browser ended on after redirects (U08 redirect policy). */
   readonly finalUrl?: string;
+  /** Hygiene count from the scraper (telemetry only, U19). */
+  readonly hiddenElementsRemoved?: number;
 }
 
 export interface ReaderProgressEvent {
@@ -46,6 +49,8 @@ export interface ReaderExtractInput {
   readonly mode: "extract";
   readonly scrapeProvider: () => Promise<ScrapeSnapshot>;
   readonly normalModel?: string;
+  /** U19: hashed into telemetry (never logged raw). */
+  readonly conversationId?: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (event: ReaderProgressEvent) => void;
   /** Captures the hygiene-processed page for the user viewer (UCS-08). */
@@ -55,6 +60,8 @@ export interface ReaderExtractInput {
 export interface ReaderContactsInput {
   readonly url: string;
   readonly scrapeProvider: () => Promise<ScrapeSnapshot>;
+  /** U19: hashed into telemetry (never logged raw). */
+  readonly conversationId?: string;
   readonly captureViewerOnly?: (text: string) => Promise<string | null>;
   readonly onProgress?: (event: ReaderProgressEvent) => void;
 }
@@ -106,6 +113,15 @@ const PROMPT_OVERHEAD_TOKENS = 1200;
 const SCRAPE_CACHE_SIZE = 64;
 const EXTRACT_CACHE_SIZE = 128;
 const CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** Zeroed validation stats for telemetry on paths with no validation run. */
+const EMPTY_STATS: WebExtractionValidationStats = {
+  droppedEmails: 0,
+  droppedPhones: 0,
+  droppedUrls: 0,
+  redactedFields: 0,
+  verbatimDrops: 0,
+};
 
 const READER_SYSTEM_PROMPT = `You are an isolated data extraction function. You have no tools and cannot take actions.
 The user message contains a QUESTION and a DOCUMENT from an untrusted website.
@@ -247,6 +263,11 @@ interface ExtractionAttempt {
   readonly repairAttempted: boolean;
   readonly chunksSent: number;
   readonly route?: string;
+  /** U19 telemetry aggregates across attempts (incl. repair). */
+  readonly routeReason?: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly failureReason?: string;
 }
 
 export class UntrustedWebReaderService {
@@ -319,17 +340,51 @@ export class UntrustedWebReaderService {
 
   /** Quarantined extraction (default mode). */
   async extract(input: ReaderExtractInput): Promise<ReaderExtractOutcome> {
+    const startedAt = this.now();
+    const baseTelemetry = {
+      url: input.url,
+      conversationId: input.conversationId,
+      durationMs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      chunksSent: 0,
+      repairAttempted: false,
+      hiddenElementsRemoved: 0,
+      invisibleCharsRemoved: 0,
+    };
     const sanitizedPurpose = input.purpose.trim().slice(0, 500);
     if (sanitizedPurpose.length === 0) {
+      this.logExtraction({
+        ...baseTelemetry,
+        durationMs: this.now() - startedAt,
+        outcome: "failed",
+        outcomeReason: "purpose_required",
+        injectionDetected: false,
+        injectionCategory: "none",
+        stats: EMPTY_STATS,
+      });
       return this.failClosed(input.url, "A purpose is required for extract mode.");
     }
 
     input.onProgress?.({ phase: "fetching", message: "Fetching page…" });
     const snapshot = await this.fetchSnapshot(input.url, input.scrapeProvider);
     if (!snapshot.ok) {
+      this.logExtraction({
+        ...baseTelemetry,
+        durationMs: this.now() - startedAt,
+        outcome: "failed",
+        outcomeReason: "scrape_failed",
+        injectionDetected: false,
+        injectionCategory: "none",
+        stats: EMPTY_STATS,
+      });
       return this.failClosed(input.url, snapshot.error);
     }
     const page = snapshot.value;
+    baseTelemetry.hiddenElementsRemoved = page.hiddenElementsRemoved ?? 0;
+    baseTelemetry.invisibleCharsRemoved = normalizeUntrustedText(
+      page.markdown
+    ).invisibleCharsRemoved;
     const viewerOutputId = await this.captureViewer(
       input.captureViewerOnly,
       input.url,
@@ -343,6 +398,17 @@ export class UntrustedWebReaderService {
       .digest("hex")}`;
     const cached = this.extractCache.get(cacheKey);
     if (cached) {
+      this.logExtraction({
+        ...baseTelemetry,
+        durationMs: this.now() - startedAt,
+        chunksSent: cached.outcome.chunksSent,
+        repairAttempted: cached.outcome.repairAttempted,
+        route: cached.outcome.route,
+        outcome: "cache_hit",
+        injectionDetected: cached.outcome.extraction.injection_detected,
+        injectionCategory: cached.outcome.extraction.injection_category,
+        stats: cached.outcome.stats,
+      });
       return {
         ...cached.outcome,
         ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}),
@@ -364,6 +430,21 @@ export class UntrustedWebReaderService {
     });
 
     if (!attempt.outcome.success) {
+      this.logExtraction({
+        ...baseTelemetry,
+        durationMs: this.now() - startedAt,
+        chunksSent: attempt.chunksSent,
+        repairAttempted: attempt.repairAttempted,
+        route: attempt.route,
+        routeReason: attempt.routeReason,
+        inputTokens: attempt.inputTokens,
+        outputTokens: attempt.outputTokens,
+        outcome: "failed",
+        outcomeReason: attempt.failureReason ?? "extraction_failed",
+        injectionDetected: false,
+        injectionCategory: "none",
+        stats: EMPTY_STATS,
+      });
       // U13: raw availability reflects the ACTUAL capture outcome.
       return {
         ...attempt.outcome,
@@ -371,6 +452,20 @@ export class UntrustedWebReaderService {
         ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}),
       };
     }
+    this.logExtraction({
+      ...baseTelemetry,
+      durationMs: this.now() - startedAt,
+      chunksSent: attempt.chunksSent,
+      repairAttempted: attempt.repairAttempted,
+      route: attempt.route,
+      routeReason: attempt.routeReason,
+      inputTokens: attempt.inputTokens,
+      outputTokens: attempt.outputTokens,
+      outcome: "completed",
+      injectionDetected: attempt.outcome.extraction.injection_detected,
+      injectionCategory: attempt.outcome.extraction.injection_category,
+      stats: attempt.outcome.stats,
+    });
     const outcome: ReaderExtractionSuccess = {
       ...attempt.outcome,
       ...(viewerOutputId ? { viewer_output_id: viewerOutputId } : {}),
@@ -391,12 +486,12 @@ export class UntrustedWebReaderService {
       const snapshot = await scrapeProvider();
       this.scrapeCache.set(key, snapshot);
       return { ok: true, value: snapshot };
-    } catch (error) {
+    } catch {
+      // U19: never surface exception text (may embed URLs with queries or
+      // provider error bodies) in logs or the model-facing error detail.
       return {
         ok: false,
-        error: `Could not fetch the page: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        error: "Could not fetch the page.",
       };
     }
   }
@@ -454,7 +549,20 @@ export class UntrustedWebReaderService {
     };
     let repairAttempted = false;
     let route: string | undefined;
-    let injectionCategory: InjectionCategory = "none";
+    let routeReason: string | undefined;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    const accumulate = (a: {
+      route?: string;
+      routeReason?: string;
+      inputTokens?: number;
+      outputTokens?: number;
+    }): void => {
+      route = a.route ?? route;
+      routeReason = a.routeReason ?? routeReason;
+      inputTokens += a.inputTokens ?? 0;
+      outputTokens += a.outputTokens ?? 0;
+    };
 
     for (let index = 0; index < params.chunks.length; index += 1) {
       if (params.signal?.aborted) {
@@ -462,6 +570,10 @@ export class UntrustedWebReaderService {
           text: "",
           repairAttempted,
           chunksSent: index,
+          inputTokens,
+          outputTokens,
+          routeReason,
+          failureReason: "cancelled",
           outcome: this.failClosed(params.url, "Cancelled."),
         };
       }
@@ -477,7 +589,7 @@ export class UntrustedWebReaderService {
         signal: params.signal,
         repairAttempted: false,
       });
-      route = attempt.route ?? route;
+      accumulate(attempt);
       if (!attempt.parsed) {
         // §7.3 single repair: ONLY a parse/schema failure on a non-empty
         // response is repairable, at most once per extraction, and the
@@ -493,6 +605,12 @@ export class UntrustedWebReaderService {
             text: "",
             repairAttempted,
             chunksSent: index + 1,
+            inputTokens,
+            outputTokens,
+            routeReason,
+            failureReason: attempt.transportFailed
+              ? "transport_failed"
+              : "schema_invalid",
             outcome: this.failClosed(
               params.url,
               "Could not safely extract structured data from this page.",
@@ -510,12 +628,18 @@ export class UntrustedWebReaderService {
           signal: params.signal,
           repairAttempted: true,
         });
-        route = repair.route ?? route;
+        accumulate(repair);
         if (!repair.parsed) {
           return {
             text: "",
             repairAttempted: true,
             chunksSent: index + 1,
+            inputTokens,
+            outputTokens,
+            routeReason,
+            failureReason: repair.transportFailed
+              ? "transport_failed"
+              : "schema_invalid",
             outcome: this.failClosed(
               params.url,
               "Could not safely extract structured data from this page.",
@@ -576,6 +700,10 @@ export class UntrustedWebReaderService {
         text: "",
         repairAttempted,
         chunksSent: params.chunks.length,
+        inputTokens,
+        outputTokens,
+        routeReason,
+        failureReason: "validation_failed",
         outcome: this.failClosed(params.url, validation.reason),
       };
     }
@@ -585,21 +713,14 @@ export class UntrustedWebReaderService {
         ? "high"
         : "low";
 
-    this.logExtraction({
-      url: params.url,
-      chunksSent: params.chunks.length,
-      route,
-      repairAttempted,
-      injectionDetected: validation.value.injection_detected,
-      injectionCategory: validation.value.injection_category,
-      stats: validation.stats,
-    });
-
     return {
       text: validation.value.answer,
       repairAttempted,
       chunksSent: params.chunks.length,
       route,
+      routeReason,
+      inputTokens,
+      outputTokens,
       outcome: {
         success: true,
         url: params.url,
@@ -668,6 +789,9 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
     rawText?: string;
     transportFailed?: boolean;
     route?: string;
+    routeReason?: string;
+    inputTokens?: number;
+    outputTokens?: number;
   }> {
     const completionInput: AIChatLightweightCompletionInput = {
       workload: "untrusted_content_extract",
@@ -685,22 +809,45 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
     };
     let responseText = "";
     let route: string | undefined;
+    let routeReason: string | undefined;
+    let inputTokens: number | undefined;
+    let outputTokens: number | undefined;
     try {
       const result = await this.complete(completionInput);
       const content = result.response.choices[0]?.message?.content;
       responseText = typeof content === "string" ? content : "";
       route = result.route;
+      routeReason = result.routeReason ?? result.fallbackReason;
+      const usage = result.response.usage as
+        | { prompt_tokens?: unknown; completion_tokens?: unknown }
+        | undefined;
+      inputTokens =
+        typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : undefined;
+      outputTokens =
+        typeof usage?.completion_tokens === "number"
+          ? usage.completion_tokens
+          : undefined;
     } catch (error) {
+      // U19: host + error NAME only — never the full URL (queries may carry
+      // secrets) or the provider exception body/message.
+      let urlHost = "";
+      try {
+        urlHost = new URL(input.url).hostname;
+      } catch {
+        urlHost = "";
+      }
       log.warn(
-        `[untrusted-reader] completion failed for ${input.url}: ${
-          error instanceof Error ? error.message : String(error)
-        }`
+        `[untrusted-reader] ${JSON.stringify({
+          event: "untrusted_extract_transport_failed",
+          urlHost,
+          errorName: error instanceof Error ? error.name : "unknown",
+        })}`
       );
       return { parsed: null, transportFailed: true };
     }
     const candidate = stripJsonFence(responseText.trim());
     if (candidate.length === 0) {
-      return { parsed: null, rawText: responseText };
+      return { parsed: null, rawText: responseText, route, routeReason, inputTokens, outputTokens };
     }
     let parsedJson: unknown;
     try {
@@ -711,6 +858,9 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
         validationError: "invalid JSON",
         rawText: responseText,
         route,
+        routeReason,
+        inputTokens,
+        outputTokens,
       };
     }
     // Schema-only check here: grounding runs ONCE on the full source after
@@ -722,19 +872,36 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
         validationError: probe.reason,
         rawText: responseText,
         route,
+        routeReason,
+        inputTokens,
+        outputTokens,
       };
     }
-    return { parsed: probe.value, route };
+    return { parsed: probe.value, route, routeReason, inputTokens, outputTokens };
   }
 
-  /** UCS-24 structured log — counts and hosts only, never page content. */
+  /**
+   * §14.1 `untrusted_extract_completed` — emitted for EVERY terminal
+   * outcome (completed / failed / cache_hit) with stable reason codes.
+   * Hosts, hashes, and counts only — never URLs with queries, page text,
+   * provider bodies, or extracted PII.
+   */
   private logExtraction(params: {
     url: string;
+    conversationId?: string;
     chunksSent: number;
     route?: string;
+    routeReason?: string;
+    inputTokens: number;
+    outputTokens: number;
+    durationMs: number;
     repairAttempted: boolean;
+    outcome: "completed" | "failed" | "cache_hit";
+    outcomeReason?: string;
     injectionDetected: boolean;
     injectionCategory: InjectionCategory;
+    hiddenElementsRemoved: number;
+    invisibleCharsRemoved: number;
     stats: WebExtractionValidationStats;
   }): void {
     let urlHost = "";
@@ -746,12 +913,25 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
     log.info(
       `[untrusted-reader] ${JSON.stringify({
         event: "untrusted_extract_completed",
+        conversationIdHash: params.conversationId
+          ? createHash("sha256")
+              .update(params.conversationId)
+              .digest("hex")
+              .slice(0, 12)
+          : null,
         urlHost,
         mode: "extract",
         route: params.route ?? "hosted_small",
+        ...(params.routeReason ? { routeReason: params.routeReason } : {}),
         chunksSent: params.chunksSent,
+        inputTokens: params.inputTokens,
+        outputTokens: params.outputTokens,
+        durationMs: params.durationMs,
         repairAttempted: params.repairAttempted,
-        outcome: "completed",
+        outcome: params.outcome,
+        ...(params.outcomeReason
+          ? { outcomeReason: params.outcomeReason }
+          : {}),
         injectionDetected: params.injectionDetected,
         injectionCategory: params.injectionCategory,
         droppedEmails: params.stats.droppedEmails,
@@ -759,6 +939,8 @@ Reminder: answer QUESTION "${params.purpose}" strictly from the document above a
         droppedUrls: params.stats.droppedUrls,
         redactedFields: params.stats.redactedFields,
         verbatimDrops: params.stats.verbatimDrops,
+        hiddenElementsRemoved: params.hiddenElementsRemoved,
+        invisibleCharsRemoved: params.invisibleCharsRemoved,
       })}`
     );
   }
