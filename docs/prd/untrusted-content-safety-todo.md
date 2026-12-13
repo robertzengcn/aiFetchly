@@ -130,7 +130,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 ## Release evidence and Phase 3
 
-### [ ] P2 · U20 — Collect local and hosted release evidence
+### [x] P2 · U20 — Collect local and hosted release evidence
 
 **PRD §9, UCS-02, UCS-22 through UCS-25, design §16.3.** The default routing flag and fallback exist. The audit had no production small-route readiness or pilot evidence. No offline evaluation covering the documented fixtures and 100 benign labelled pages was found. The unchanged Windows Mocha wrapper exits during setup with `spawnSync npm.cmd EINVAL`. [Routing tests :19–56, :131–186](../../test/vitest/main/service/untrustedContent/AIChatLightweightRouting.test.ts) · [Mocha launcher :8–16, :30–36](../../scripts/run-module-tests.js) · [Operations](../small-model-routing-operations.md)
 

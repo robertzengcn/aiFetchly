@@ -1,6 +1,7 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -14,8 +15,31 @@ function run(command, args, options = {}) {
   });
 }
 
+/**
+ * U20: never spawn `.cmd` shims. Node ≥20 refuses to spawn .cmd/.bat
+ * without a shell (EINVAL on Windows), which broke `yarn test` on
+ * modern Node. Resolve the npm/mocha CLI entrypoints and run them with
+ * the current Node binary instead.
+ */
+function npmCliPath() {
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
+    path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
 function npmCommand() {
   return process.platform === "win32" ? "npm.cmd" : "npm";
+}
+
+function runNpm(args) {
+  const cli = npmCliPath();
+  if (cli) {
+    return run(process.execPath, [cli, ...args]);
+  }
+  return run(npmCommand(), args);
 }
 
 function mochaCommand() {
@@ -27,13 +51,21 @@ function mochaCommand() {
   );
 }
 
+function runMochaBin(args, options = {}) {
+  const mochaJs = path.join(PROJECT_ROOT, "node_modules", "mocha", "bin", "mocha.js");
+  if (fs.existsSync(mochaJs)) {
+    return run(process.execPath, [mochaJs, ...args], options);
+  }
+  return run(mochaCommand(), args, options);
+}
+
 function rebuildBetterSqliteForNode() {
+  if (process.env.AIFETCHLY_SKIP_BETTER_SQLITE_REBUILD === "1") {
+    console.log("Skipping better-sqlite3 rebuild (AIFETCHLY_SKIP_BETTER_SQLITE_REBUILD=1)...");
+    return { status: 0 };
+  }
   console.log("Rebuilding better-sqlite3 for Node test runtime...");
-  return run(npmCommand(), [
-    "rebuild",
-    "better-sqlite3",
-    "--build-from-source",
-  ]);
+  return runNpm(["rebuild", "better-sqlite3", "--build-from-source"]);
 }
 
 function restoreBetterSqliteForElectron() {
@@ -65,8 +97,7 @@ function runMocha() {
   const nodeOptions = [process.env.NODE_OPTIONS, "--import tsx"]
     .filter(Boolean)
     .join(" ");
-  return run(
-    mochaCommand(),
+  return runMochaBin(
     ["--require", "tsconfig-paths/register", ...testFiles],
     {
       env: {

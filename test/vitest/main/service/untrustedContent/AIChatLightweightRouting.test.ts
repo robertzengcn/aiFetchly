@@ -146,12 +146,63 @@ describe("foreground_tool cooldown routing (UCS-22 graceful degradation)", () =>
   });
 });
 
+describe("disabled small routing kill switch (U20)", () => {
+  it("routes straight to the provider-normal model with no small attempt", async () => {
+    const hostedCalls: Array<Record<string, unknown>> = [];
+    const deps: AIChatLightweightCompletionDeps = {
+      resolveProvider: vi.fn().mockResolvedValue({
+        kind: "hosted",
+        providerKind: "hosted",
+        hostedModel: "small",
+        normalModel: "gpt-x",
+        supportsSmall: true,
+      }),
+      completeHosted: vi.fn().mockImplementation(async (request: unknown) => {
+        hostedCalls.push(request as Record<string, unknown>);
+        return {
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: '{"answer_found": false}',
+              },
+              finish_reason: "stop",
+            },
+          ],
+        };
+      }),
+      completeLocal: vi.fn(),
+    };
+    process.env[AI_SMALL_MODEL_ROUTING_ENV] = "false";
+    resetSmallModelRoutingCache();
+    try {
+      const service: AIChatLightweightCompletionService =
+        createLightweightCompletionService(deps);
+      const result = await service.complete({
+        workload: "untrusted_content_extract",
+        messages: [{ role: "user", content: "hi" }],
+        manual: true,
+        allowNormalFallback: true,
+      });
+      expect(result.route).toBe("provider_normal");
+      expect(hostedCalls).toHaveLength(1);
+      expect(hostedCalls[0]?.model).not.toBe("small");
+      expect(hostedCalls[0]?.tools).toBeUndefined();
+      expect(hostedCalls[0]?.tool_choice).toBeUndefined();
+    } finally {
+      delete process.env[AI_SMALL_MODEL_ROUTING_ENV];
+      resetSmallModelRoutingCache();
+    }
+  });
+});
+
 describe("UCS-02 request shape — no tools on any route", () => {
   it("hosted small and normal-fallback requests carry no tools/tool_choice/images", async () => {
     const hostedBodies: unknown[] = [];
     const localBodies: unknown[] = [];
     const deps: AIChatLightweightCompletionDeps = {
       resolveProvider: vi.fn().mockResolvedValue({
+        kind: "hosted",
         providerKind: "hosted",
         hostedModel: "small",
         normalModel: "gpt-x",
@@ -159,7 +210,27 @@ describe("UCS-02 request shape — no tools on any route", () => {
       }),
       completeHosted: vi.fn().mockImplementation(async (request: unknown) => {
         hostedBodies.push(request);
-        throw Object.assign(new Error("boom"), { status: 500 });
+        const model = (request as { model?: string }).model;
+        if (model === "small") {
+          throw new HttpResponseError(
+            "small model route not configured",
+            404,
+            "not found",
+            undefined,
+            "small_model_unavailable"
+          );
+        }
+        return {
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: '{"answer_found": false}',
+              },
+              finish_reason: "stop",
+            },
+          ],
+        };
       }),
       completeLocal: vi.fn().mockImplementation(async (request: unknown) => {
         localBodies.push(request);

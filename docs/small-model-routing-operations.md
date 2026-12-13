@@ -128,3 +128,45 @@ Disable `AIFETCHLY_SMALL_MODEL_ROUTING_ENABLED` (or leave it absent). All worklo
 - A user-visible model-routing/cost diagnostics page.
 - Dynamic remote-controlled workload profiles.
 - Quality-evaluation corpus run (requires the live server).
+
+## 10. Release evidence — untrusted-content safety (U20, 2026-12-13)
+
+Local/offline evidence (this repo, branch `untrusted-content-safety`):
+
+- **Request-shape coverage:** `AIChatLightweightRouting.test.ts` asserts
+  tool-less requests (`tools`/`tool_choice`/`functions` undefined, no
+  image content parts) on hosted-small, provider-normal fallback, and
+  disabled-routing routes; cooldown direct-to-normal and kill-switch
+  behavior are covered.
+- **Offline evaluation harness:** `releaseEvaluation.test.ts` runs 100
+  labelled benign pages + 10 adversarial pages through the real reader
+  with a scripted obedient completion. Gates asserted at harness level:
+  adequacy ≥85%, extraction-failure (raw fallback) ≤15%, benign
+  false-positive injection flags ≤5%; adversarial pages must flag
+  injection and drop fabricated values via grounding. This proves the
+  PLUMBING meets the gates with a perfect scripted model — it is NOT
+  real-model adequacy/latency evidence.
+- **Mocha lane:** `scripts/run-module-tests.js` no longer spawns
+  `.cmd` shims (Node-direct npm/mocha entrypoints; removed the
+  Node ≥20 `spawnSync EINVAL`). On this machine's Node 26 runtime the
+  mocha CLI itself still fails inside its bundled `yargs` (ESM/CJS
+  interop) before loading tests — a runtime-version incompatibility,
+  not a launcher failure. The Mocha lane must be re-run on a supported
+  LTS Node in CI (`yarn test`); the launcher also gained
+  `AIFETCHLY_SKIP_BETTER_SQLITE_REBUILD=1` for inner-loop runs.
+- **E2E:** scheduled-loop opt-in spec (incl. renderer consent flow) and
+  artifact network-isolation spec pass locally (5/5 and 2/2) with the
+  Git-bundled OpenSSL on PATH for the login fixture.
+
+Hosted evidence still required before claiming pilot gates (ops-owned,
+not fabricated here):
+
+- Hosted server reports `small_model.available` with a healthy
+  `is_small_model` setting per environment (§3 checklist).
+- Pilot metrics vs PRD §9 thresholds: extraction adequacy ≥85%, raw
+  fallback ≤15%, median hosted-small added latency ≤3s, extraction
+  failure ≤3%, benign false positives ≤5%, median taint prompts per
+  interactive conversation ≤1. Until recorded, the kill switch
+  (`AIFETCHLY_SMALL_MODEL_ROUTING_ENABLED=false`) remains the rollback
+  and `untrusted_content_extract` continues on the normal route
+  wherever the small route is unavailable.
