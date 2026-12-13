@@ -1,9 +1,10 @@
 // test/vitest/main/components/AiChatExecutionRow.toolNameLink.test.ts
 //
-// Workspace execution rows: the raw tool name is a link (when the row is
-// bound to a persisted tool-call id) that opens the shared tool-call detail
-// popup. Legacy unpaired rows keep plain-text names — they have no call id
-// to look up.
+// Workspace execution rows: the existing action label (e.g. "Running
+// browser_get_status") is clickable when the row is bound to a persisted
+// tool-call id, opening the shared tool-call detail popup. The raw monospace
+// tool name stays plain text — no link affordance. Legacy unpaired rows have
+// no popup target at all.
 import { describe, expect, it, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import type { VueWrapper } from "@vue/test-utils";
@@ -66,13 +67,13 @@ function pairedExecution(): ToolExecutionView {
   const groups = buildToolExecutionGroups([
     msg(MessageType.TOOL_CALL, {
       toolCallId: "tc-1",
-      toolName: "web_search",
-      toolArguments: { query: "leads" },
+      toolName: "browser_get_status",
+      toolArguments: { session_id: "s-1" },
     }),
     msg(MessageType.TOOL_RESULT, {
       toolCallId: "tc-1",
-      toolName: "web_search",
-      toolResultSummary: "3 results",
+      toolName: "browser_get_status",
+      toolResultSummary: "idle",
     }),
   ]);
   return groups[0].executions[0];
@@ -94,16 +95,30 @@ function mountRow(
   }) as unknown as VueWrapper<ComponentPublicInstance>;
 }
 
-describe("AiChatExecutionRow — clickable tool name", () => {
-  it("renders the raw tool name as a link and emits open-tool-detail with the call id", async () => {
+describe("AiChatExecutionRow — clickable action label", () => {
+  it("makes the action label clickable and emits open-tool-detail with the call id", async () => {
     const wrapper = mountRow(pairedExecution());
 
-    const link = wrapper.find('[data-testid="workspace-execution-tool-name"]');
-    expect(link.exists()).toBe(true);
-    expect(link.text()).toBe("web_search");
+    const label = wrapper.find(
+      '[data-testid="workspace-execution-tool-label"]'
+    );
+    expect(label.exists()).toBe(true);
+    // "browser_get_status" is not in the known-label registry, so the label
+    // reads exactly like the user-facing fallback.
+    expect(label.text()).toBe("Running browser_get_status");
 
-    await link.trigger("click");
+    await label.trigger("click");
     expect(wrapper.emitted("open-tool-detail")?.[0]).toEqual(["tc-1"]);
+  });
+
+  it("keeps the raw tool name as plain text — never a popup link", () => {
+    const wrapper = mountRow(pairedExecution());
+
+    const rawName = wrapper.find(".row-tool-name");
+    expect(rawName.exists()).toBe(true);
+    expect(rawName.text()).toBe("browser_get_status");
+    // The raw name is a span, not the clickable element.
+    expect(rawName.element.tagName).toBe("SPAN");
   });
 
   it("keeps a legacy unpaired row free of any popup target", () => {
@@ -114,27 +129,24 @@ describe("AiChatExecutionRow — clickable tool name", () => {
     };
     const wrapper = mountRow(legacy);
 
-    // Legacy rows intentionally hide the raw name entirely (rawNameShown is
-    // false) and never render a popup link.
     expect(
-      wrapper.find('[data-testid="workspace-execution-tool-name"]').exists()
+      wrapper.find('[data-testid="workspace-execution-tool-label"]').exists()
     ).toBe(false);
-    expect(wrapper.find(".row-tool-name").exists()).toBe(false);
   });
 });
 
 describe("AiChatExecutionGroup — forwards open-tool-detail", () => {
-  it("re-emits the row's tool-name click with the call id", async () => {
+  it("re-emits the row's label click with the call id", async () => {
     const groups = buildToolExecutionGroups([
       msg(MessageType.TOOL_CALL, {
         toolCallId: "tc-1",
-        toolName: "web_search",
-        toolArguments: { query: "leads" },
+        toolName: "browser_get_status",
+        toolArguments: { session_id: "s-1" },
       }),
       msg(MessageType.TOOL_RESULT, {
         toolCallId: "tc-1",
-        toolName: "web_search",
-        toolResultSummary: "3 results",
+        toolName: "browser_get_status",
+        toolResultSummary: "idle",
       }),
     ]);
     const wrapper = mount(AiChatExecutionGroup, {
@@ -153,28 +165,28 @@ describe("AiChatExecutionGroup — forwards open-tool-detail", () => {
     // collapsed by default.
     await wrapper.find(".group-summary").trigger("click");
     await wrapper
-      .find('[data-testid="workspace-execution-tool-name"]')
+      .find('[data-testid="workspace-execution-tool-label"]')
       .trigger("click");
 
     expect(wrapper.emitted("open-tool-detail")?.[0]).toEqual(["tc-1"]);
   });
 });
 
-describe("AiChatWorkspaceTranscript — tool-name click opens the shared popup", () => {
+describe("AiChatWorkspaceTranscript — action-label click opens the shared popup", () => {
   it("mounts the detail dialog with the transcript conversation and clicked call id", async () => {
     const messages = [
-      msg(MessageType.MESSAGE, {}, "user", "Find leads"),
+      msg(MessageType.MESSAGE, {}, "Find leads"),
       msg(MessageType.TOOL_CALL, {
         toolCallId: "tc-9",
-        toolName: "web_search",
-        toolArguments: { query: "leads" },
+        toolName: "browser_get_status",
+        toolArguments: { session_id: "s-9" },
       }),
       msg(MessageType.TOOL_RESULT, {
         toolCallId: "tc-9",
-        toolName: "web_search",
-        toolResultSummary: "5 results",
+        toolName: "browser_get_status",
+        toolResultSummary: "idle",
       }),
-      msg(MessageType.MESSAGE, {}, "assistant", "Here is what I found."),
+      msg(MessageType.MESSAGE, {}, "Here is what I found."),
     ];
     const wrapper = mount(AiChatWorkspaceTranscript, {
       props: { messages, activeAssistantMessageId: null, streamStatus: "idle" },
@@ -193,10 +205,10 @@ describe("AiChatWorkspaceTranscript — tool-name click opens the shared popup",
     });
     await flushPromises();
 
-    // Completed groups render collapsed; expand, then click the tool name.
+    // Completed groups render collapsed; expand, then click the action label.
     await wrapper.find(".group-summary").trigger("click");
     await wrapper
-      .find('[data-testid="workspace-execution-tool-name"]')
+      .find('[data-testid="workspace-execution-tool-label"]')
       .trigger("click");
     await flushPromises();
 
