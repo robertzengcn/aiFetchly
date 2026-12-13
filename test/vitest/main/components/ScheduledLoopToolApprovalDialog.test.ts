@@ -200,8 +200,9 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
     };
     vm.selectedAutomation.push("read_url_content");
     vm.pendingHighImpact["send_email_reply"] = true;
-    vm.pendingOptInSinks["send_email_reply"] = true;
     await flushPromises();
+    // Stage consent AFTER the selection-change reset (UCS-16 watcher).
+    vm.pendingOptInSinks["send_email_reply"] = true;
     const input = wrapper.find('input[data-testid="scheduled-loop-untrusted-confirm-input"]');
     await input.setValue("ALLOW");
     await flushPromises();
@@ -226,8 +227,8 @@ describe("ScheduledLoopToolApprovalDialog — external content safety", () => {
     };
     vm.selectedAutomation.push("read_url_content");
     vm.pendingHighImpact["send_email_reply"] = true;
-    vm.pendingOptInSinks["send_email_reply"] = true;
     await flushPromises();
+    vm.pendingOptInSinks["send_email_reply"] = true;
     const input = wrapper.find('input[data-testid="scheduled-loop-untrusted-confirm-input"]');
     await input.setValue("allowed");
     await flushPromises();
