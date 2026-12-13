@@ -85,6 +85,8 @@ export type TaintSinkDecisionKind =
   | "allowed_normal"
   | "allowed_opt_in"
   | "prompted_interactive"
+  | "executed_after_prompt"
+  | "denied_interactive"
   | "paused_scheduled"
   | "blocked_provenance"
   | "blocked_escalation"

@@ -1306,7 +1306,12 @@ export class ToolExecutor {
     if (conversationId) {
       // U08: shared pre-fetch decision (fail-closed when the ledger is
       // unreadable). Website analysis uses the same helper.
-      const decision = await evaluateFetchProvenance({ url, conversationId });
+      const decision = await evaluateFetchProvenance({
+        url,
+        conversationId,
+        toolName: "read_url_content",
+        toolCallId: context?.toolCallId,
+      });
       if (!decision.ok) {
         log.info(
           `[untrusted-url-guard] ${JSON.stringify({
@@ -1445,6 +1450,8 @@ export class ToolExecutor {
         requestedUrl: input.url,
         finalUrl: page.finalUrl,
         conversationId: input.conversationId,
+        toolName: "read_url_content",
+        toolCallId: context?.toolCallId,
       });
       if (!redirect.ok) {
         throw new Error(

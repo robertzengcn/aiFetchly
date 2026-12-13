@@ -44,8 +44,8 @@ export class ScheduledRunSafetyTracker {
     }
   }
 
-  recordSinkExecuted(kind: SinkExecutionKind): void {
-    this.executed[kind] += 1;
+  recordSinkExecuted(kind: SinkExecutionKind, count: number = 1): void {
+    this.executed[kind] += Math.max(0, Math.floor(count));
   }
 
   recordSinkBlocked(toolName: string, reason: string): void {

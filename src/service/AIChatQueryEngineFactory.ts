@@ -186,7 +186,9 @@ export class AIChatQueryEngineFactory {
             conversationId: this.scheduledConversationId,
             toolCallId: toolName,
           },
-          taskRunId: this.taskRunId ?? policy.taskId ?? null,
+          // U16: audit rows carry the REAL run id (threaded by the runner);
+          // never substitute the task id.
+          taskRunId: this.taskRunId ?? null,
           optInValid: await this.computeOptInValidFresh(policy, toolName),
           safetyTracker: this.safetyTracker,
           taskPolicy: policy,
@@ -289,13 +291,16 @@ export class AIChatQueryEngineFactory {
     // gated tool's permission card still carries the hard taint requirements
     // (one-shot, provenance highlight). A gate pause/block always wins; the
     // base-policy pause otherwise still applies afterwards.
+    // U16: when the pre-policy gate clears the call, the post-policy gate
+    // is NOT re-evaluated (same args/state) — one decision, one audit row.
+    let taintGateCleared = false;
     if (isSinkTool(name) && context.conversationId) {
       const gateOutcome = await enforceScheduledUntrustedGate({
         gate: new UntrustedActionGateService(),
         toolName: name,
         args,
         context,
-        taskRunId: this.taskRunId ?? policy.taskId ?? null,
+        taskRunId: this.taskRunId ?? null,
         optInValid: await this.computeOptInValidFresh(policy, name),
         safetyTracker: this.safetyTracker,
         taskPolicy: policy,
@@ -303,6 +308,7 @@ export class AIChatQueryEngineFactory {
       if (gateOutcome.action !== "proceed") {
         return gateOutcome.toolResult;
       }
+      taintGateCleared = true;
     }
 
     // Gated high-impact/automation tool not in the allowlist → pause for the
@@ -325,14 +331,15 @@ export class AIChatQueryEngineFactory {
 
     // §12.3: taint gate AFTER the base scheduled policy allows — so
     // full_access can never bypass escalation pauses, provenance blocks,
-    // per-run caps, or the high-taint opt-in requirement.
-    if (isSinkTool(name)) {
+    // per-run caps, or the high-taint opt-in requirement. Skipped when the
+    // pre-policy gate already cleared this exact call (U16 dedupe).
+    if (isSinkTool(name) && !taintGateCleared) {
       const outcome = await enforceScheduledUntrustedGate({
         gate: new UntrustedActionGateService(),
         toolName: name,
         args,
         context,
-        taskRunId: this.taskRunId ?? policy.taskId ?? null,
+        taskRunId: this.taskRunId ?? null,
         optInValid: await this.computeOptInValidFresh(policy, name),
         safetyTracker: this.safetyTracker,
         taskPolicy: policy,
@@ -350,10 +357,11 @@ export class AIChatQueryEngineFactory {
       scheduledOrigin: true,
     });
 
-    // UCS-17c/18: record the executed sink + untrusted source into the
-    // per-run safety tracker (post-execution, non-blocking).
-    if (isSinkTool(name)) {
-      recordScheduledSinkExecution(this.safetyTracker, name);
+    // UCS-17c/18 + U16: record the executed sink into the per-run counters
+    // ONLY on success (failed attempts consume no cap), with the call's
+    // actual effect size (batch recipients/items or the result's count).
+    if (isSinkTool(name) && result.success !== false) {
+      recordScheduledSinkExecution(this.safetyTracker, name, args, result);
     }
     if (context.conversationId) {
       await recordScheduledUntrustedResult({

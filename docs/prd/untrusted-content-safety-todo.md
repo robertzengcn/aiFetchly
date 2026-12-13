@@ -104,7 +104,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** every approval surface displays the request's full sanitized arguments, per-value highlights and sources, and only **Allow this once** and **Deny**. Main-process protection follows the exact pending tool call through approval, denial, timeout, cancellation, and recovery.
 
-### [ ] P2 · U16 — Count protected effects and audit their outcomes
+### [x] P2 · U16 — Count protected effects and audit their outcomes
 
 **UCS-17, UCS-18, UCS-24.** The scheduled cap counts an entire supported email batch as one and the tracker increments on failed tool results as well. The factory passes the task ID where the audit expects a run ID. The interactive gate records the prompt, with no corresponding terminal allow, deny or execution action. Scheduled resume and URL guard outcomes need consistent tracking. [Gate :64–72, :120–137](../../src/service/untrustedContent/ScheduledToolGate.ts) · [Factory :283–322](../../src/service/AIChatQueryEngineFactory.ts) · [Interactive audit :129–162, :182–213](../../src/service/untrustedContent/UntrustedActionGateService.ts) · [Continuation :4285–4324](../../src/service/AIChatQueryEngine.ts)
 

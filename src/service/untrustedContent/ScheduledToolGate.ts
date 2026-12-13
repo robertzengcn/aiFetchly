@@ -36,6 +36,72 @@ export interface EnforceScheduledGateParams {
   };
 }
 
+const EMAIL_SINK_TOOLS = new Set([
+  "send_email_reply",
+  "start_email_send_task",
+  "send_email_forward",
+  "draft_outbound_email_batch",
+]);
+
+function countEntries(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  if (typeof value === "string") {
+    return value.split(/[,;\s]+/).filter((part) => part.length > 0).length;
+  }
+  if (value && typeof value === "object") return 1;
+  return 0;
+}
+
+/**
+ * U16: static effect size of a sink call — how many email actions / file
+ * writes it will perform. Batch tools count every recipient/item so the
+ * per-run cap reserves real capacity BEFORE dispatch instead of counting
+ * a whole batch as one. Server-resolved recipient lists
+ * (email_search_task_id without an emails array) are statically unknown
+ * and count as 1 here; the post-execution result count corrects the
+ * tally (see recordScheduledSinkExecution).
+ */
+export function resolveSinkEffectCounts(
+  toolName: string,
+  args: Record<string, unknown>
+): { emailActions: number; fileWrites: number } {
+  if (EMAIL_SINK_TOOLS.has(toolName)) {
+    let total = 0;
+    for (const key of ["emails", "recipients", "to", "cc", "bcc"]) {
+      total += countEntries(args[key]);
+    }
+    for (const key of ["items", "drafts", "messages"]) {
+      total += countEntries(args[key]);
+    }
+    return { emailActions: Math.max(1, total), fileWrites: 0 };
+  }
+  if (toolName === "file_write" || toolName === "file_edit") {
+    return { emailActions: 0, fileWrites: 1 };
+  }
+  if (toolName === "attach_local_images") {
+    const total =
+      countEntries(args.images) +
+      countEntries(args.file_paths) +
+      countEntries(args.filePaths) +
+      countEntries(args.paths);
+    return { emailActions: 0, fileWrites: Math.max(1, total) };
+  }
+  return { emailActions: 0, fileWrites: 0 };
+}
+
+/** Post-execution count override from batch result fields, when present. */
+function resultEmailCount(result: ToolExecutionResult): number | null {
+  const payload = result.result as Record<string, unknown> | undefined;
+  if (!payload || typeof payload !== "object") return null;
+  for (const key of ["draft_count", "recipient_count", "sent_count", "count"]) {
+    const value = payload[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return Math.floor(value);
+    }
+  }
+  return null;
+}
+
 /**
  * Evaluates the taint gate for a scheduled sink call and maps the decision to
  * the loop's result vocabulary. Caps come from the task row (defaults 20/20).
@@ -53,18 +119,23 @@ export async function enforceScheduledUntrustedGate(
   const fileCap =
     params.taskPolicy.maxUntrustedFileWritesPerRun ??
     DEFAULT_MAX_UNTRUSTED_FILE_WRITES_PER_RUN;
+  const effectCounts = resolveSinkEffectCounts(toolName, params.args);
   const decision = await params.gate.evaluate({
     conversationId: params.context.conversationId ?? "",
     toolName,
     args: params.args,
     origin: "scheduled",
     taskRunId: params.taskRunId ?? null,
+    toolCallId: params.context.toolCallId,
     optInValid: params.optInValid,
     caps: {
       emailUsed: executedCount(params.safetyTracker, "emailActions"),
       fileUsed: executedCount(params.safetyTracker, "fileWrites"),
       emailCap,
       fileCap,
+      // U16: reserve this call's actual effect size before dispatch.
+      requestedEmailActions: effectCounts.emailActions,
+      requestedFileWrites: effectCounts.fileWrites,
     },
   });
 
@@ -123,23 +194,30 @@ function executedCount(tracker: ScheduledRunSafetyTracker, kind: "emailActions" 
     : digest.sinksExecuted.fileWrites;
 }
 
-/** Records an executed sink into the per-run counters. */
+/**
+ * Records an executed sink into the per-run counters. Counts the call's
+ * ACTUAL effect size (batch recipients/items), preferring the result's
+ * reported count when the tool returns one (server-resolved batches).
+ * Callers must invoke this only for successful executions (U16).
+ */
 export function recordScheduledSinkExecution(
   tracker: ScheduledRunSafetyTracker,
   toolName: string,
+  args: Record<string, unknown> = {},
+  result?: ToolExecutionResult
 ): void {
-  const EMAIL_SINKS = new Set([
-    "send_email_reply",
-    "start_email_send_task",
-    "send_email_forward",
-    "draft_outbound_email_batch",
-  ]);
-  if (EMAIL_SINKS.has(toolName)) {
-    tracker.recordSinkExecuted("emailActions");
+  const counts = resolveSinkEffectCounts(toolName, args);
+  let emailActions = counts.emailActions;
+  if (emailActions > 0 && result) {
+    const reported = resultEmailCount(result);
+    if (reported !== null) emailActions = reported;
+  }
+  if (emailActions > 0) {
+    tracker.recordSinkExecuted("emailActions", emailActions);
     return;
   }
-  if (toolName === "file_write" || toolName === "file_edit") {
-    tracker.recordSinkExecuted("fileWrites");
+  if (counts.fileWrites > 0) {
+    tracker.recordSinkExecuted("fileWrites", counts.fileWrites);
     return;
   }
   tracker.recordSinkExecuted("other");

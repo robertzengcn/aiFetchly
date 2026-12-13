@@ -32,6 +32,10 @@ export class AIChatTaintAuditEntity extends AuditableEntity {
   @Column("varchar", { length: 32 })
   decision!: TaintSinkDecisionKind;
 
+  /** U16: exact pending tool call this decision belongs to, when known. */
+  @Column("varchar", { length: 128, nullable: true })
+  tool_call_id!: string | null;
+
   /** JSON array of source origins active at decision time. */
   @Column("text", { default: "[]" })
   source_origins_json!: string;

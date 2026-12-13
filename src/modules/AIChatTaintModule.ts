@@ -391,6 +391,8 @@ export interface UntrustedSourceEvent {
 export interface SinkAuditEntry {
   readonly conversationId: string;
   readonly taskRunId?: number | null;
+  /** U16: exact pending tool call this decision belongs to, when known. */
+  readonly toolCallId?: string | null;
   readonly toolName: string;
   readonly taintLevel: ConversationTaintLevel;
   readonly decision: TaintSinkDecisionKind;

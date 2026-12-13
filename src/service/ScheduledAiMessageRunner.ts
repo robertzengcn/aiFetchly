@@ -582,7 +582,9 @@ export class ScheduledAiMessageRunner {
       const engine = await engineFactory.createScheduled(
         policy,
         conversationId,
-        safetyTracker
+        safetyTracker,
+        // U16: real run id for audit rows (never the task id).
+        runId
       );
       // Typed allowlist or this conversation's Full access. See
       // resolveOutboundSendPreAuthorized.
@@ -1481,7 +1483,13 @@ export class ScheduledAiMessageRunner {
       }
 
       const engineFactory = new AIChatQueryEngineFactory();
-      const engine = await engineFactory.createScheduled(policy, conversationId);
+      const engine = await engineFactory.createScheduled(
+        policy,
+        conversationId,
+        undefined,
+        // U16: real run id for audit rows (never the task id).
+        runId
+      );
       safetyTracker = engineFactory.getSafetyTracker();
       engineRegistry.register({
         conversationId,

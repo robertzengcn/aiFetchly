@@ -145,6 +145,68 @@ describe("enforceScheduledUntrustedGate", () => {
     }
   });
 
+  it("reserves the whole batch effect size before dispatch (U16)", async () => {
+    const tracker = new ScheduledRunSafetyTracker({ emailCap: 3, fileCap: 20 });
+    const result = await enforceScheduledUntrustedGate({
+      gate: makeGate(
+        snapshot({
+          trustedIndicators: {
+            emails: ["owner@mycompany.com"],
+            domains: ["mycompany.com"],
+            urls: [],
+            phones: [],
+            paths: [],
+          },
+        })
+      ),
+      toolName: "draft_outbound_email_batch",
+      args: {
+        emails: [
+          "owner@mycompany.com",
+          "owner@mycompany.com",
+          "owner@mycompany.com",
+          "owner@mycompany.com",
+        ],
+      },
+      context: CONTEXT,
+      optInValid: true,
+      safetyTracker: tracker,
+      taskPolicy: {
+        maxUntrustedEmailActionsPerRun: 3,
+        maxUntrustedFileWritesPerRun: 20,
+      },
+    });
+    // 0 used + 4 requested > cap 3 → blocked whole, nothing dispatched.
+    expect(result.action).toBe("blocked");
+    if (result.action === "blocked") {
+      expect(result.toolResult.result.error).toContain("per-run limit");
+    }
+    expect(tracker.buildDigest().sinksExecuted.emailActions).toBe(0);
+  });
+
+  it("records batch effect sizes and result-reported counts (U16)", () => {
+    const tracker = new ScheduledRunSafetyTracker({ emailCap: 50, fileCap: 20 });
+    recordScheduledSinkExecution(tracker, "draft_outbound_email_batch", {
+      emails: ["a@x.io", "b@x.io", "c@x.io"],
+    });
+    expect(tracker.buildDigest().sinksExecuted.emailActions).toBe(3);
+
+    // Server-resolved batch: static count is 1, result draft_count wins.
+    recordScheduledSinkExecution(
+      tracker,
+      "draft_outbound_email_batch",
+      { email_search_task_id: 42 },
+      {
+        tool_call_id: "c1",
+        tool_name: "draft_outbound_email_batch",
+        success: true,
+        result: { draft_count: 7 },
+        execution_time_ms: 1,
+      } as never
+    );
+    expect(tracker.buildDigest().sinksExecuted.emailActions).toBe(10);
+  });
+
   it("is a pass-through when taint is none", async () => {
     const tracker = new ScheduledRunSafetyTracker({ emailCap: 20, fileCap: 20 });
     const result = await enforceScheduledUntrustedGate({

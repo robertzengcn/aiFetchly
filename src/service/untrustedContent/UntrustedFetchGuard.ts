@@ -38,6 +38,9 @@ const LEDGER_UNAVAILABLE_MESSAGE =
 export async function evaluateFetchProvenance(input: {
   url: string;
   conversationId?: string;
+  /** U16: audit attribution for blocked navigations. */
+  toolName?: string;
+  toolCallId?: string;
 }): Promise<FetchProvenanceDecision> {
   if (!input.conversationId) {
     return { ok: true, normalizedUrl: input.url };
@@ -47,6 +50,14 @@ export async function evaluateFetchProvenance(input: {
   try {
     snapshot = await new AIChatTaintModule().getSnapshot(input.conversationId);
   } catch {
+    await auditUrlGuardBlock({
+      conversationId: input.conversationId,
+      toolName: input.toolName,
+      toolCallId: input.toolCallId,
+      reason: "ledger_unavailable",
+      taintLevel: "high",
+      sourceOrigins: [],
+    });
     return {
       ok: false,
       reason: "not_grounded",
@@ -62,9 +73,48 @@ export async function evaluateFetchProvenance(input: {
     userNamedHosts: userNamedHostsFromSnapshot(snapshot),
     turnFetchCount: turnHostTracker.getFetchCount(input.conversationId),
   });
+  if (!decision.ok) {
+    await auditUrlGuardBlock({
+      conversationId: input.conversationId,
+      toolName: input.toolName,
+      toolCallId: input.toolCallId,
+      reason: decision.reason ?? "not_grounded",
+      taintLevel: snapshot.taintLevel,
+      sourceOrigins: [...new Set(snapshot.sources.map((s) => s.origin))],
+    });
+  }
   return decision.ok
     ? { ok: true, normalizedUrl: decision.normalizedUrl }
     : { ok: false, reason: decision.reason, message: decision.message };
+}
+
+/**
+ * U16: URL-guard blocks join the same audit vocabulary as sink decisions
+ * (blocked_provenance + url_guard flag). Hosts/flags only — never URLs
+ * with queries or page content. Best-effort: never fails the fetch path.
+ */
+async function auditUrlGuardBlock(input: {
+  conversationId: string;
+  toolName?: string;
+  toolCallId?: string;
+  reason: string;
+  taintLevel: "none" | "low" | "high";
+  sourceOrigins: readonly string[];
+}): Promise<void> {
+  try {
+    await new AIChatTaintModule().recordSinkAudit({
+      conversationId: input.conversationId,
+      taskRunId: null,
+      toolCallId: input.toolCallId ?? null,
+      toolName: input.toolName ?? "url_fetch",
+      taintLevel: input.taintLevel,
+      decision: "blocked_provenance",
+      sourceOrigins: input.sourceOrigins,
+      provenanceFlags: [`url_guard:${input.reason}`],
+    });
+  } catch {
+    // Audit must never fail the fetch path.
+  }
 }
 
 const REDIRECT_BLOCKED_MESSAGE =
@@ -81,6 +131,9 @@ export async function checkRedirectProvenance(input: {
   requestedUrl: string;
   finalUrl: string;
   conversationId?: string;
+  /** U16: audit attribution for blocked redirects. */
+  toolName?: string;
+  toolCallId?: string;
 }): Promise<FetchProvenanceDecision> {
   if (!input.conversationId) {
     return { ok: true, normalizedUrl: input.finalUrl };
@@ -104,6 +157,14 @@ export async function checkRedirectProvenance(input: {
   try {
     snapshot = await new AIChatTaintModule().getSnapshot(input.conversationId);
   } catch {
+    await auditUrlGuardBlock({
+      conversationId: input.conversationId,
+      toolName: input.toolName,
+      toolCallId: input.toolCallId,
+      reason: "redirect_ledger_unavailable",
+      taintLevel: "high",
+      sourceOrigins: [],
+    });
     return {
       ok: false,
       reason: "not_grounded",
@@ -128,6 +189,14 @@ export async function checkRedirectProvenance(input: {
   if (grounded) {
     return { ok: true, normalizedUrl: final.href };
   }
+  await auditUrlGuardBlock({
+    conversationId: input.conversationId,
+    toolName: input.toolName,
+    toolCallId: input.toolCallId,
+    reason: "redirect_not_grounded",
+    taintLevel: snapshot.taintLevel,
+    sourceOrigins: [...new Set(snapshot.sources.map((s) => s.origin))],
+  });
   return {
     ok: false,
     reason: "not_grounded",

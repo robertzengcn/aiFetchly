@@ -283,6 +283,7 @@ export class WebsiteAnalysisService {
     const provenance = await evaluateFetchProvenance({
       url: trimmed,
       conversationId: options?.conversationId,
+      toolName: "analyze_website",
     });
     if (!provenance.ok) {
       throw new Error(
@@ -305,6 +306,7 @@ export class WebsiteAnalysisService {
       requestedUrl: urlCheck.normalizedUrl!,
       finalUrl: page.finalUrl,
       conversationId: options?.conversationId,
+      toolName: "analyze_website",
     });
     if (!redirect.ok) {
       throw new Error(
@@ -408,7 +410,11 @@ export class WebsiteAnalysisService {
       try {
         // U08/§11.1: website analysis is a designated fetch entry point and
         // shares the post-taint provenance decision before scraping.
-        const provenance = await evaluateFetchProvenance({ url, conversationId });
+        const provenance = await evaluateFetchProvenance({
+          url,
+          conversationId,
+          toolName: "analyze_website_batch",
+        });
         if (!provenance.ok) {
           results.push({
             url,
@@ -426,6 +432,7 @@ export class WebsiteAnalysisService {
           requestedUrl: url,
           finalUrl: page.finalUrl,
           conversationId,
+          toolName: "analyze_website_batch",
         });
         if (!redirect.ok) {
           results.push({

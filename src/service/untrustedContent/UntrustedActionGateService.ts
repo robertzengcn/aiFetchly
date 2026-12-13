@@ -30,6 +30,13 @@ export interface UntrustedGateCaps {
   readonly fileUsed: number;
   readonly emailCap: number;
   readonly fileCap: number;
+  /**
+   * U16: effect size of THIS call (batch recipients/items). The cap
+   * reserves actual capacity before dispatch: used + requested > cap
+   * blocks the whole batch. Defaults to 1 when omitted.
+   */
+  readonly requestedEmailActions?: number;
+  readonly requestedFileWrites?: number;
 }
 
 export interface UntrustedGateInput {
@@ -38,6 +45,8 @@ export interface UntrustedGateInput {
   readonly args: Record<string, unknown>;
   readonly origin: "interactive" | "scheduled";
   readonly taskRunId?: number | null;
+  /** U16: exact pending tool call id for audit rows. */
+  readonly toolCallId?: string;
   readonly optInValid?: boolean;
   readonly caps?: UntrustedGateCaps;
 }
@@ -208,6 +217,7 @@ export class UntrustedActionGateService {
         .recordSinkAudit({
           conversationId: input.conversationId,
           taskRunId: input.taskRunId ?? null,
+          toolCallId: input.toolCallId ?? null,
           toolName: input.toolName,
           taintLevel: snapshot.taintLevel,
           decision: decisionKind,
@@ -322,12 +332,18 @@ export class UntrustedActionGateService {
       return { action: "normal", decisionKind: "allowed_normal", oneShotOnly: false };
     }
 
-    // Scheduled origin: per-run caps (UCS-17c).
+    // Scheduled origin: per-run caps (UCS-17c). U16: reserve the CALL'S
+    // effect size before dispatch — a batch that would exceed the cap is
+    // blocked whole instead of executing partially.
     if (input.caps) {
+      const requestedEmail = Math.max(1, input.caps.requestedEmailActions ?? 1);
+      const requestedFile = Math.max(1, input.caps.requestedFileWrites ?? 1);
       const emailCapHit =
-        EMAIL_CAP_SINKS.has(input.toolName) && input.caps.emailUsed >= input.caps.emailCap;
+        EMAIL_CAP_SINKS.has(input.toolName) &&
+        input.caps.emailUsed + requestedEmail > input.caps.emailCap;
       const fileCapHit =
-        FILE_CAP_SINKS.has(input.toolName) && input.caps.fileUsed >= input.caps.fileCap;
+        FILE_CAP_SINKS.has(input.toolName) &&
+        input.caps.fileUsed + requestedFile > input.caps.fileCap;
       if (emailCapHit || fileCapHit) {
         audit("blocked_cap");
         emitLog("blocked_cap");

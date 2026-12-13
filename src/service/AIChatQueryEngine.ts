@@ -27,6 +27,7 @@ import { SkillRegistry } from "@/config/skillsRegistry";
 import { SkillExecutor } from "@/service/SkillExecutor";
 import type { ToolExecutionResult } from "@/api/aiChatApi";
 import { UntrustedOneShotRegistry } from "@/service/untrustedContent/UntrustedOneShotRegistry";
+import { AIChatTaintModule } from "@/modules/AIChatTaintModule";
 import { recordUntrustedToolResult } from "@/service/untrustedContent/UntrustedResultRecorder";
 import { HookDispatcher } from "@/service/hooks/HookDispatcher";
 import { AIChatContextAssembler } from "@/service/AIChatContextAssembler";
@@ -3811,6 +3812,13 @@ export class AIChatQueryEngine {
 
     const conversationId = matchedByToolId.conversationId;
     this.pendingPermissions.delete(conversationId);
+    // U16: terminal audit for the denial (closes the prompt's lifecycle).
+    await this.auditSinkTerminalOutcome({
+      conversationId,
+      toolCallId: matchedByToolId.toolCallId,
+      toolName: matchedByToolId.toolName,
+      decision: "denied_interactive",
+    });
     const denySink = this.takePendingSink(conversationId);
     this.activeTurns.set(conversationId, {
       abortController: matchedByToolId.abortController,
@@ -4258,6 +4266,41 @@ export class AIChatQueryEngine {
     );
   }
 
+  /**
+   * U16: terminal-outcome audit for a permission-gated sink (executed after
+   * approval / denied). The gate already audited the PROMPT decision; this
+   * closes the lifecycle with the real outcome. Best-effort: audit failures
+   * never fail the turn. Carries ids + source hosts only, never values.
+   */
+  private async auditSinkTerminalOutcome(input: {
+    conversationId: string;
+    toolCallId?: string;
+    toolName: string;
+    decision: "executed_after_prompt" | "denied_interactive";
+    failed?: boolean;
+  }): Promise<void> {
+    try {
+      const taintModule = new AIChatTaintModule();
+      const snapshot = await taintModule
+        .getSnapshot(input.conversationId)
+        .catch(() => null);
+      await taintModule.recordSinkAudit({
+        conversationId: input.conversationId,
+        taskRunId: null,
+        toolCallId: input.toolCallId ?? null,
+        toolName: input.toolName,
+        taintLevel: snapshot?.taintLevel ?? "high",
+        decision: input.decision,
+        sourceOrigins: snapshot
+          ? [...new Set(snapshot.sources.map((s) => s.origin))]
+          : [],
+        provenanceFlags: input.failed ? ["execution_failed"] : null,
+      });
+    } catch {
+      // Audit must never fail the turn.
+    }
+  }
+
   /** Permission continuation (extracted from the legacy resume path). */
   private async resumeClaimedPermission(
     matchedByToolId: PendingPermissionTurn,
@@ -4361,6 +4404,16 @@ export class AIChatQueryEngine {
             signal: matchedByToolId.abortController.signal,
           }
         );
+        // U16: terminal audit for the approved execution (the prompt
+        // decision was already audited by the gate; this closes the
+        // lifecycle). Gate-replaced results are audited by the gate itself.
+        await this.auditSinkTerminalOutcome({
+          conversationId: matchedByToolId.conversationId,
+          toolCallId: matchedByToolId.toolCallId,
+          toolName: matchedByToolId.toolName,
+          decision: "executed_after_prompt",
+          failed: toolResult.success === false,
+        });
       }
 
       // §10.3: the resumed execution ran exactly ONE pending (toolCallId,

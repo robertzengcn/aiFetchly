@@ -54,6 +54,7 @@ export class AIChatTaintLedgerModel extends BaseDb {
   async appendAudit(entry: {
     conversationId: string;
     taskRunId?: number | null;
+    toolCallId?: string | null;
     toolName: string;
     taintLevel: ConversationTaintLevel;
     decision: TaintSinkDecisionKind;
@@ -63,6 +64,7 @@ export class AIChatTaintLedgerModel extends BaseDb {
     await this.auditRepository.insert({
       conversation_id: entry.conversationId,
       task_run_id: entry.taskRunId ?? null,
+      tool_call_id: entry.toolCallId ?? null,
       tool_name: entry.toolName,
       taint_level: entry.taintLevel,
       decision: entry.decision,
