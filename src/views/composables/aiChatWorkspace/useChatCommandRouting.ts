@@ -127,6 +127,11 @@ export interface ChatCommandRoutingPorts {
     allowSkills?: boolean;
     allowMcp?: boolean;
     allowSubagents?: boolean;
+    /** UCS-15/16: forwarded verbatim to the IPC create request. */
+    untrustedSinkOptIn?: {
+      readonly confirmedPhrase: string;
+      readonly sinkTools: string[];
+    } | null;
   }) => Promise<{ conversationId: string } | null>;
   readonly controlScheduledLoop: (
     conversationId: string,
@@ -187,6 +192,15 @@ export interface ScheduledLoopApprovalPayload {
   readonly allowSkills: boolean;
   readonly allowMcp: boolean;
   readonly allowSubagents: boolean;
+  /**
+   * UCS-15/16: typed opt-in from the approval dialog. MUST be forwarded to
+   * the create port verbatim — dropping it silently discards consent the
+   * user explicitly granted (the AiChatV2 path forwards it; keep parity).
+   */
+  readonly untrustedSinkOptIn?: {
+    readonly confirmedPhrase: string;
+    readonly sinkTools: string[];
+  } | null;
 }
 
 export interface ChatCommandRouter {
@@ -683,6 +697,9 @@ export function useChatCommandRouting(
         allowSkills: approval.allowSkills,
         allowMcp: approval.allowMcp,
         allowSubagents: approval.allowSubagents,
+        // UCS-15/16: forward the typed consent — the create port and IPC
+        // schema already accept it; dropping it here silently discarded it.
+        untrustedSinkOptIn: approval.untrustedSinkOptIn ?? null,
       });
     } catch (err: unknown) {
       return failed(

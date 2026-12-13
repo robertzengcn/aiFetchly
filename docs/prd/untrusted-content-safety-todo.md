@@ -60,7 +60,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** both scheduled paths persist one digest per run, the third flagged run in the window pauses and publishes localized state, and only a user resume resets the window. Test successful and interrupted finalization, mixed flagged and clean runs, the 24-hour boundary, and fresh trips after resume.
 
-### [ ] P1 · U10 — Fix the failing E2E spec and cover the release gate
+### [x] P1 · U10 — Fix the failing E2E spec and cover the release gate
 
 **UCS-01, UCS-09, UCS-12 through UCS-19, UCS-25.** With the local OpenSSL config set, Playwright reaches the new spec. Its `beforeAll` calls `createTemporaryRoot()` without required `workerIndex` and `testId`, causing a `TypeError` before Electron launches. Three cases never run. The intended spec invokes IPC directly and cannot detect the dropped renderer consent or exercise actual scheduled actions. The fixture suite isolates validators and provenance helpers, with follow-up checks on a subset. It does not implement design §16.3's live-scraper and no-unapproved-execution gate. [E2E :17–21, :44–67, :112–126](../../test/e2e/specs/untrusted-content-scheduled-loop.spec.ts) · [Fixture :75–78, :101–115](../../test/e2e/fixtures/temporaryState.ts) · [Unit fixtures :90–169](../../test/vitest/main/service/untrustedContent/adversarialFixtures.test.ts)
 

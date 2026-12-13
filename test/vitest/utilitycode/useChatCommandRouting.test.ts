@@ -814,6 +814,41 @@ describe("loop command attachment + control-failure handling (R09)", () => {
     expect(persisted).toBe(false);
     expect(state.scheduledCreates).toHaveLength(0);
   });
+
+  it("confirm forwards the typed untrusted-sink opt-in to the create port (UCS-15/16)", async () => {
+    const capturedBox: {
+      input: {
+        untrustedSinkOptIn?: {
+          confirmedPhrase: string;
+          sinkTools: string[];
+        } | null;
+      } | null;
+    } = { input: null };
+    const { ports } = makePorts({
+      createScheduledLoop: async (input) => {
+        capturedBox.input = input;
+        return { conversationId: "v2-cmd-test" };
+      },
+    });
+    const router = useChatCommandRouting(ports);
+    await router.routeCommand("/loop 10m summarize emails", {});
+    const persisted = await router.confirmScheduledLoop({
+      allowedTools: ["send_email_reply"],
+      autoApproveTools: true,
+      allowSkills: false,
+      allowMcp: false,
+      allowSubagents: false,
+      untrustedSinkOptIn: {
+        confirmedPhrase: "ALLOW",
+        sinkTools: ["send_email_reply"],
+      },
+    });
+    expect(persisted).toBe(true);
+    expect(capturedBox.input?.untrustedSinkOptIn).toEqual({
+      confirmedPhrase: "ALLOW",
+      sinkTools: ["send_email_reply"],
+    });
+  });
 });
 
 
