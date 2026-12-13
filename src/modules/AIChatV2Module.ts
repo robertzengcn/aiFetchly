@@ -18,6 +18,7 @@ import { RecoverableHistoryError } from "@/entityTypes/aiChatArchiveTypes";
 import type {
   ChatV2ConversationSummary,
   ChatV2MessageMetadata,
+  ChatV2ToolCallDetailView,
 } from "@/entityTypes/aiChatV2Types";
 import type {
   AIChatPlanQuestionView,
@@ -395,6 +396,132 @@ export class AIChatV2Module extends BaseModule {
       limit,
       offset
     );
+  }
+
+  /** Parse an entity timestamp into a safe ISO string (never throws). */
+  private toIsoTimestamp(ts: Date | string | undefined): string | null {
+    if (!ts) return null;
+    const d = ts instanceof Date ? ts : new Date(ts);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+
+  /** Narrow an unknown metadata field to a string, or null. */
+  private asString(value: unknown): string | null {
+    return typeof value === "string" ? value : null;
+  }
+
+  /** Narrow an unknown metadata field to a number, or null. */
+  private asNumber(value: unknown): number | null {
+    return typeof value === "number" ? value : null;
+  }
+
+  /** Narrow an unknown metadata field to a plain object, or null. */
+  private asRecord(value: unknown): Record<string, unknown> | null {
+    return value &&
+      typeof value === "object" &&
+      !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  }
+
+  private asPreservation(
+    value: unknown
+  ): "complete" | "partial" | "unavailable" | null {
+    return value === "complete" || value === "partial" || value === "unavailable"
+      ? value
+      : null;
+  }
+
+  /** Does this row carry the result receipt for the given toolCallId? */
+  private isToolResultFor(
+    row: AIChatMessageEntity,
+    toolCallId: string
+  ): boolean {
+    if (row.messageType !== MessageType.TOOL_RESULT) return false;
+    return parseMetadataRecord(row.metadata)?.toolCallId === toolCallId;
+  }
+
+  /**
+   * Locate the persisted result row for a tool call. The direct row id
+   * (`tool-result-${toolCallId}`) is the common case; a permission-resumed
+   * call may store its receipt under a different row id, so a metadata scan
+   * is the bounded fallback before reporting the result as absent.
+   */
+  private async findToolResultRow(
+    conversationId: string,
+    toolCallId: string
+  ): Promise<AIChatMessageEntity | null> {
+    const direct = await this.chatModule.getMessageByConversationAndMessageId(
+      conversationId,
+      `tool-result-${toolCallId}`
+    );
+    if (direct) return direct;
+    const rows = await this.chatModule.getConversationMessages(conversationId);
+    return rows.find((row) => this.isToolResultFor(row, toolCallId)) ?? null;
+  }
+
+  /** Build the result section of the detail view from a persisted result row. */
+  private buildToolCallResultView(
+    row: AIChatMessageEntity,
+    meta: Record<string, unknown>
+  ): ChatV2ToolCallDetailView["result"] {
+    const refs = Array.isArray(meta.toolOutputRefs)
+      ? (meta.toolOutputRefs as Array<Record<string, unknown>>)
+      : [];
+    const firstRef = refs.length > 0 ? refs[0] : null;
+    return {
+      status: meta.success === false ? "error" : "success",
+      success: meta.success !== false,
+      executionTimeMs: this.asNumber(meta.executionTimeMs),
+      summary: this.asString(meta.summary) ?? this.asString(meta.toolResultSummary),
+      error: this.asString(meta.error),
+      toolResult: this.asRecord(meta.toolResult),
+      resultContent: row.content ? row.content : null,
+      toolOutputPreview: this.asString(meta.toolOutputPreview),
+      outputId: firstRef ? this.asString(firstRef.outputId) : null,
+      capturedBytes: firstRef ? this.asNumber(firstRef.capturedBytes) : null,
+      toolOutputPreservation: this.asPreservation(meta.toolOutputPreservation),
+      resultTimestamp: this.toIsoTimestamp(row.timestamp),
+    };
+  }
+
+  /**
+   * Full persisted detail for ONE tool call (request arguments + result
+   * receipt), fetched on demand by the renderer's tool-call detail popup.
+   *
+   * Both rows are scoped to the conversation, so a guessed toolCallId can
+   * never read another conversation's calls. Returns null when the call row
+   * itself does not exist — the renderer maps that to a "no longer available"
+   * notice rather than an empty popup.
+   */
+  async getToolCallDetail(
+    conversationId: string,
+    toolCallId: string
+  ): Promise<ChatV2ToolCallDetailView | null> {
+    await this.ensureConnection();
+    const callRow = await this.chatModule.getMessageByConversationAndMessageId(
+      conversationId,
+      `tool-call-${toolCallId}`
+    );
+    if (!callRow) return null;
+    const callMeta = parseMetadataRecord(callRow.metadata) ?? {};
+    const resultRow = await this.findToolResultRow(conversationId, toolCallId);
+    const resultMeta = resultRow
+      ? (parseMetadataRecord(resultRow.metadata) ?? {})
+      : null;
+    const toolName =
+      this.asString(callMeta.toolName) ??
+      (resultMeta ? this.asString(resultMeta.toolName) : null);
+    return {
+      toolCallId,
+      toolName: toolName ?? "",
+      arguments: this.asRecord(callMeta.toolArguments),
+      callTimestamp: this.toIsoTimestamp(callRow.timestamp),
+      result:
+        resultRow && resultMeta
+          ? this.buildToolCallResultView(resultRow, resultMeta)
+          : null,
+    };
   }
 
   /**

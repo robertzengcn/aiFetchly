@@ -393,6 +393,13 @@ export const AI_CHAT_V2_AT_MENTION_SUGGEST = "ai-chat-v2:at-mention-suggest";
  */
 export const AI_CHAT_V2_EXPORT_GENERATED_IMAGE =
   "ai-chat-v2:export-generated-image";
+/**
+ * Renderer->Main: fetch the full persisted detail for ONE tool call (request
+ * arguments + result receipt) by toolCallId. Backs the click-the-tool-name
+ * detail popup in the chat transcript; the transcript card itself only ever
+ * shows a bounded summary/preview.
+ */
+export const AI_CHAT_V2_TOOL_CALL_DETAIL = "ai-chat-v2:tool-call-detail";
 
 // AI Chat V2 pending-message queue & steering (message-queue PRD §12)
 export const AI_CHAT_V2_PENDING_CREATE = "ai-chat-v2:pending-message-create";

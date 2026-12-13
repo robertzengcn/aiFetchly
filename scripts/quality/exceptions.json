@@ -10832,19 +10832,19 @@
       "path": "src/views/api/aiChatV2.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 2,
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 16, total 32) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 16, total 32) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; positions re-measured after an import-only shift from the tool-call-detail API addition (2026-12-13)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 16,
       "maxTotalComplexity": 32,
       "functions": [
         {
-          "line": 342,
+          "line": 344,
           "column": 45,
           "maxComplexity": 16
         },
         {
-          "line": 379,
+          "line": 381,
           "column": 48,
           "maxComplexity": 16
         }

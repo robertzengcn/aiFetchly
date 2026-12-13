@@ -10,6 +10,7 @@ import type {
   ChatV2StreamChunk,
   ChatV2HistoryResponse,
   ChatV2ConversationSummary,
+  ChatV2ToolCallDetailView,
   ChatToolApprovalMode,
   ChatV2AutoCompactedEvent,
   ChatV2GeneratedImageReference,
@@ -34,6 +35,7 @@ import {
   AI_CHAT_V2_MODELS,
   AI_CHAT_V2_CONVERSATIONS,
   AI_CHAT_V2_HISTORY,
+  AI_CHAT_V2_TOOL_CALL_DETAIL,
   AI_CHAT_V2_STREAM,
   AI_CHAT_V2_STREAM_STOP,
   AI_CHAT_V2_STREAM_CHUNK,
@@ -1274,3 +1276,23 @@ export async function isHistoryUiEnabled(): Promise<boolean> {
  * every call silently no-oped. Use startCompaction (bounded incremental
  * coordinator, §13.1) instead.
  */
+
+/**
+ * Fetch the full persisted detail for one tool call (unabridged request
+ * arguments + whatever result data was persisted). Backs the
+ * click-the-tool-name detail popup in the transcript.
+ *
+ * Returns null when the call row does not exist (e.g. cleared conversation).
+ * Errors arrive as a thrown Error whose message is a machine code (for
+ * example TOOL_CALL_NOT_FOUND), so callers translate rather than string-match
+ * on prose.
+ */
+export async function getToolCallDetail(
+  conversationId: string,
+  toolCallId: string
+): Promise<ChatV2ToolCallDetailView | null> {
+  return (await windowInvoke(AI_CHAT_V2_TOOL_CALL_DETAIL, {
+    conversationId,
+    toolCallId,
+  })) as ChatV2ToolCallDetailView | null;
+}
