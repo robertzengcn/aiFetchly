@@ -2979,6 +2979,10 @@ async function runScheduledLoopCreate(
     allowSkills: boolean;
     allowMcp: boolean;
     allowSubagents: boolean;
+    untrustedSinkOptIn?: {
+      confirmedPhrase: string;
+      sinkTools: string[];
+    } | null;
   }
 ): Promise<boolean> {
   const conversationId = ensureWorkspaceConversationId();
@@ -2996,6 +3000,9 @@ async function runScheduledLoopCreate(
       allowSkills: approval?.allowSkills,
       allowMcp: approval?.allowMcp,
       allowSubagents: approval?.allowSubagents,
+      // UCS-15/16: the typed opt-in entered in the approval dialog must
+      // reach the IPC payload — dropping it silently discarded consent.
+      untrustedSinkOptIn: approval?.untrustedSinkOptIn ?? null,
     });
     if (!created) {
       const message =

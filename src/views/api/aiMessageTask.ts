@@ -23,8 +23,11 @@ export async function createAiMessageTask(
 
 export async function updateAiMessageTask(
   request: UpdateAiMessageTaskRequest
-): Promise<void> {
-  await windowInvoke(AI_MESSAGE_TASK_UPDATE, request);
+): Promise<{ optInCleared?: boolean }> {
+  const result = (await windowInvoke(AI_MESSAGE_TASK_UPDATE, request)) as
+    | { optInCleared?: boolean }
+    | undefined;
+  return result ?? {};
 }
 
 export async function deleteAiMessageTask(id: number): Promise<void> {

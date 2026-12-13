@@ -354,7 +354,8 @@ const optInPhraseError = computed(() => {
 /**
  * UCS-15: the typed opt-in is required when the loop will read untrusted
  * content AND execute a non-escalation sink among the CONFIRMED selection.
- * MCP counts as a source.
+ * Auto-approved read-only tools run too, so they count as sources; MCP
+ * counts as a source.
  */
 const selectedTools = computed<string[]>(() => [
   ...selectedAutomation.value,
@@ -362,8 +363,14 @@ const selectedTools = computed<string[]>(() => [
 ]);
 
 const needsUntrustedOptIn = computed(() => {
+  // Sources: selected untrusted tools, auto-approving read-only untrusted
+  // tools (they run without prompts), or the MCP capability switch.
   const hasSource =
     selectedTools.value.some((name) => isUntrustedSourceTool(name)) ||
+    readOnlyTools.value.some(
+      (tool) =>
+        tool.autoApproveAllowed !== false && isUntrustedSourceTool(tool.name)
+    ) ||
     allowMcp.value === true;
   const hasSink = selectedTools.value.some(
     (name) => isSinkTool(name) && !isEscalationTool(name)
@@ -434,6 +441,13 @@ function reset(): void {
   optInPhrase.value = "";
   for (const key of Object.keys(pendingOptInSinks)) delete pendingOptInSinks[key];
 }
+
+// UCS-16: any change to the eligible tool selection invalidates the staged
+// consent — the record binds to the exact sink list the user confirmed.
+watch(selectedTools, () => {
+  optInPhrase.value = "";
+  for (const key of Object.keys(pendingOptInSinks)) delete pendingOptInSinks[key];
+});
 
 function close(): void {
   emit("update:modelValue", false);

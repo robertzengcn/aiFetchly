@@ -269,10 +269,14 @@ const emit = defineEmits<{
   submit: [data: ScheduleCreateRequest | ScheduleUpdateRequest]
   cancel: []
   error: [message: string]
+  notice: [message: string]
 }>()
 
 interface AiMessageTaskFormExpose {
   getFormState: () => AiMessageTaskFormState | undefined
+  buildOptInPayload?: () =>
+    | { confirmedPhrase: string; sinkTools: string[] }
+    | null
 }
 
 const aiMessageTaskFormRef = ref<AiMessageTaskFormExpose | null>(null)
@@ -510,7 +514,7 @@ const handleSubmit = async () => {
     try {
       if (props.isEdit && submitData.task_id > 0) {
         // Update existing AI task
-        await updateAiMessageTask({
+        const updateResult = await updateAiMessageTask({
           id: submitData.task_id,
           name: aiMessageFormState.value.name,
           message: aiMessageFormState.value.message,
@@ -522,7 +526,17 @@ const handleSubmit = async () => {
           maxRuntimeMs: aiMessageFormState.value.maxRuntimeMs,
           maxContinueCalls: aiMessageFormState.value.maxContinueCalls,
           workspacePath: aiMessageFormState.value.workspacePath.trim() || null,
-        })
+          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload() ?? null,
+        });
+        // UCS-16: a prompt/tool edit that invalidated consent tells the user
+        // to confirm again (localized notice).
+        if (updateResult?.optInCleared === true) {
+          emit(
+            "notice",
+            t("aiChatV2.scheduledLoop.untrusted.cleared") ||
+              "The loop's prompt or tools changed, so permission to act after reading external content was turned off. Confirm again to restore it."
+          );
+        }
       } else {
         // Create new AI task and link to schedule
         const taskId = await createAiMessageTask({
@@ -536,6 +550,7 @@ const handleSubmit = async () => {
           maxRuntimeMs: aiMessageFormState.value.maxRuntimeMs,
           maxContinueCalls: aiMessageFormState.value.maxContinueCalls,
           workspacePath: aiMessageFormState.value.workspacePath.trim() || undefined,
+          untrustedSinkOptIn: aiMessageTaskFormRef.value?.buildOptInPayload() ?? null,
         })
         submitData.task_id = taskId
       }

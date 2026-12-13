@@ -184,6 +184,73 @@
               </v-row>
             </v-expansion-panel-text>
           </v-expansion-panel>
+          <!-- UCS-15/16: typed opt-in for unattended sink execution after
+               reading external content. Editor surface per PRD §10/UCS-15. -->
+          <v-expansion-panel>
+            <v-expansion-panel-title>
+              <v-icon class="mr-2">mdi-shield-alert</v-icon>
+              {{
+                t("aiChatV2.scheduledLoop.untrusted.title") ||
+                "External content safety"
+              }}
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <template v-if="needsUntrustedOptIn">
+                <v-alert type="warning" variant="tonal" density="compact" class="mb-2">
+                  {{
+                    t("aiChatV2.scheduledLoop.untrusted.explain") ||
+                    "This loop reads content from websites or emails. That content could contain hidden instructions that try to make the AI send emails or change files while you're away."
+                  }}
+                </v-alert>
+                <div
+                  v-for="sinkTool in optInSinkTools"
+                  :key="sinkTool"
+                  class="d-flex align-center mb-1"
+                >
+                  <v-checkbox
+                    v-model="pendingOptInSinks[sinkTool]"
+                    hide-details
+                    density="compact"
+                    class="shrink-0"
+                    :data-testid="`editor-untrusted-sink-check-${sinkTool}`"
+                  />
+                  <div class="ml-2 text-body-2">{{ sinkTool }}</div>
+                </div>
+                <div class="text-caption text-medium-emphasis mb-2">
+                  {{
+                    t("aiChatV2.scheduledLoop.untrusted.escalationNote") ||
+                    "Escalation tools (installs, schedules, shell, proxy) always ask for confirmation after reading external content."
+                  }}
+                </div>
+                <v-text-field
+                  v-model="optInPhrase"
+                  density="compact"
+                  variant="outlined"
+                  :label="
+                    t('aiChatV2.scheduledLoop.untrusted.typeToConfirm', {
+                      phrase: confirmPhrase,
+                    }) ||
+                    `Type ${confirmPhrase} to let this loop act after reading external content`
+                  "
+                  :error-messages="optInPhraseError"
+                  data-testid="editor-untrusted-confirm-input"
+                  class="mb-2"
+                />
+                <div class="text-caption text-medium-emphasis">
+                  {{
+                    t("aiChatV2.scheduledLoop.untrusted.guardrails") ||
+                    "Always on: recipients or links found only in external content are blocked, per-run limits apply, the loop can't install skills or change schedules, and it pauses if warnings repeat."
+                  }}
+                </div>
+              </template>
+              <div v-else class="text-caption text-medium-emphasis">
+                {{
+                  t("aiChatV2.scheduledLoop.untrusted.explain") ||
+                  "This loop reads content from websites or emails. That content could contain hidden instructions that try to make the AI send emails or change files while you're away."
+                }}
+              </div>
+            </v-expansion-panel-text>
+          </v-expansion-panel>
         </v-expansion-panels>
       </v-col>
     </v-row>
@@ -191,12 +258,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, reactive, watch } from "vue";
+import { ref, onMounted, reactive, watch, computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { listAvailableAiMessageTaskTools } from "@/views/api/aiMessageTask";
 import { getOpenAIChatModels } from "@/views/api/aiChatV2";
 import { AI_MESSAGE_TASK_DEFAULTS } from "@/entityTypes/aiMessageTaskTypes";
 import type { SchedulableAiToolSummary } from "@/entityTypes/aiMessageTaskTypes";
+import {
+  isEscalationTool,
+  isSinkTool,
+  isUntrustedSourceTool,
+} from "@/config/untrustedToolPolicy";
 import type { OpenAIModel } from "@/api/aiChatApi";
 import AiChatV2ModelSelector from "@/views/components/aiChatV2/AiChatV2ModelSelector.vue";
 import { pickFolder } from "@/views/api/workspace";
@@ -387,8 +459,72 @@ function emitChange(): void {
   emit("change", currentFormState());
 }
 
+// ---------------------------------------------------------------------------
+// UCS-15/16: typed opt-in state for the task editor surface.
+// ---------------------------------------------------------------------------
+const optInPhrase = ref("");
+const pendingOptInSinks = reactive<Record<string, boolean>>({});
+
+const confirmPhrase = computed(
+  () => t("aiChatV2.scheduledLoop.untrusted.confirmPhrase") || "ALLOW"
+);
+
+const optInPhraseError = computed(() => {
+  const phrase = optInPhrase.value.trim();
+  if (phrase.length === 0) return "";
+  const allowlist = [
+    confirmPhrase.value,
+    "ALLOW",
+    "允许",
+    "PERMITIR",
+    "AUTORISER",
+    "ERLAUBEN",
+    "許可",
+  ];
+  if (allowlist.some((p) => p.toLowerCase() === phrase.toLowerCase())) {
+    return "";
+  }
+  return (
+    t("aiChatV2.scheduledLoop.untrusted.typeToConfirm", {
+      phrase: confirmPhrase.value,
+    }) || `Type ${confirmPhrase.value} to confirm`
+  );
+});
+
+const selectedTools = computed<string[]>(() => [...formState.allowedTools]);
+
+const needsUntrustedOptIn = computed(() => {
+  const hasSource = selectedTools.value.some((name) =>
+    isUntrustedSourceTool(name)
+  );
+  const hasSink = selectedTools.value.some(
+    (name) => isSinkTool(name) && !isEscalationTool(name)
+  );
+  return hasSource && hasSink;
+});
+
+const optInSinkTools = computed(() =>
+  selectedTools.value.filter(
+    (name) => isSinkTool(name) && !isEscalationTool(name)
+  )
+);
+
+/** Validated opt-in payload for create/update, or null when not opted in. */
+function buildOptInPayload():
+  | { confirmedPhrase: string; sinkTools: string[] }
+  | null {
+  const checked = optInSinkTools.value.filter(
+    (tool) => pendingOptInSinks[tool]
+  );
+  const phrase = optInPhrase.value.trim();
+  if (phrase.length === 0 || checked.length === 0) return null;
+  if (optInPhraseError.value.length > 0) return null;
+  return { confirmedPhrase: phrase, sinkTools: checked };
+}
+
 defineExpose({
   getFormState: currentFormState,
+  buildOptInPayload,
 });
 
 async function loadToolsCatalog(): Promise<void> {

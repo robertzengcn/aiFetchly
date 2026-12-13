@@ -53,8 +53,12 @@ export function registerAiMessageTaskIpcHandlers(): void {
     aiMessageTaskWriteInputSchema,
     async (input) => {
       const module = new AiMessageTaskModule();
-      await module.updateTask(input as unknown as UpdateAiMessageTaskRequest);
-      return null;
+      // UCS-16: return the opt-in invalidation result so the editor UI can
+      // show the localized "consent cleared" notice.
+      const result = await module.updateTask(
+        input as unknown as UpdateAiMessageTaskRequest
+      );
+      return { optInCleared: result.optInCleared };
     },
   );
 
