@@ -116,7 +116,7 @@ Reviewed on 2026-12-13. Branch `untrusted-content-safety`, implementation commit
 
 **Done when** a loaded or restarted high-taint chat displays a localized dismissible notice, progress emits each phase once using translations, and the summary supplies usable run details. Cover the production shell and history in component tests and keep all six languages in sync.
 
-### [ ] P2 · U18 — Verify artifact preview network isolation
+### [x] P2 · U18 — Verify artifact preview network isolation
 
 **UCS-20.** Chat uses plain interpolation and artifact preview sets `sandbox=""` and a restrictive CSP. Tests assert markup and the policy string, which leaves actual frame navigation and resource isolation unverified. The PRD mentions optional user permission for network access, while the design documents the strict default and gives no consent flow. [Iframe :64–76, :108–114](../../src/views/components/aiArtifacts/AiArtifactWorkspace.vue) · [CSP :8–12](../../src/service/untrustedContent/wrapArtifactSrcdocWithCsp.ts) · [Component tests](../../test/vitest/main/components/AiArtifactWorkspace.test.ts)
 

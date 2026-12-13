@@ -1125,6 +1125,14 @@ Emit structured JSON log lines via `Logger`:
 > high-taint downgrade on compaction (item 12). The standalone Task Editor
 > opt-in UI ships via the loop approval dialog; `untrustedSinkOptIn` is
 > accepted on the ai-message-task IPC channels for that editor.
+>
+> **Release decision (U18, 2026-12-13):** the optional user-consented
+> network-permission mode for artifact previews is NOT shipped. The
+> strict default stands: `sandbox=""` plus frame-local CSP
+> (`default-src 'none'`) with zero outbound requests, verified at
+> Electron level by `test/e2e/specs/artifactNetworkIsolation.spec.ts`.
+> Any future network mode requires scoped, explicit per-artifact user
+> consent and a relaxed CSP limited to the consented origins.
 
 Follow AGENTS.md auto-commit rules (each logical unit builds, passes type-check + tests, and is committed atomically):
 
