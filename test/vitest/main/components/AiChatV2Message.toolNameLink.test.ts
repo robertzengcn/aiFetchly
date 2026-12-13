@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import type { VueWrapper, ComponentPublicInstance } from "@vue/test-utils";
+import type { VueWrapper } from "@vue/test-utils";
+import type { ComponentPublicInstance } from "vue";
 import { createI18n } from "vue-i18n";
 import AiChatV2Message from "@/views/components/aiChatV2/AiChatV2Message.vue";
 import { MessageType } from "@/entityTypes/commonType";
