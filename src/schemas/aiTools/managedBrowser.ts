@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { lazySchema } from "@/utils/lazySchema";
 import { browserProxySelectionSchema } from "@/schemas/aiTools/browserProxy";
-import { browserActionProgramSchema } from "@/schemas/worker/managedBrowser";
+import {
+  browserActionProgramSchema,
+  type BrowserActionProgram,
+} from "@/schemas/worker/managedBrowser";
 
 /**
  * Managed-browser AI tool input schemas (technical design §15).
@@ -13,6 +16,157 @@ import { browserActionProgramSchema } from "@/schemas/worker/managedBrowser";
  *    them (FR-TOOL-002);
  *  - no tool accepts cookie values, filesystem paths, or proxy credentials.
  */
+
+const REF_REVISION_ACTION_TYPES = new Set([
+  "click",
+  "fill",
+  "select",
+  "hover",
+  "clear",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function promoteAliasField(
+  source: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKey: string
+): Record<string, unknown> {
+  if (source[canonicalKey] !== undefined || !(aliasKey in source)) {
+    return source;
+  }
+  const cloned = { ...source };
+  const aliasVal = cloned[aliasKey];
+  delete cloned[aliasKey];
+  if (aliasVal !== undefined) {
+    cloned[canonicalKey] = aliasVal;
+  }
+  return cloned;
+}
+
+function normalizeActionChildren(
+  items: unknown,
+  defaultPageRevision: number | undefined,
+  depth: number
+): unknown[] | undefined {
+  if (!Array.isArray(items)) {
+    return undefined;
+  }
+  return items.map((child) =>
+    normalizeBrowserActionNode(child, defaultPageRevision, depth + 1)
+  );
+}
+
+function normalizeRefActionRevision(
+  rawAction: Record<string, unknown>,
+  defaultPageRevision: number | undefined
+): Record<string, unknown> {
+  const next = promoteAliasField(rawAction, "pageRevision", "page_revision");
+  if (next.pageRevision === undefined && defaultPageRevision !== undefined) {
+    return { ...next, pageRevision: defaultPageRevision };
+  }
+  return next;
+}
+
+function normalizeIfAction(
+  rawAction: Record<string, unknown>,
+  defaultPageRevision: number | undefined,
+  depth: number
+): Record<string, unknown> {
+  const nextThen = normalizeActionChildren(
+    rawAction.then,
+    defaultPageRevision,
+    depth
+  );
+  const nextElse = normalizeActionChildren(
+    rawAction.else,
+    defaultPageRevision,
+    depth
+  );
+  if (nextThen === undefined && nextElse === undefined) {
+    return rawAction;
+  }
+  return {
+    ...rawAction,
+    ...(nextThen !== undefined ? { then: nextThen } : {}),
+    ...(nextElse !== undefined ? { else: nextElse } : {}),
+  };
+}
+
+function normalizeRepeatAction(
+  rawAction: Record<string, unknown>,
+  defaultPageRevision: number | undefined,
+  depth: number
+): Record<string, unknown> {
+  const next = promoteAliasField(rawAction, "maxIterations", "max_iterations");
+  const nextBody = normalizeActionChildren(
+    rawAction.body,
+    defaultPageRevision,
+    depth
+  );
+  return nextBody !== undefined ? { ...next, body: nextBody } : next;
+}
+
+/**
+ * Hydrate omitted per-action `pageRevision` from top-level `page_revision`
+ * (and normalize common snake_case timing/revision keys) before validating
+ * against the strict worker `browserActionProgramSchema`.
+ */
+function normalizeBrowserActionNode(
+  rawAction: unknown,
+  defaultPageRevision: number | undefined,
+  depth: number
+): unknown {
+  if (!isPlainRecord(rawAction) || depth > 10) {
+    return rawAction;
+  }
+  const actionType = rawAction.type;
+  if (
+    typeof actionType === "string" &&
+    REF_REVISION_ACTION_TYPES.has(actionType)
+  ) {
+    return normalizeRefActionRevision(rawAction, defaultPageRevision);
+  }
+  if (actionType === "wait_for") {
+    return promoteAliasField(rawAction, "timeoutMs", "timeout_ms");
+  }
+  if (actionType === "if") {
+    return normalizeIfAction(rawAction, defaultPageRevision, depth);
+  }
+  if (actionType === "repeat") {
+    return normalizeRepeatAction(rawAction, defaultPageRevision, depth);
+  }
+  return rawAction;
+}
+
+function normalizeBrowserRunActionsInput(raw: unknown): unknown {
+  if (!isPlainRecord(raw)) {
+    return raw;
+  }
+  const topRevision = raw.page_revision;
+  const defaultPageRevision =
+    typeof topRevision === "number" &&
+    Number.isInteger(topRevision) &&
+    topRevision > 0
+      ? topRevision
+      : undefined;
+
+  if (!isPlainRecord(raw.program) || !Array.isArray(raw.program.actions)) {
+    return raw;
+  }
+
+  return {
+    ...raw,
+    program: {
+      ...raw.program,
+      actions: raw.program.actions.map((action) =>
+        normalizeBrowserActionNode(action, defaultPageRevision, 0)
+      ),
+    },
+  };
+}
 
 const sessionIdSchema = z
   .string()
@@ -68,12 +222,22 @@ export const browserNavigateToolSchema = lazySchema(() =>
   })
 );
 
-export const browserRunActionsToolSchema = lazySchema(() =>
-  z.strictObject({
-    session_id: sessionIdSchema,
-    page_revision: z.number().int().positive(),
-    program: browserActionProgramSchema,
-  })
+export interface BrowserRunActionsToolInput {
+  session_id: string;
+  page_revision: number;
+  program: BrowserActionProgram;
+}
+
+export const browserRunActionsToolSchema = lazySchema(
+  (): z.ZodType<BrowserRunActionsToolInput, unknown> =>
+    z.preprocess(
+      normalizeBrowserRunActionsInput,
+      z.strictObject({
+        session_id: sessionIdSchema,
+        page_revision: z.number().int().positive(),
+        program: browserActionProgramSchema,
+      })
+    )
 );
 
 export const browserCaptureScreenshotToolSchema = lazySchema(() =>
@@ -124,7 +288,4 @@ export const browserEvaluateScriptToolSchema = lazySchema(() =>
 
 export type BrowserStartSessionToolInput = z.infer<
   ReturnType<typeof browserStartSessionToolSchema>
->;
-export type BrowserRunActionsToolInput = z.infer<
-  ReturnType<typeof browserRunActionsToolSchema>
 >;

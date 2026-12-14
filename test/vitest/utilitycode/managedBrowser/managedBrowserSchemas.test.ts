@@ -467,4 +467,147 @@ describe("AI tool schemas", () => {
     });
     expect(result.success).toBe(true);
   });
+
+  it("run actions defaults omitted per-action pageRevision from top-level page_revision", () => {
+    const parsed = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_fec35d7e07704e0e",
+      page_revision: 7,
+      program: {
+        actions: [
+          { type: "fill", ref: "e_h6083y", value: "test" },
+          { type: "click", ref: "e_btn1" },
+          { type: "hover", ref: "e_hov1" },
+          { type: "clear", ref: "e_clr1" },
+          { type: "select", ref: "e_sel1", values: ["o_0"] },
+          { type: "scroll", direction: "down", amount: 200 },
+          {
+            type: "if",
+            condition: "element",
+            ref: "e_btn1",
+            then: [{ type: "click", ref: "e_then1" }],
+            else: [{ type: "fill", ref: "e_else1", value: "fallback" }],
+          },
+          {
+            type: "repeat",
+            condition: "text",
+            text: "more",
+            maxIterations: 2,
+            body: [{ type: "click", ref: "e_body1" }],
+          },
+        ],
+        intent: "probe whether action execution layer works at all",
+      },
+    });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.program.actions[0]).toMatchObject({
+      type: "fill",
+      ref: "e_h6083y",
+      pageRevision: 7,
+      value: "test",
+    });
+    expect(parsed.data.program.actions[1]).toMatchObject({
+      type: "click",
+      ref: "e_btn1",
+      pageRevision: 7,
+    });
+    expect(parsed.data.program.actions[2]).toMatchObject({
+      type: "hover",
+      pageRevision: 7,
+    });
+    expect(parsed.data.program.actions[3]).toMatchObject({
+      type: "clear",
+      pageRevision: 7,
+    });
+    expect(parsed.data.program.actions[4]).toMatchObject({
+      type: "select",
+      pageRevision: 7,
+    });
+    expect(parsed.data.program.actions[5]).toEqual({
+      type: "scroll",
+      direction: "down",
+      amount: 200,
+    });
+    expect(parsed.data.program.actions[6]).toMatchObject({
+      type: "if",
+      then: [{ type: "click", ref: "e_then1", pageRevision: 7 }],
+      else: [{ type: "fill", ref: "e_else1", value: "fallback", pageRevision: 7 }],
+    });
+    expect(parsed.data.program.actions[7]).toMatchObject({
+      type: "repeat",
+      maxIterations: 2,
+      body: [{ type: "click", ref: "e_body1", pageRevision: 7 }],
+    });
+  });
+
+  it("run actions normalizes snake_case action timing/revision keys and rejects invalid/missing values", () => {
+    const snake = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      page_revision: 5,
+      program: {
+        actions: [
+          { type: "fill", ref: "e_abc123", page_revision: 5, value: "hi" },
+          { type: "wait_for", condition: "networkidle", timeout_ms: 1500 },
+          {
+            type: "repeat",
+            condition: "text",
+            text: "load",
+            max_iterations: 3,
+            body: [{ type: "click", ref: "e_more" }],
+          },
+        ],
+      },
+    });
+    expect(snake.success).toBe(true);
+    if (snake.success) {
+      expect(snake.data.program.actions[0]).toMatchObject({ pageRevision: 5 });
+      expect(snake.data.program.actions[1]).toMatchObject({ timeoutMs: 1500 });
+      expect(snake.data.program.actions[2]).toMatchObject({
+        maxIterations: 3,
+        body: [{ type: "click", ref: "e_more", pageRevision: 5 }],
+      });
+    }
+
+    // Preserves explicit action pageRevision when provided
+    const explicit = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      page_revision: 5,
+      program: {
+        actions: [{ type: "click", ref: "e_abc123", pageRevision: 3 }],
+      },
+    });
+    expect(explicit.success).toBe(true);
+    if (explicit.success) {
+      expect(explicit.data.program.actions[0]).toMatchObject({ pageRevision: 3 });
+    }
+
+    // Missing top-level page_revision still fails
+    const missingTop = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      program: {
+        actions: [{ type: "fill", ref: "e_abc123", value: "hi" }],
+      },
+    });
+    expect(missingTop.success).toBe(false);
+
+    // Invalid snake_case page_revision inside action still fails
+    const invalidSnake = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      page_revision: 5,
+      program: {
+        actions: [{ type: "fill", ref: "e_abc123", page_revision: 0, value: "hi" }],
+      },
+    });
+    expect(invalidSnake.success).toBe(false);
+
+    // Unknown top-level or action keys still fail strict validation
+    const unknownKey = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      page_revision: 5,
+      program: {
+        actions: [{ type: "fill", ref: "e_abc123", value: "hi", unknownField: 1 }],
+      },
+    });
+    expect(unknownKey.success).toBe(false);
+  });
 });

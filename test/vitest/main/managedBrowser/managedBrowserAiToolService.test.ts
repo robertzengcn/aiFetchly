@@ -537,6 +537,58 @@ describe("risk routing", () => {
       })
     );
   });
+
+  it("runActions hydrates omitted per-action pageRevision from top-level page_revision", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        observationId: "obs-fill-1",
+        pageRevision: 7,
+        url: "https://example.test/form",
+        origin: "https://example.test",
+        title: "Form",
+        state: "ready",
+        elements: [
+          { ref: "e_h6083y", role: "textbox", name: "Search" },
+        ],
+        visibleText: "Search",
+        notices: [],
+        truncated: false,
+      })
+    );
+    const service = makeService({ module });
+    const result = await service.runActions(
+      {
+        page_revision: 7,
+        session_id: SESSION_ID,
+        program: {
+          actions: [
+            {
+              type: "fill",
+              ref: "e_h6083y",
+              value: "test",
+            },
+          ],
+          intent: "probe whether action execution layer works at all",
+        },
+      },
+      { ...CTX, skipPermissionCheck: true }
+    );
+    expect(result.effect).toBe("known");
+    expect(module.runActions).toHaveBeenCalledWith(SESSION_ID, {
+      actions: [
+        {
+          type: "fill",
+          ref: "e_h6083y",
+          pageRevision: 7,
+          value: "test",
+          expectedRole: "textbox",
+          expectedName: "Search",
+        },
+      ],
+      intent: "probe whether action execution layer works at all",
+    });
+  });
 });
 
 describe("sanitized results", () => {
