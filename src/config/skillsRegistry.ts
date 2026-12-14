@@ -5356,6 +5356,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "Use browser_request_handoff for a CAPTCHA or two-factor challenge that needs the user. " +
         "Never invent an account id. Preserve the requested hostname. " +
         "Returns a session_id used by every other browser_* tool. " +
+        "ALWAYS call browser_stop_session as soon as you finish with the website so the Chrome window and system resources are released (unless the user explicitly asked to keep it open). " +
         "Enabled by default in System Settings (unless manually turned off).",
       parameters: {
         type: "object",
@@ -5656,7 +5657,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_stop_session",
       description:
-        "Stop the managed browser session and release the account lease. Safe to call when done.",
+        "Stop the managed browser session, close the Chrome window, and release the account lease and system resources. ALWAYS call this as soon as you finish with a website unless the user explicitly asked to keep the browser open.",
       parameters: {
         type: "object",
         properties: {
@@ -5862,8 +5863,11 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "Use intent \"register\" to create an account. You may pass account_id (from " +
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
-        "browser_evaluate_script. If no saved account exists, or intent is register, the " +
-        "app shows a chat card for email and password and fills the form itself. Use " +
+        "browser_evaluate_script. When saved accounts already exist for the site, choose " +
+        "intent \"login\" (shows only the account list card for the user to pick) or " +
+        "intent \"register\" (shows the create-account credential card). If no saved account " +
+        "exists, or intent is register, the app shows a chat card for email and password and " +
+        "fills the form itself. Use " +
         "this tool for the initial attempt when the browser is paused at a password field. If the " +
         "site is not registered, call browser_site_upsert with the homepage URL first, " +
         "then call this again. If the result is form_not_found, open the correct form first. " +

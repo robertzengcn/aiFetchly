@@ -356,18 +356,31 @@ describe("account creation card", () => {
     );
   });
 
-  it("shows the create-account card even when a saved login exists", async (): Promise<void> => {
-    fakeAccounts.push({ id: 101, user: "saved@example.test" });
+  it("shows the create-account card even when a saved login with password exists", async (): Promise<void> => {
+    fakeAccounts.push(
+      { id: 101, user: "saved@example.test" },
+      { id: 102, user: "second@example.test" }
+    );
+    fakeCredential = {
+      ok: true,
+      username: "saved@example.test",
+      password: "saved-password",
+    };
     const reg = getCredentialCardWaitRegistry();
+    const pickerReg = getAccountPickerWaitRegistry();
+    const pickerSeen: unknown[] = [];
+    pickerReg.setSink((req) => pickerSeen.push(req));
     const service = new BrowserCredentialLoginService();
     const pendingPromise = service.signIn({
       sessionId: "mb_signin0001",
       conversationId: "conv-register-saved",
       intent: "register",
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.waitFor(() =>
+      expect(reg.listForConversation("conv-register-saved")).toHaveLength(1)
+    );
+    expect(pickerSeen).toHaveLength(0);
     const pending = reg.listForConversation("conv-register-saved");
-    expect(pending).toHaveLength(1);
     expect(pending[0]!.mode).toBe("register");
     const consumed = reg.consume({
       requestId: pending[0]!.requestId,
@@ -694,6 +707,35 @@ describe("BrowserCredentialLoginService multi-account picker path (B02)", () => 
     expect(JSON.stringify(result)).not.toContain("sentinel-picker-password");
   });
 
+  it("shows the account picker card (not credential card) when one saved account exists and login has no accountId", async () => {
+    fakeAccounts.push({ id: 205, user: "solo@example.test" });
+    fakeCredential = {
+      ok: true as const,
+      username: "solo@example.test",
+      password: "sentinel-solo-password",
+    };
+    const pickerReg = getAccountPickerWaitRegistry();
+    const credReg = getCredentialCardWaitRegistry();
+    const pickerSeen: Array<{ requestId: string; conversationId: string; candidates: unknown }> = [];
+    pickerReg.setSink((request) => pickerSeen.push(request));
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-picker-single",
+      intent: "login",
+    });
+    await vi.waitFor(() => expect(pickerSeen).toHaveLength(1));
+    expect(credReg.listForConversation("conv-picker-single")).toHaveLength(0);
+    expect(pickerSeen[0]!.candidates).toHaveLength(1);
+    pickerReg.consume({
+      requestId: pickerSeen[0]!.requestId,
+      conversationId: "conv-picker-single",
+    })!.resolve({ accountId: 205, cancelled: false });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(result.accountId).toBe(205);
+  });
+
   it("a cancelled picker opens the handoff instead of signing in", async () => {
     fakeAccounts.push(
       { id: 211, user: "alice@example.test" },
@@ -788,11 +830,28 @@ describe("edited-username cooldown reservation release (B14)", () => {
 });
 
 describe("password-field sign-in card", () => {
+  beforeEach(() => {
+    fakeAccounts.length = 0;
+  });
+
+  it("skips the automatic sign-in card when saved accounts already exist for the site", async (): Promise<void> => {
+    fakeAccounts.push({ id: 401, user: "existing@example.test" });
+    const service = new BrowserCredentialLoginService();
+    await service.offerPasswordCard({
+      sessionId: "mb_offer_existing_1",
+      conversationId: "conv-offer-existing",
+      origin: "https://www.example.test/login",
+    });
+    expect(
+      getCredentialCardWaitRegistry().listForConversation("conv-offer-existing")
+    ).toHaveLength(0);
+  });
+
   it("posts a card, saves the social account, and fills the browser", async (): Promise<void> => {
     savedCredentials.length = 0;
     fillLoginFormMock.mockClear();
     const service = new BrowserCredentialLoginService();
-    service.offerPasswordCard({
+    await service.offerPasswordCard({
       sessionId: "mb_offer0000001",
       conversationId: "conv-offer",
       origin: "https://www.example.test/login",
@@ -828,7 +887,7 @@ describe("password-field sign-in card", () => {
     fillLoginFormMock.mockClear();
     const service = new BrowserCredentialLoginService();
     const registry = getCredentialCardWaitRegistry();
-    service.offerPasswordCard({
+    await service.offerPasswordCard({
       sessionId: "mb_reuse0000001",
       conversationId: "conv-reuse",
       origin: "https://www.example.test/login",

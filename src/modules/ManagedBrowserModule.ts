@@ -21,7 +21,7 @@ import { getDefaultBrowserAiAvailabilityService } from "@/service/browserDecisio
 import {
   parseUrlIdentity,
   registrableDomainOf,
-} from "@/service/browserDecision/RegistrableDomain";
+} from "@/service/browserDecision/RegistrableDomain"; import { ManagedBrowserSessionIdleTracker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import type { WorkerLoginRecipe } from "@/schemas/worker/managedBrowser";
 import type { BrowserProxySelection } from "@/service/browserProxy/BrowserProxySelectionService";
@@ -273,7 +273,7 @@ export interface ManagedBrowserModuleDeps {
   ) => ManagedBrowserWorkerClient;
   readonly executableResolver?: { resolve(): ExecutableResolutionResult };
   readonly isAiEnabled?: () => boolean;
-  readonly mkdtemp?: (prefix: string) => Promise<string>;
+  readonly mkdtemp?: (prefix: string) => Promise<string>; readonly idleTimeoutMs?: number;
   /** Injectable free-memory probe for tests (PRD M-FR-06 admission). */
   readonly freemem?: () => number;
   /** Cache coordinator (registry + policy). Defaults to the process singleton. */
@@ -429,7 +429,7 @@ export class ManagedBrowserModule {
       ) => void)
     | null = null;
   /** Handoff-window expiry timers per session (FR-P0-013 enforcement). */
-  private readonly handoffTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly handoffTimers = new Map<string, ReturnType<typeof setTimeout>>(); private readonly idleTracker: ManagedBrowserSessionIdleTracker;
   /** C04/M-FR-13: monotonic window-index source (never resets). */
   private nextWindowIndex = 0;
   /** C04/M-FR-13: the grid index each live window was laid out at. */
@@ -461,7 +461,7 @@ export class ManagedBrowserModule {
     this.freemem = deps.freemem ?? (() => os.freemem());
     this.cacheModule =
       deps.cacheModule ?? getDefaultManagedBrowserCacheModule();
-    this.resolveCachePolicy = deps.resolveCachePolicy;
+    this.resolveCachePolicy = deps.resolveCachePolicy; this.idleTracker = new ManagedBrowserSessionIdleTracker(deps.idleTimeoutMs ?? MANAGED_BROWSER_TIMEOUTS.idleSessionMs);
   }
 
   /** Wired by the IPC layer: pushes every safe status to the renderer. */
@@ -1878,7 +1878,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       );
       this.publishNotice(record, "task_resuming", "verify-resume", {}, false);
       // PRD D-FR-15a: pending work ended with the successful verification.
-      this.unpinLastObservation(sessionId);
+      this.unpinLastObservation(sessionId); this.touchSessionIdleTimer(record);
     } else {
       const returned =
         message.type === "SESSION_STATE_CHANGED" ? message.state : priorState;
@@ -1924,7 +1924,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       record.pageRevision += 1;
       // PRD D-FR-15a: handoff ended; the pinned observation's TTL
       // restarts.
-      this.unpinLastObservation(sessionId);
+      this.unpinLastObservation(sessionId); this.touchSessionIdleTimer(record);
     } else {
       // R04: a HANDOFF_REQUIRED reply means the worker REFUSED the
       // resume (an action or dialog is still held) — the session stays
@@ -2038,7 +2038,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         if (event.state === "handoff") {
           this.enterHandoffWindow(record);
         } else {
-          this.clearHandoffWindow(record);
+          this.clearHandoffWindow(record); this.touchSessionIdleTimer(record);
         }
         if (event.reasonCode?.startsWith("browser_")) {
           // TODO-MSB-011: a browser-created state was handled (dialog
@@ -2056,7 +2056,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         record.authenticated =
           record.accountId !== 0 && event.assessment.state === "authenticated" ? true : null;
         record.pageRevision += 1;
-        this.clearHandoffWindow(record);
+        this.clearHandoffWindow(record); this.touchSessionIdleTimer(record);
         break;
       case "LOGIN_REQUIRED":
         // login_required is a NON-user-control state: the adapter says
@@ -2166,7 +2166,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     // Safety net: release any cache-scope claim even if CACHE_RELEASED was
     // never delivered (worker crash mid-session, §13.6).
     this.cacheModule.onSessionTerminal(sessionId);
-    this.clearHandoffTimer(sessionId);
+    this.clearHandoffTimer(sessionId); this.idleTracker.clear(sessionId);
     this.sessions.delete(sessionId);
     // C04/M-FR-13: the window index dies with the session record.
     this.sessionWindowIndexes.delete(sessionId);
@@ -2196,18 +2196,18 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     timeoutMs: number,
     accept: (message: ManagedBrowserOutboundMessage) => boolean
   ): Promise<ManagedBrowserOutboundMessage> {
+    this.idleTracker.clear(record.sessionId);
     try {
       return await record.client.request(message, timeoutMs, accept);
     } catch (error) {
       const code = error instanceof Error ? error.message : "internal_error";
-      if (isErrorCode(code)) {
-        throw new ManagedBrowserError(code);
-      }
+      if (isErrorCode(code)) { throw new ManagedBrowserError(code); }
       throw new ManagedBrowserError(
-        "internal_error",
-        null,
-        error instanceof Error ? error.message : String(error)
-      );
+        "internal_error", null, error instanceof Error ? error.message : String(error));
+    } finally {
+      if (this.sessions.get(record.sessionId) === record && record.state === "ready") {
+        this.touchSessionIdleTimer(record);
+      }
     }
   }
 
@@ -3103,7 +3103,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
 
   /** Start (or restart) the handoff/manual-login window on a record. */
   private enterHandoffWindow(record: ActiveSessionRecord): void {
-    if (record.handoffBaseAtEpochMs === null) {
+    this.idleTracker.clear(record.sessionId); if (record.handoffBaseAtEpochMs === null) {
       record.handoffBaseAtEpochMs = this.now();
     }
     const cap =
@@ -3159,10 +3159,10 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
   }
 
   private clearHandoffWindow(record: ActiveSessionRecord): void {
-    record.handoffBaseAtEpochMs = null;
-    record.handoffExpiresAtEpochMs = null;
+    record.handoffBaseAtEpochMs = null; record.handoffExpiresAtEpochMs = null;
     this.clearHandoffTimer(record.sessionId);
   }
+  private touchSessionIdleTimer(record: ActiveSessionRecord): void { this.idleTracker.schedule(record.sessionId, () => { const cur = this.sessions.get(record.sessionId); if (cur === record && cur.state === "ready" && !this.sessionInputDispatched.get(record.sessionId)) { log.info(`[ManagedBrowserModule] auto-closing idle session ${record.sessionId}`); void this.stop(record.sessionId, "user_stop").catch(() => undefined); } }); }
 
   /**
    * Default persistent-cache policy resolution: delegate to the cache module

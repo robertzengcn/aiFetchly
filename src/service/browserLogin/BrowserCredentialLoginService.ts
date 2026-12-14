@@ -479,11 +479,11 @@ export class BrowserCredentialLoginService {
    * not called browser_sign_in. Submitting the card saves the social
    * account and fills the browser.
    */
-  public offerPasswordCard(input: {
+  public async offerPasswordCard(input: {
     readonly sessionId: string;
     readonly conversationId: string;
     readonly origin: string;
-  }): void {
+  }): Promise<void> {
     if (!input.conversationId || !input.origin.startsWith("https://")) {
       console.log(
         `[browser-sign-in-card] offer skipped session=${input.sessionId} conversation=${input.conversationId || "none"} https=${String(input.origin.startsWith("https://"))}`
@@ -509,9 +509,9 @@ export class BrowserCredentialLoginService {
       return;
     }
     this.passwordCardInFlight.add(input.sessionId);
-    console.log(
-      `[browser-sign-in-card] offering card session=${input.sessionId} conversation=${input.conversationId} domain=${domain}`
-    );
+    if ((await hasSavedAccountsForOrigin(input.origin)) || registry.hasSession(input.sessionId)) {
+      this.passwordCardInFlight.delete(input.sessionId); return;
+    }
     const created = registry.create({
       conversationId: input.conversationId,
       sessionId: input.sessionId,
@@ -580,8 +580,8 @@ export class BrowserCredentialLoginService {
         return { status: "failed", reasonCode: "account_not_eligible" };
       }
       chosen = found;
-    } else if (candidates.length === 1) {
-      chosen = candidates[0]!;
+    // When saved accounts exist for login without explicit accountId,
+    // show the account picker card so the user chooses which account to use.
     } else if (candidates.length === 0) {
       // A-FR-03/05: post a credential card and wait INSIDE the job.
       const { request, promise } = registry.create({
@@ -1692,4 +1692,20 @@ export function getDefaultBrowserCredentialLoginService(): BrowserCredentialLogi
     defaultService = new BrowserCredentialLoginService();
   }
   return defaultService;
+}
+
+async function hasSavedAccountsForOrigin(origin: string): Promise<boolean> {
+  const matchedSite = await Promise.resolve(
+    getDefaultBrowserSiteModule().matchByUrl(origin)
+  ).catch(() => null);
+  if (!matchedSite) {
+    return false;
+  }
+  const accounts = await new SocialAccountModule()
+    .getAccountsForSite(matchedSite.siteId, {
+      requireAiOptIn: true,
+      platformId: matchedSite.siteId,
+    })
+    .catch(() => []);
+  return accounts.length > 0;
 }

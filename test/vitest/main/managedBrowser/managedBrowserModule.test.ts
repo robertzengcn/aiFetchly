@@ -441,6 +441,7 @@ function makeHarness(
     resolveCachePolicy?: ManagedBrowserModuleDeps["resolveCachePolicy"];
     useDefaultCachePolicy?: boolean;
     startError?: Error;
+    idleTimeoutMs?: number;
   } = {}
 ): Harness {
   const lease = new FakeLease();
@@ -478,6 +479,9 @@ function makeHarness(
     ...overrides.settings,
   };
   const module = new ManagedBrowserModule({
+    ...(overrides.idleTimeoutMs !== undefined
+      ? { idleTimeoutMs: overrides.idleTimeoutMs }
+      : {}),
     settings: {
       getEffectiveSettings: async () => settings,
     } as unknown as ManagedBrowserSettingsModule,
@@ -2513,4 +2517,36 @@ describe("ManagedBrowserModule.start worker start error classification", () => {
       expect(h.module.listActiveSessions()).toHaveLength(0);
     });
   }
+});
+
+describe("ManagedBrowserModule idle session auto-close", () => {
+  it("auto-closes a ready session after idleTimeoutMs of inactivity", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-close-test",
+    });
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    await vi.waitFor(
+      () => {
+        expect(h.module.listActiveSessions()).toHaveLength(0);
+      },
+      { timeout: 1_000 }
+    );
+    expect(h.lease.releaseCalls.length).toBeGreaterThanOrEqual(1);
+    expect(h.module.getStatus(status.sessionId)).toBeNull();
+  });
+
+  it("does not auto-close while the session is in user handoff", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-handoff-test",
+    });
+    await h.module.requestHandoff(status.sessionId, "user_requested");
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    expect(h.module.getStatus(status.sessionId)?.state).toBe("handoff");
+    await h.module.stop(status.sessionId, "user_stop");
+  });
 });
