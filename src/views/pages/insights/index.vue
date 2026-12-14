@@ -81,7 +81,7 @@ const insightItems = computed<InsightItem[]>(() => [
     path: "/proxy/list",
   },
   {
-    title: t("route.tool_account_list") || "Tool Account List",
+    title: t("route.tool_account_list") || "Secure store",
     description:
       t("insights.tool_account_description") ||
       "Add, manage, and connect tool accounts for automation.",
