@@ -1680,7 +1680,7 @@ export default {
     source_text: "Quelle",
   },
   socialaccount: {
-    create_account: "Werkzeugkonto erstellen",
+    create_account: "Sicheren Speicher hinzufügen",
     uploadfilemsg_title: "Cookie-Datei manuell hochladen",
     uploadfilemsg_content:
       "Bitte exportieren Sie die Cookies aus Ihrem Browser und laden Sie die Cookie-Datei manuell hoch",

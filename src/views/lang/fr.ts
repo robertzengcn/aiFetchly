@@ -1671,7 +1671,7 @@ export default {
     source_text: "Source",
   },
   socialaccount: {
-    create_account: "Créer un compte d’outil",
+    create_account: "Ajouter un stockage sécurisé",
     uploadfilemsg_title: "Manual upload cookies file",
     uploadfilemsg_content:
       "Please export cookies from your browser and upload cookies file manually",

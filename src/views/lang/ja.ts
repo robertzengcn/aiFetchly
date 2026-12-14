@@ -1658,7 +1658,7 @@ export default {
     source_text: "ソース",
   },
   socialaccount: {
-    create_account: "ツールアカウントを作成",
+    create_account: "セキュアストアを追加",
     uploadfilemsg_title: "Cookieファイルを手動アップロード",
     uploadfilemsg_content:
       "ブラウザからCookieをエクスポートし、Cookieファイルを手動でアップロードしてください",

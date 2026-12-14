@@ -1684,7 +1684,7 @@ export default {
     source_text: "Fuente",
   },
   socialaccount: {
-    create_account: "Crear cuenta de herramienta",
+    create_account: "Agregar almacén seguro",
     uploadfilemsg_title: "Subir archivo de cookies manualmente",
     uploadfilemsg_content:
       "Por favor exporte las cookies de su navegador y suba el archivo de cookies manualmente",

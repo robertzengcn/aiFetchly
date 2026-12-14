@@ -1613,7 +1613,7 @@ export default {
     source_text: "原文",
   },
   socialaccount: {
-    create_account: "创建工具账户",
+    create_account: "添加安全存储",
     uploadfilemsg_title: "手动上传cookies文件",
     uploadfilemsg_content: "请从浏览器导出cookies并手动上传cookies文件",
     upload_cookies_button: "上传 cookies (Netscape .txt)",
