@@ -84,6 +84,7 @@
         @submitted="onCredentialSubmitted"
         @handoff="onCredentialHandoff"
         @cancelled="closeCredentialForm"
+        @expired="onCredentialExpired(record.requestId)"
       />
       <div v-else class="browser-sign-in-review" data-testid="browser-sign-in-review">
         <p class="browser-sign-in-review__domain">{{ record.siteDomain }}</p>
@@ -422,6 +423,30 @@ function onCredentialHandoff(): void {
   clearCredentialRequest();
 }
 
+function removeOpenSignInRecord(requestId: string): void {
+  if (formOpenId.value === requestId) {
+    formOpenId.value = null;
+  }
+  const nextHistory = signInHistory.value.filter(
+    (row: SignInRecord): boolean =>
+      !(row.requestId === requestId && row.status === "open")
+  );
+  if (nextHistory.length !== signInHistory.value.length) {
+    signInHistory.value = nextHistory;
+    saveSignInHistory();
+  }
+  if (credentialRequests.value.has(requestId)) {
+    credentialRevision++;
+    const next = new Map(credentialRequests.value);
+    next.delete(requestId);
+    credentialRequests.value = next;
+  }
+}
+
+function onCredentialExpired(requestId: string): void {
+  removeOpenSignInRecord(requestId);
+}
+
 function rememberCredential(request: BrowserCredentialRequestEvent): void {
   upsertSignInRecord(request, "open");
   const next = new Map(credentialRequests.value);
@@ -742,11 +767,29 @@ onMounted(() => {
     for (const [id, request] of next) {
       if (request.conversationId === conversationId) next.delete(id);
     }
+    const pendingIds = new Set<string>();
     for (const request of pending) {
       if (request.conversationId === conversationId) {
+        pendingIds.add(request.requestId);
         next.set(request.requestId, request);
         upsertSignInRecord(request, "open");
       }
+    }
+    const staleOpen = signInHistory.value.filter(
+      (row: SignInRecord): boolean =>
+        row.conversationId === conversationId &&
+        row.status === "open" &&
+        !pendingIds.has(row.requestId)
+    );
+    if (staleOpen.length > 0) {
+      const staleIds = new Set(staleOpen.map((row: SignInRecord) => row.requestId));
+      if (formOpenId.value !== null && staleIds.has(formOpenId.value)) {
+        formOpenId.value = null;
+      }
+      signInHistory.value = signInHistory.value.filter(
+        (row: SignInRecord): boolean => !staleIds.has(row.requestId)
+      );
+      saveSignInHistory();
     }
     credentialRequests.value = next;
   }, { immediate: true });
@@ -777,9 +820,9 @@ onMounted(() => {
     }
     // B01: drop credential cards past the main-process TTL (10 min) so a
     // dead request never lingers in the UI.
-    for (const [requestId, request] of credentialRequests.value) {
+    for (const [requestId, request] of [...credentialRequests.value]) {
       if (Date.now() - request.createdAt > 10 * 60_000) {
-        credentialRequests.value.delete(requestId);
+        removeOpenSignInRecord(requestId);
       }
     }
     // B02: same TTL sweep for account pickers.

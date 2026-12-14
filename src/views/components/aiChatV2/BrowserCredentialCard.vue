@@ -82,6 +82,7 @@ const emit = defineEmits<{
   (event: "submitted"): void;
   (event: "handoff"): void;
   (event: "cancelled"): void;
+  (event: "expired"): void;
 }>();
 
 const { t } = useI18n();
@@ -126,7 +127,9 @@ async function submit(): Promise<void> {
     cancelled: false,
   });
   if (!result.accepted) {
+    password.value = "";
     errorMessage.value = t('browserSignIn.expired') || 'This sign-in request expired. Try again.';
+    emit("expired");
     return;
   }
   password.value = "";

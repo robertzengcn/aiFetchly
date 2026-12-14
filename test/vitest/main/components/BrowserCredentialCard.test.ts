@@ -148,7 +148,7 @@ describe("BrowserCredentialCard (A-FR-05)", () => {
     expect(wrapper.emitted("handoff")).toBeTruthy();
   });
 
-  it("shows an expiry message when the single-use request was consumed", async () => {
+  it("shows an expiry message and emits expired when the single-use request was consumed", async () => {
     vi.mocked(submitBrowserLoginCredential).mockResolvedValue({ accepted: false });
     const wrapper = mountCard();
     await wrapper.find('[data-testid="credential-username"]').setValue("user@example.test");
@@ -157,5 +157,6 @@ describe("BrowserCredentialCard (A-FR-05)", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("expired");
     expect(wrapper.emitted("submitted")).toBeFalsy();
+    expect(wrapper.emitted("expired")).toBeTruthy();
   });
 });
