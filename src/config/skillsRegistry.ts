@@ -5356,7 +5356,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "Use browser_request_handoff for a CAPTCHA or two-factor challenge that needs the user. " +
         "Never invent an account id. Preserve the requested hostname. " +
         "Returns a session_id used by every other browser_* tool. " +
-        "ALWAYS call browser_stop_session as soon as you finish with the website so the Chrome window and system resources are released (unless the user explicitly asked to keep it open). " +
+        "Only call browser_stop_session after the user's task is completely finished (unless the user explicitly asked to keep it open). " +
+        "NEVER call browser_stop_session when the task is incomplete, blocked on CAPTCHA/2FA/login/cooldown, or waiting on a user handoff or sign-in card — leave the session open so the user or next turn can continue. " +
         "Enabled by default in System Settings (unless manually turned off).",
       parameters: {
         type: "object",
@@ -5684,7 +5685,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "Pause AI control and hand the browser window to the user for a CAPTCHA or two-factor " +
         "challenge. Do not use this to ask the user to log in. If the page is already signed in, " +
         "or it is not a sign-in form, do not call this tool. Sign-in uses browser_sign_in, and " +
-        "only on a visible login or registration form. The session waits; the user confirms via the session card.",
+        "only on a visible login or registration form. The session waits; the user confirms via the session card. " +
+        "Do NOT call browser_stop_session during or after requesting a handoff; keep the browser open for the user.",
       parameters: {
         type: "object",
         properties: {
@@ -5796,7 +5798,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_stop_session",
       description:
-        "Stop the managed browser session, close the Chrome window, and release the account lease and system resources. ALWAYS call this as soon as you finish with a website unless the user explicitly asked to keep the browser open.",
+        "Stop the managed browser session, close the Chrome window, and release the account lease and system resources. Call this ONLY when the user's task is completely finished (and keep-open was not requested) or the user explicitly asked to close the browser. NEVER call this when the task is incomplete, blocked on CAPTCHA/2FA/login/cooldown, waiting on a handoff or credential card, or when the user may continue in the browser.",
       parameters: {
         type: "object",
         properties: {

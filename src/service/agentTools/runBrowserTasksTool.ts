@@ -2158,7 +2158,7 @@ function buildTaskPrompt(
     task.keep_open
       ? "keep_open: true - do NOT stop your session at the end; return its session_id."
       : "",
-    "Rules: use ONE browser session you start yourself; stop the session at the end unless keep_open was requested;",
+    "Rules: use ONE browser session you start yourself; stop the session ONLY when the task is completed (unless keep_open was requested) — keep it open if incomplete, blocked, or returning needs_user;",
     "never use another session id; observe before acting; do NOT perform consequential actions (submit/send/publish/delete/upload) — return them as a needs_user proposal instead;",
     "return the strict output schema: status, summary (<=1000 chars), extracted, final_url, evidence, needs_user, user_interventions, session_id (only when keep_open).",
   ]

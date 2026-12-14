@@ -93,7 +93,7 @@ function buildBrowserCapabilityRows(
     return "";
   }
   const rows: string[] = [
-    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for CAPTCHA or 2FA. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
+    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for CAPTCHA or 2FA. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login. Only call browser_stop_session once the task is completely finished (unless keep-open is desired); NEVER close an incomplete, blocked, or handoff session | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
   ];
   if (!browser.runner) {
     rows.push(

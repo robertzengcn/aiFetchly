@@ -21,6 +21,8 @@ import {
   publicObservationOf,
   type ManagedBrowserModuleDeps,
 } from "@/modules/ManagedBrowserModule";
+import { MANAGED_BROWSER_TIMEOUTS } from "@/config/managedBrowser";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import type { ManagedBrowserCacheCoordinator } from "@/modules/ManagedBrowserCacheModule";
 import { ManagedBrowserSettingsModule } from "@/modules/ManagedBrowserSettingsModule";
 import {
@@ -2548,5 +2550,51 @@ describe("ManagedBrowserModule idle session auto-close", () => {
     expect(h.module.listActiveSessions()).toHaveLength(1);
     expect(h.module.getStatus(status.sessionId)?.state).toBe("handoff");
     await h.module.stop(status.sessionId, "user_stop");
+  });
+
+  it("uses at least a 30-minute default idleSessionMs so 10-minute user waits are not cut off", (): void => {
+    expect(MANAGED_BROWSER_TIMEOUTS.idleSessionMs).toBeGreaterThanOrEqual(
+      30 * 60_000
+    );
+  });
+
+  it("does not auto-close a ready session while an observation is pinned for approval", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-approval-pin-test",
+    });
+    await h.module.setObservationPin(status.sessionId, "obs-pin-1", true);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    expect(h.module.getStatus(status.sessionId)?.state).toBe("ready");
+    await h.module.setObservationPin(status.sessionId, "obs-pin-1", false);
+    await h.module.stop(status.sessionId, "user_stop");
+  });
+
+  it("does not auto-close a ready session while an idle blocker (pending card or active runner) is registered", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-blocker-test",
+    });
+    let blocked = true;
+    const unregister = registerIdleSessionBlocker(
+      (sessionId: string): boolean => blocked && sessionId === status.sessionId
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      expect(h.module.listActiveSessions()).toHaveLength(1);
+      expect(h.module.getStatus(status.sessionId)?.state).toBe("ready");
+      blocked = false;
+      await vi.waitFor(
+        () => {
+          expect(h.module.listActiveSessions()).toHaveLength(0);
+        },
+        { timeout: 1_000 }
+      );
+    } finally {
+      unregister();
+    }
   });
 });

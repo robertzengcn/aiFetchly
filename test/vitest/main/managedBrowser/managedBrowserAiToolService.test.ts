@@ -2058,3 +2058,84 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     }
   });
 });
+
+describe("browser_stop_session user-control and challenge guards", () => {
+  const waitingStates = [
+    "handoff",
+    "user_login_in_progress",
+    "verifying_manual_login",
+    "login_required",
+    "awaiting_approval",
+  ] as const;
+
+  for (const state of waitingStates) {
+    it(`refuses browser_stop_session with user_has_control while state is ${state}`, async (): Promise<void> => {
+      const module = makeModule({
+        getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+          sessionId === SESSION_ID ? status({ state }) : null
+        ),
+      });
+      const service = makeService({ module });
+      const err = await errorOf(
+        service.stopSession({ session_id: SESSION_ID }, CTX)
+      );
+      expect(err.code).toBe("user_has_control");
+      expect(err.reasonCode).toBe("session_awaiting_user_action");
+      expect(module.stop).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const state of ["challenge_detected", "challenge_resolving"] as const) {
+    it(`refuses browser_stop_session with challenge_in_progress while state is ${state}`, async (): Promise<void> => {
+      const module = makeModule({
+        getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+          sessionId === SESSION_ID ? status({ state }) : null
+        ),
+      });
+      const service = makeService({ module });
+      const err = await errorOf(
+        service.stopSession({ session_id: SESSION_ID }, CTX)
+      );
+      expect(err.code).toBe("challenge_in_progress");
+      expect(err.reasonCode).toBe("session_challenge_in_progress");
+      expect(module.stop).not.toHaveBeenCalled();
+    });
+  }
+
+  it("refuses browser_stop_session while a credential/picker/confirm card is pending on a ready session", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const service = new ManagedBrowserAiToolService({
+      browserModule: module,
+      settings: makeSettings(),
+      classifier: new BrowserActionRiskClassifier(),
+      isAiEnabled: (): boolean => true,
+      hasPendingUserInteraction: (sessionId: string): boolean =>
+        sessionId === SESSION_ID,
+    });
+    const err = await errorOf(
+      service.stopSession({ session_id: SESSION_ID }, CTX)
+    );
+    expect(err.code).toBe("user_has_control");
+    expect(err.reasonCode).toBe("pending_user_card");
+    expect(module.stop).not.toHaveBeenCalled();
+  });
+
+  it("allows browser_stop_session when the session is ready with no pending user interaction", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const service = makeService({ module });
+    const result = await service.stopSession(
+      { session_id: SESSION_ID, reason: "user_stop" },
+      CTX
+    );
+    expect(module.stop).toHaveBeenCalledWith(SESSION_ID, "user_stop");
+    expect(result.state).toBe("stopped");
+  });
+});

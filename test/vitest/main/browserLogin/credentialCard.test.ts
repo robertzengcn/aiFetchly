@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   getCredentialCardWaitRegistry,
   getAccountPickerWaitRegistry,
+  getSiteConfirmWaitRegistry,
+  hasPendingBrowserUserCard,
   BrowserCredentialLoginService,
 } from "@/service/browserLogin/BrowserCredentialLoginService";
 import { displayConversationOf } from "@/service/browserLogin/BrowserCredentialLoginService";
@@ -967,5 +969,84 @@ describe("password-field sign-in card", () => {
       (call): string => (call[1] as { mode: string }).mode
     );
     expect(modes).toEqual(["register"]);
+  });
+
+  it("reports pending account picker and site confirm cards via hasSession and hasPendingBrowserUserCard", (): void => {
+    const pickerRegistry = getAccountPickerWaitRegistry();
+    const picker = pickerRegistry.create({
+      conversationId: "conv-picker-has-session",
+      sessionId: "mb_picker_has_session_1",
+      siteDomain: "example.test",
+      candidates: [{ id: 1, user: "a@example.test", name: "a@example.test" }],
+    });
+    expect(pickerRegistry.hasSession("mb_picker_has_session_1")).toBe(true);
+    expect(hasPendingBrowserUserCard("mb_picker_has_session_1")).toBe(true);
+    pickerRegistry.consume({
+      requestId: picker.request.requestId,
+      conversationId: "conv-picker-has-session",
+    });
+    expect(pickerRegistry.hasSession("mb_picker_has_session_1")).toBe(false);
+    expect(hasPendingBrowserUserCard("mb_picker_has_session_1")).toBe(false);
+
+    const confirmRegistry = getSiteConfirmWaitRegistry();
+    const confirm = confirmRegistry.create({
+      conversationId: "conv-confirm-has-session",
+      sessionId: "mb_confirm_has_session_1",
+      siteId: 42,
+      registrableDomain: "example.test",
+      proposedDomains: ["example.test"],
+      token: "tok-1",
+    });
+    expect(confirmRegistry.hasSession("mb_confirm_has_session_1")).toBe(true);
+    expect(hasPendingBrowserUserCard("mb_confirm_has_session_1")).toBe(true);
+    confirmRegistry.consume({
+      requestId: confirm.request.requestId,
+      conversationId: "conv-confirm-has-session",
+    });
+    expect(confirmRegistry.hasSession("mb_confirm_has_session_1")).toBe(false);
+    expect(hasPendingBrowserUserCard("mb_confirm_has_session_1")).toBe(false);
+  });
+
+  it("swallows worker_exited rejection if the session closes before offerPasswordCard fills", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockReset();
+    fillLoginFormMock.mockRejectedValueOnce(new Error("worker_exited"));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const service = new BrowserCredentialLoginService();
+      await service.offerPasswordCard({
+        sessionId: "mb_offer_closed_1",
+        conversationId: "conv-offer-closed",
+        origin: "https://www.example.test/login",
+      });
+      const pending = getCredentialCardWaitRegistry().listForConversation(
+        "conv-offer-closed"
+      );
+      expect(pending).toHaveLength(1);
+      const consumed = getCredentialCardWaitRegistry().consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-offer-closed",
+      });
+      consumed!.resolve({
+        username: "ada@example.test",
+        email: "ada@example.test",
+        password: "sentinel-offer-password",
+        save: true,
+        cancelled: false,
+      });
+      await new Promise((resolve: (value: void) => void) => setTimeout(resolve, 30));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      fillLoginFormMock.mockResolvedValue({
+        outcome: "success",
+        reasonCode: null,
+        filledFieldStamps: ["user", "pass"],
+      });
+    }
   });
 });

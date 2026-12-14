@@ -17,6 +17,7 @@ import { getDefaultAgentTaskControlService } from "@/service/browserAgents/Agent
 import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
 import { SocialAccountModule } from "@/modules/socialAccountModule";
 import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 
 export interface BrowserSignInInput {
   readonly sessionId: string;
@@ -141,6 +142,19 @@ type CredentialCardSubmission = {
   cancelled: boolean;
 };
 
+/** Check whether any pending request in a wait registry belongs to `sessionId`. */
+function hasPendingSession(
+  pending: ReadonlyMap<string, { readonly sessionId: string }>,
+  sessionId: string
+): boolean {
+  for (const entry of pending.values()) {
+    if (entry.sessionId === sessionId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class CredentialCardWaitRegistry {
   private readonly pending = new Map<string, PendingCredentialRequest>();
   /** The promise the first card created, so a later sign-in can wait on it. */
@@ -257,12 +271,7 @@ class CredentialCardWaitRegistry {
   }
 
   public hasSession(sessionId: string): boolean {
-    for (const entry of this.pending.values()) {
-      if (entry.sessionId === sessionId) {
-        return true;
-      }
-    }
-    return false;
+    return hasPendingSession(this.pending, sessionId);
   }
 }
 
@@ -293,6 +302,10 @@ class AccountPickerWaitRegistry {
 
   public setSink(sink: (request: PendingAccountPickerRequest) => void): void {
     this.sink = sink;
+  }
+
+  public hasSession(sessionId: string): boolean {
+    return hasPendingSession(this.pending, sessionId);
   }
 
   public create(input: {
@@ -387,6 +400,10 @@ class SiteConfirmWaitRegistry {
     this.sink = sink;
   }
 
+  public hasSession(sessionId: string): boolean {
+    return hasPendingSession(this.pending, sessionId);
+  }
+
   public create(input: {
     readonly conversationId: string;
     readonly sessionId: string;
@@ -454,6 +471,17 @@ const siteConfirmRegistry = new SiteConfirmWaitRegistry();
 export function getSiteConfirmWaitRegistry(): SiteConfirmWaitRegistry {
   return siteConfirmRegistry;
 }
+
+/** True while any login credential, account-picker, or site-confirm card is waiting on the session. */
+export function hasPendingBrowserUserCard(sessionId: string): boolean {
+  return (
+    registry.hasSession(sessionId) ||
+    pickerRegistry.hasSession(sessionId) ||
+    siteConfirmRegistry.hasSession(sessionId)
+  );
+}
+
+registerIdleSessionBlocker(hasPendingBrowserUserCard);
 
 export class BrowserCredentialLoginService {
   /**
@@ -524,6 +552,13 @@ export class BrowserCredentialLoginService {
       .then((submitted) =>
         this.finishOfferedCredential(input, created.request.requestId, submitted)
       )
+      .catch((error: unknown): void => {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[browser-sign-in-card] offered credential completion failed session=${input.sessionId}: ${message}`
+        );
+      })
       .finally(() => {
         this.passwordCardInFlight.delete(input.sessionId);
       });

@@ -39,3 +39,30 @@ export class ManagedBrowserSessionIdleTracker {
     this.timers.clear();
   }
 }
+
+type IdleSessionBlocker = (sessionId: string) => boolean;
+
+const idleSessionBlockers = new Set<IdleSessionBlocker>();
+
+/**
+ * Register a process-wide predicate that defers idle auto-close while a
+ * session has an active card wait, approval gate, or runner turn.
+ */
+export function registerIdleSessionBlocker(
+  blocker: IdleSessionBlocker
+): () => void {
+  idleSessionBlockers.add(blocker);
+  return (): void => {
+    idleSessionBlockers.delete(blocker);
+  };
+}
+
+/** True when any registered lifecycle coordinator says the session is busy. */
+export function isSessionIdleBlockedByRegistry(sessionId: string): boolean {
+  for (const blocker of idleSessionBlockers) {
+    if (blocker(sessionId)) {
+      return true;
+    }
+  }
+  return false;
+}

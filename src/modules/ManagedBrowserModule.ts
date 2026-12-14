@@ -21,7 +21,11 @@ import { getDefaultBrowserAiAvailabilityService } from "@/service/browserDecisio
 import {
   parseUrlIdentity,
   registrableDomainOf,
-} from "@/service/browserDecision/RegistrableDomain"; import { ManagedBrowserSessionIdleTracker } from "@/modules/ManagedBrowserSessionIdleTracker";
+} from "@/service/browserDecision/RegistrableDomain";
+import {
+  ManagedBrowserSessionIdleTracker,
+  isSessionIdleBlockedByRegistry,
+} from "@/modules/ManagedBrowserSessionIdleTracker";
 import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import type { WorkerLoginRecipe } from "@/schemas/worker/managedBrowser";
 import type { BrowserProxySelection } from "@/service/browserProxy/BrowserProxySelectionService";
@@ -273,7 +277,9 @@ export interface ManagedBrowserModuleDeps {
   ) => ManagedBrowserWorkerClient;
   readonly executableResolver?: { resolve(): ExecutableResolutionResult };
   readonly isAiEnabled?: () => boolean;
-  readonly mkdtemp?: (prefix: string) => Promise<string>; readonly idleTimeoutMs?: number;
+  readonly mkdtemp?: (prefix: string) => Promise<string>;
+  readonly idleTimeoutMs?: number;
+  readonly isSessionIdleBlocked?: (sessionId: string) => boolean;
   /** Injectable free-memory probe for tests (PRD M-FR-06 admission). */
   readonly freemem?: () => number;
   /** Cache coordinator (registry + policy). Defaults to the process singleton. */
@@ -429,7 +435,9 @@ export class ManagedBrowserModule {
       ) => void)
     | null = null;
   /** Handoff-window expiry timers per session (FR-P0-013 enforcement). */
-  private readonly handoffTimers = new Map<string, ReturnType<typeof setTimeout>>(); private readonly idleTracker: ManagedBrowserSessionIdleTracker;
+  private readonly handoffTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly idleTracker: ManagedBrowserSessionIdleTracker;
+  private readonly isSessionIdleBlocked: (sessionId: string) => boolean;
   /** C04/M-FR-13: monotonic window-index source (never resets). */
   private nextWindowIndex = 0;
   /** C04/M-FR-13: the grid index each live window was laid out at. */
@@ -461,7 +469,11 @@ export class ManagedBrowserModule {
     this.freemem = deps.freemem ?? (() => os.freemem());
     this.cacheModule =
       deps.cacheModule ?? getDefaultManagedBrowserCacheModule();
-    this.resolveCachePolicy = deps.resolveCachePolicy; this.idleTracker = new ManagedBrowserSessionIdleTracker(deps.idleTimeoutMs ?? MANAGED_BROWSER_TIMEOUTS.idleSessionMs);
+    this.resolveCachePolicy = deps.resolveCachePolicy;
+    this.isSessionIdleBlocked = deps.isSessionIdleBlocked ?? ((): boolean => false);
+    this.idleTracker = new ManagedBrowserSessionIdleTracker(
+      deps.idleTimeoutMs ?? MANAGED_BROWSER_TIMEOUTS.idleSessionMs
+    );
   }
 
   /** Wired by the IPC layer: pushes every safe status to the renderer. */
@@ -3162,7 +3174,32 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     record.handoffBaseAtEpochMs = null; record.handoffExpiresAtEpochMs = null;
     this.clearHandoffTimer(record.sessionId);
   }
-  private touchSessionIdleTimer(record: ActiveSessionRecord): void { this.idleTracker.schedule(record.sessionId, () => { const cur = this.sessions.get(record.sessionId); if (cur === record && cur.state === "ready" && !this.sessionInputDispatched.get(record.sessionId)) { log.info(`[ManagedBrowserModule] auto-closing idle session ${record.sessionId}`); void this.stop(record.sessionId, "user_stop").catch(() => undefined); } }); }
+  private shouldDeferIdleAutoClose(record: ActiveSessionRecord): boolean {
+    return (
+      this.approvalPinnedObservations.has(record.sessionId) ||
+      this.runnerOwnedSessions.has(record.sessionId) ||
+      this.isSessionIdleBlocked(record.sessionId) ||
+      isSessionIdleBlockedByRegistry(record.sessionId)
+    );
+  }
+
+  private touchSessionIdleTimer(record: ActiveSessionRecord): void {
+    this.idleTracker.schedule(record.sessionId, () => {
+      const cur = this.sessions.get(record.sessionId);
+      if (
+        cur === record &&
+        cur.state === "ready" &&
+        !this.sessionInputDispatched.get(record.sessionId)
+      ) {
+        if (this.shouldDeferIdleAutoClose(cur)) {
+          this.touchSessionIdleTimer(cur);
+          return;
+        }
+        log.info(`[ManagedBrowserModule] auto-closing idle session ${record.sessionId}`);
+        void this.stop(record.sessionId, "user_stop").catch(() => undefined);
+      }
+    });
+  }
 
   /**
    * Default persistent-cache policy resolution: delegate to the cache module

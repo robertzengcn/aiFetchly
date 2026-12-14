@@ -19,7 +19,11 @@ import { browserSetProxyToolSchema } from "@/schemas/aiTools/browserProxy";
 import { browserSiteUpsertToolSchema } from "@/schemas/aiTools/browserSite";
 import { getDefaultBrowserSiteModule } from "@/modules/BrowserSiteModule";
 import { browserSignInToolSchema } from "@/schemas/aiTools/browserSignIn";
-import { getDefaultBrowserCredentialLoginService } from "@/service/browserLogin/BrowserCredentialLoginService";
+import {
+  getDefaultBrowserCredentialLoginService,
+  hasPendingBrowserUserCard,
+} from "@/service/browserLogin/BrowserCredentialLoginService";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import {
   ALREADY_SIGNED_IN_GUIDANCE,
   recordIsLoginWall,
@@ -64,6 +68,18 @@ import {
 } from "@/schemas/aiTools/managedBrowser";
 import { formatZodValidationError } from "@/utils/zodErrors";
 import type { SafeManagedBrowserStatus } from "@/entityTypes/managedBrowserTypes";
+
+const STOP_USER_CONTROL_STATES: ReadonlySet<SafeManagedBrowserStatus["state"]> =
+  new Set([
+    "handoff",
+    "user_login_in_progress",
+    "verifying_manual_login",
+    "login_required",
+    "awaiting_approval",
+  ]);
+
+const STOP_CHALLENGE_STATES: ReadonlySet<SafeManagedBrowserStatus["state"]> =
+  new Set(["challenge_detected", "challenge_resolving"]);
 import type {
   BrowserAction,
   BrowserActionProgram,
@@ -157,6 +173,7 @@ export interface ManagedBrowserAiToolServiceDeps {
   readonly settings?: ManagedBrowserSettingsModule;
   readonly classifier?: BrowserActionRiskClassifier;
   readonly isAiEnabled?: () => boolean;
+  readonly hasPendingUserInteraction?: (sessionId: string) => boolean;
   readonly cacheModule?: {
     clearCache(input: {
       scope: "account";
@@ -331,6 +348,37 @@ export class ManagedBrowserAiToolService {
     ManagedBrowserAiToolServiceDeps["cacheModule"]
   >;
   private readonly aiEnabled: () => boolean;
+  private readonly hasPendingUserInteraction: (sessionId: string) => boolean;
+  private static readonly activeRunnerSessionCounts = new Map<string, number>();
+
+  private static markRunnerSession(sessionId: string): void {
+    const count =
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ?? 0;
+    ManagedBrowserAiToolService.activeRunnerSessionCounts.set(
+      sessionId,
+      count + 1
+    );
+  }
+
+  private static unmarkRunnerSession(sessionId: string): void {
+    const count =
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ?? 0;
+    if (count <= 1) {
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.delete(sessionId);
+    } else {
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.set(
+        sessionId,
+        count - 1
+      );
+    }
+  }
+
+  public static hasActiveRunnerSession(sessionId: string): boolean {
+    return (
+      (ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ??
+        0) > 0
+    );
+  }
 
   public constructor(deps: ManagedBrowserAiToolServiceDeps = {}) {
     this.browserModule =
@@ -344,6 +392,8 @@ export class ManagedBrowserAiToolService {
     this.aiEnabled =
       deps.isAiEnabled ??
       (() => new BrowserAiAvailabilityService().isAvailable());
+    this.hasPendingUserInteraction =
+      deps.hasPendingUserInteraction ?? hasPendingBrowserUserCard;
   }
 
   // -----------------------------------------------------------------------
@@ -1589,6 +1639,7 @@ export class ManagedBrowserAiToolService {
       );
     }
     this.runnerOwnedSessions.set(parsed.data.session_id, "pending");
+    ManagedBrowserAiToolService.markRunnerSession(parsed.data.session_id);
     try {
     await this.ensureBrowserEnabled();
     // T25/T29: acceleration kill switch — disabling returns future tasks
@@ -2286,6 +2337,7 @@ export class ManagedBrowserAiToolService {
       // EVERY exit path — exception, early return, or terminal. No other
       // writer could have taken the entry while it was held.
       this.runnerOwnedSessions.delete(parsed.data.session_id);
+      ManagedBrowserAiToolService.unmarkRunnerSession(parsed.data.session_id);
     }
   }
 
@@ -2542,6 +2594,33 @@ export class ManagedBrowserAiToolService {
     }
   }
 
+  private assertStopAllowed(
+    sessionId: string,
+    state: SafeManagedBrowserStatus["state"]
+  ): void {
+    if (this.hasPendingUserInteraction(sessionId)) {
+      throw new ManagedBrowserAiToolError(
+        "user_has_control",
+        undefined,
+        "pending_user_card"
+      );
+    }
+    if (STOP_USER_CONTROL_STATES.has(state)) {
+      throw new ManagedBrowserAiToolError(
+        "user_has_control",
+        undefined,
+        "session_awaiting_user_action"
+      );
+    }
+    if (STOP_CHALLENGE_STATES.has(state)) {
+      throw new ManagedBrowserAiToolError(
+        "challenge_in_progress",
+        undefined,
+        "session_challenge_in_progress"
+      );
+    }
+  }
+
   public async stopSession(
     args: Record<string, unknown>,
     context?: BrowserToolExecutionContext
@@ -2555,9 +2634,14 @@ export class ManagedBrowserAiToolService {
     this.assertNoRunnerOwnership(parsed.data.session_id);
     // N02/M-AC-02: these tools MUTATE the page — a root-conversation
     // caller needs a completed keep-open transfer (ownership reassigned).
-    this.ensureSession(parsed.data.session_id, context?.conversationId, {
-      mutation: true,
-    });
+    const sessionStatus = this.ensureSession(
+      parsed.data.session_id,
+      context?.conversationId,
+      {
+        mutation: true,
+      }
+    );
+    this.assertStopAllowed(parsed.data.session_id, sessionStatus.state);
     try {
       const status = await this.browserModule.stop(
         parsed.data.session_id,
@@ -2999,3 +3083,7 @@ export function getDefaultManagedBrowserAiToolService(): ManagedBrowserAiToolSer
   }
   return defaultAiToolService;
 }
+
+registerIdleSessionBlocker((sessionId: string): boolean =>
+  ManagedBrowserAiToolService.hasActiveRunnerSession(sessionId)
+);
