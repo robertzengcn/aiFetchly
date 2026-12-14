@@ -4696,7 +4696,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "ログインが必要です",
+    cardTitle: "安全な認証情報ストア",
     openCard: "ログイン",
     openCardHint: "ユーザー名、メール、パスワード",
     saved: "保存済み",
@@ -4710,6 +4710,7 @@ export default {
     saveForFuture: "今後のために保存",
     submit: "ログイン",
     createAccount: "アカウントを作成",
+    updateCredentials: "認証情報を更新",
     signMyself: "自分でログインする",
     missingFields: "ユーザー名またはメールアドレスと、パスワードを入力してください。",
     missingFieldsRegister: "メールアドレスとパスワードを入力してください。",

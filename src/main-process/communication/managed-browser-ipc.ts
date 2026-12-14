@@ -198,7 +198,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
     createdAt: request.createdAt,
     siteDomain: request.siteDomain,
     mode: request.mode,
-    prefillUsername: request.prefillUsername,
+    prefillUsername: request.prefillUsername, ...(request.reason ? { reason: request.reason } : {}),
     passwordOnly: request.passwordOnly,
     taskLabel: taskLabelForSession(request.sessionId),
   });

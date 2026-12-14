@@ -5860,14 +5860,18 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "If the user is already signed in, the tool returns already_signed_in and shows no card. " +
         "Do not then request a takeover to log in. Continue the task. " +
         "Open the intended sign-in or registration form before calling. " +
-        "Use intent \"register\" to create an account. You may pass account_id (from " +
+        "Use intent \"register\" to create an account, or intent \"update\" when the site " +
+        "rejects credentials with a validation error (e.g., invalid username format or " +
+        "taken username) so the user can update their credentials in the Secure credentials " +
+        "store card — pass the site's validation message in reason. You may pass account_id (from " +
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
         "browser_evaluate_script. When saved accounts already exist for the site, choose " +
-        "intent \"login\" (shows only the account list card for the user to pick) or " +
-        "intent \"register\" (shows the create-account credential card). If no saved account " +
-        "exists, or intent is register, the app shows a chat card for email and password and " +
-        "fills the form itself. Use " +
+        "intent \"login\" (shows only the account list card for the user to pick), " +
+        "intent \"register\" (shows the Secure credentials store card to create an account), or " +
+        "intent \"update\" (shows the Secure credentials store card so the user can update credentials). " +
+        "If no saved account exists, or intent is register/update, the app shows the Secure credentials " +
+        "store card in chat and fills the form itself. Use " +
         "this tool for the initial attempt when the browser is paused at a password field. If the " +
         "site is not registered, call browser_site_upsert with the homepage URL first, " +
         "then call this again. If the result is form_not_found, open the correct form first. " +
@@ -5883,10 +5887,11 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           intent: {
             type: "string",
             description:
-              "login (default) uses a saved account or a sign-in card. register shows a create-account card for email and password, then fills the signup form. Use register when the user asks to create an account.",
+              "login (default) uses a saved account or account picker. register opens the Secure credentials store card to create an account. update opens the Secure credentials store card so the user can update credentials (e.g., after a site validation error).",
           },
           account_id: { type: "number", description: "Saved account id, when you must pick among several." },
           username_hint: { type: "string", description: "Optional username pre-fill for the credential card (max 256 chars)." },
+          reason: { type: "string", description: "Optional short non-secret note shown on the Secure credentials store card explaining why credentials need to be entered or updated (e.g., site username rules, max 400 chars)." },
         },
         required: ["session_id"],
       },

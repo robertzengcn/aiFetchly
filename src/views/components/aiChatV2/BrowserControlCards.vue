@@ -80,6 +80,7 @@
         :site-domain="record.siteDomain"
         :mode="record.mode"
         :prefill-username="record.prefillUsername"
+        :reason="record.reason ?? null"
         :password-only="record.passwordOnly"
         @submitted="onCredentialSubmitted"
         @handoff="onCredentialHandoff"
@@ -224,7 +225,7 @@ function isSignInStatus(value: unknown): value is SignInRecord["status"] {
 }
 
 function isSignInMode(value: unknown): value is SignInRecord["mode"] {
-  return value === "login" || value === "register";
+  return value === "login" || value === "register" || value === "update";
 }
 
 function isSignInRecord(value: unknown): value is SignInRecord {
@@ -321,6 +322,7 @@ function upsertSignInRecord(
     siteDomain: request.siteDomain,
     mode: request.mode,
     prefillUsername: request.prefillUsername,
+    reason: request.reason ?? null,
     passwordOnly: request.passwordOnly,
     status,
     anchorMessageId: anchorForStatus(request.requestId, status),
@@ -333,12 +335,12 @@ function signInFaceTitle(record: SignInRecord): string {
   if (record.mode === "register") {
     return t("browserSignIn.createAccountTitle") || "Create an account";
   }
-  return t("browserSignIn.cardTitle") || "Sign in required";
+  return t("browserSignIn.cardTitle") || "Secure credentials store";
 }
 
 function signInFaceHint(record: SignInRecord): string {
   if (record.status === "open") {
-    return t("browserSignIn.openCardHint") || "Username, email, and password";
+    return record.reason || t("browserSignIn.openCardHint") || "Username, email, and password";
   }
   const status =
     record.status === "saved"

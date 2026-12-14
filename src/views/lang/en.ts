@@ -4779,7 +4779,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "Sign in required",
+    cardTitle: "Secure credentials store",
     openCard: "Sign in",
     openCardHint: "Username, email, and password",
     saved: "Saved",
@@ -4793,6 +4793,7 @@ export default {
     saveForFuture: "Save for future use",
     submit: "Sign in",
     createAccount: "Create account",
+    updateCredentials: "Update credentials",
     signMyself: "I'll sign in myself",
     missingFields: "Enter a username or email, and a password.",
     missingFieldsRegister: "Enter an email and password.",

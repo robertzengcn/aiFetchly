@@ -4810,7 +4810,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "Anmeldung erforderlich",
+    cardTitle: "Sicherer Anmeldedatenspeicher",
     openCard: "Anmelden",
     openCardHint: "Benutzername, E-Mail und Passwort",
     saved: "Gespeichert",
@@ -4824,6 +4824,7 @@ export default {
     saveForFuture: "Für spätere Verwendung speichern",
     submit: "Anmelden",
     createAccount: "Konto erstellen",
+    updateCredentials: "Anmeldedaten aktualisieren",
     signMyself: "Ich melde mich selbst an",
     missingFields: "Bitte Benutzername oder E-Mail und ein Passwort eingeben.",
     missingFieldsRegister: "Bitte E-Mail und Passwort eingeben.",

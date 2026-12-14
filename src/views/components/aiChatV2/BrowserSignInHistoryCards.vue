@@ -69,7 +69,7 @@ function faceTitle(record: SignInRecord): string {
   if (record.mode === "register") {
     return t("browserSignIn.createAccountTitle") || "Create an account";
   }
-  return t("browserSignIn.cardTitle") || "Sign in required";
+  return t("browserSignIn.cardTitle") || "Secure credentials store";
 }
 
 function faceHint(record: SignInRecord): string {

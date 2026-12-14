@@ -398,6 +398,52 @@ describe("account creation card", () => {
     expect(result.reasonCode).toBe("user_cancelled");
   });
 
+  it("shows the Secure credentials store card with reason in update mode even when saved accounts exist", async (): Promise<void> => {
+    fakeAccounts.push({ id: 101, user: "bad@example.test" });
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const reg = getCredentialCardWaitRegistry();
+    const pickerReg = getAccountPickerWaitRegistry();
+    const pickerSeen: unknown[] = [];
+    pickerReg.setSink((req) => pickerSeen.push(req));
+    const reason =
+      "Email addresses are not valid usernames. Usernames can only contain letters, digits, dashes and underscores.";
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-update-cred",
+      intent: "update",
+      reason,
+    });
+    await vi.waitFor(() =>
+      expect(reg.listForConversation("conv-update-cred")).toHaveLength(1)
+    );
+    expect(pickerSeen).toHaveLength(0);
+    const pending = reg.listForConversation("conv-update-cred")[0]!;
+    expect(pending.mode).toBe("update");
+    expect(pending.reason).toBe(reason);
+    reg
+      .consume({ requestId: pending.requestId, conversationId: "conv-update-cred" })!
+      .resolve({
+        username: "valid_user_12",
+        email: "bad@example.test",
+        password: "sentinel-updated-pw",
+        save: true,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(savedCredentials.map((c) => c.username)).toContain("valid_user_12");
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      expect.objectContaining({
+        mode: "register",
+        username: "valid_user_12",
+        email: "bad@example.test",
+      })
+    );
+  });
+
   it("sends the card's companion email to the fill (R-REG-01)", async (): Promise<void> => {
     fillLoginFormMock.mockClear();
     savedCredentials.length = 0;

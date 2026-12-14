@@ -18,8 +18,10 @@ export const browserCredentialRequestEventSchema = lazySchema(() =>
   /** B01: creation time (epoch ms) — the renderer prunes expired cards. */
   createdAt: z.number().int().positive(),
   siteDomain: z.string().min(1).max(253),
-    mode: z.enum(["login", "register"]),
+    mode: z.enum(["login", "register", "update"]),
     prefillUsername: z.string().max(256).nullable(),
+    /** Optional non-secret note shown on the card (e.g. site username validation error). */
+    reason: z.string().max(400).nullable().optional(),
     /** A-FR-05/N03: a username-only saved account asks for the password. */
     passwordOnly: z.boolean(),
     taskLabel: z.string().nullable().optional(),

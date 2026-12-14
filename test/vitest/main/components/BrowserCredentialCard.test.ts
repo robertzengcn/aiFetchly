@@ -20,13 +20,14 @@ const i18n = createI18n({
   messages: {
     en: {
       browserSignIn: {
-        cardTitle: "Sign in required",
+        cardTitle: "Secure credentials store",
         disclosure: "The site domain is verified by the app.",
         username: "Username",
         password: "Password",
         saveForFuture: "Save for future use",
         submit: "Sign in",
         createAccount: "Create account",
+        updateCredentials: "Update credentials",
         createAccountTitle: "Create an account",
         email: "Email",
         popHint: "The assistant types the username and password into the browser.",
@@ -78,10 +79,31 @@ beforeEach(() => {
 });
 
 describe("BrowserCredentialCard (A-FR-05)", () => {
-  it("renders the main-process site domain and pre-filled username", () => {
+  it("renders the Secure credentials store title, site domain, and pre-filled username", () => {
     const wrapper = mountCard();
+    expect(wrapper.text()).toContain("Secure credentials store");
     expect(wrapper.text()).toContain("example.test");
     expect(wrapper.find('[data-testid="credential-username"]').exists()).toBe(true);
+  });
+
+  it("renders update mode with validation reason and Update credentials button", async () => {
+    const reason =
+      "Email addresses are not valid usernames. Usernames can only contain letters, digits, dashes and underscores.";
+    const wrapper = mountCard({ mode: "update", reason });
+    expect(wrapper.text()).toContain("Secure credentials store");
+    expect(wrapper.find('[data-testid="credential-reason"]').text()).toContain(reason);
+    expect(wrapper.find('[data-testid="credential-submit"]').text()).toContain("Update credentials");
+    await wrapper.find('[data-testid="credential-username"]').setValue("valid_user_99");
+    await wrapper.find('[data-testid="credential-password"]').setValue("new-secret-pw");
+    await wrapper.find('[data-testid="credential-submit"]').trigger("click");
+    await flushPromises();
+    expect(submitBrowserLoginCredential).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: "valid_user_99",
+        password: "new-secret-pw",
+        cancelled: false,
+      })
+    );
   });
 
   it("uses 'Create account' wording in register mode (A-FR-12)", () => {

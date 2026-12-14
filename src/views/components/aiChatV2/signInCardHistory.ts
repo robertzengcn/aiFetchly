@@ -5,8 +5,9 @@ export interface SignInRecord {
   requestId: string;
   conversationId: string;
   siteDomain: string;
-  mode: "login" | "register";
+  mode: "login" | "register" | "update";
   prefillUsername: string | null;
+  reason?: string | null;
   passwordOnly: boolean;
   status: "open" | "saved" | "self";
   /** Transcript message the finished card sits after. Null stays at the tail. */

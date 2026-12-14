@@ -7,6 +7,13 @@
       <p class="browser-credential-card__hint">
         {{ t('browserSignIn.popHint') || 'After you submit, the assistant types the username and password into the browser.' }}
       </p>
+      <p
+        v-if="props.reason"
+        class="browser-credential-card__reason text-warning text-caption"
+        data-testid="credential-reason"
+      >
+        {{ props.reason }}
+      </p>
       <v-text-field
         v-model="username"
         :label="t('browserSignIn.username') || 'Username'"
@@ -30,7 +37,7 @@
         density="compact"
         hide-details
         type="password"
-        :autocomplete="props.mode === 'register' ? 'new-password' : 'current-password'"
+        :autocomplete="props.mode === 'login' ? 'current-password' : 'new-password'"
         data-testid="credential-password"
       />
       <v-checkbox
@@ -50,7 +57,7 @@
         data-testid="credential-submit"
         @click="submit"
       >
-        {{ mode === 'register' ? (t('browserSignIn.createAccount') || 'Create account') : (t('browserSignIn.submit') || 'Sign in') }}
+        {{ submitLabel }}
       </v-btn>
       <v-btn size="small" variant="text" data-testid="credential-self" @click="signSelf">
         {{ t('browserSignIn.signMyself') || "I'll sign in myself" }}
@@ -72,8 +79,9 @@ const props = defineProps<{
   conversationId: string;
   /** Site domain from the MAIN process — never from the model. */
   siteDomain: string;
-  mode: "login" | "register";
+  mode: "login" | "register" | "update";
   prefillUsername?: string | null;
+  reason?: string | null;
   /** A-FR-05: a username-only saved account asks for the PASSWORD only. */
   passwordOnly?: boolean;
 }>();
@@ -90,9 +98,18 @@ const { t } = useI18n();
 const title = computed(() => {
   const heading =
     props.mode === "register"
-      ? t("browserSignIn.createAccountTitle")
-      : t("browserSignIn.cardTitle");
+      ? t("browserSignIn.createAccountTitle") || "Create an account"
+      : t("browserSignIn.cardTitle") || "Secure credentials store";
   return `${heading} — ${props.siteDomain}`;
+});
+const submitLabel = computed((): string => {
+  if (props.mode === "register") {
+    return t("browserSignIn.createAccount") || "Create account";
+  }
+  if (props.mode === "update") {
+    return t("browserSignIn.updateCredentials") || "Update credentials";
+  }
+  return t("browserSignIn.submit") || "Sign in";
 });
 const hintedUsername = props.prefillUsername ?? "";
 const username = ref(hintedUsername);

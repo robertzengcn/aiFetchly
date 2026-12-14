@@ -4530,7 +4530,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "需要登录",
+    cardTitle: "安全凭据存储",
     openCard: "登录",
     openCardHint: "用户名、邮箱和密码",
     saved: "已保存",
@@ -4544,6 +4544,7 @@ export default {
     saveForFuture: "保存以供将来使用",
     submit: "登录",
     createAccount: "创建账户",
+    updateCredentials: "更新凭据",
     signMyself: "我自己登录",
     missingFields: "请填写用户名或邮箱，以及密码。",
     missingFieldsRegister: "请输入邮箱和密码。",

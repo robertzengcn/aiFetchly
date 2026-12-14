@@ -40,9 +40,9 @@ export interface BrowserSignInInput {
   readonly jobId?: string;
   /** T16: Stop while the card is open resolves the wait as cancelled. */
   readonly signal?: AbortSignal;
-  readonly intent: "login" | "register";
+  readonly intent: "login" | "register" | "update";
   readonly accountId?: number;
-  readonly usernameHint?: string;
+  readonly usernameHint?: string; readonly reason?: string;
 }
 
 /**
@@ -115,8 +115,8 @@ export interface PendingCredentialRequest {
   readonly sessionId: string;
   readonly siteId: number | null;
   readonly siteDomain: string;
-  readonly mode: "login" | "register";
-  readonly prefillUsername: string | null;
+  readonly mode: "login" | "register" | "update";
+  readonly prefillUsername: string | null; readonly reason?: string | null;
   /**
    * A-FR-05/N03: TRUE for a saved username-only account — the card asks
    * for the PASSWORD only (the username is fixed by the account).
@@ -187,8 +187,8 @@ class CredentialCardWaitRegistry {
     readonly sessionId: string;
     readonly siteId: number | null;
     readonly siteDomain: string;
-    readonly mode: "login" | "register";
-    readonly prefillUsername: string | null;
+    readonly mode: "login" | "register" | "update";
+    readonly prefillUsername: string | null; readonly reason?: string | null;
     readonly passwordOnly?: boolean;
   }): {
     readonly request: PendingCredentialRequest;
@@ -213,7 +213,7 @@ class CredentialCardWaitRegistry {
       siteId: input.siteId,
       siteDomain: input.siteDomain,
       mode: input.mode,
-      prefillUsername: input.prefillUsername,
+      prefillUsername: input.prefillUsername, reason: input.reason ?? null,
       passwordOnly: input.passwordOnly ?? false,
       resolve,
       createdAt: Date.now(),
@@ -783,7 +783,7 @@ export class BrowserCredentialLoginService {
     }
     const siteModule = getDefaultBrowserSiteModule();
     let site: SiteMatch | null = await siteModule.matchByUrl(origin);
-    if (!site && input.intent === "register") {
+    if (!site && (input.intent === "register" || input.intent === "update")) {
       const created = await this.upsertRegistrationSite(siteModule, input, origin);
       if ("result" in created) return created;
       site = created.site;
@@ -791,7 +791,7 @@ export class BrowserCredentialLoginService {
     if (!site) {
       return { result: { status: "failed", reasonCode: "origin_mismatch" } };
     }
-    if (input.intent === "register") {
+    if (input.intent === "register" || input.intent === "update") {
       return { result: await this.createAccountWithCard(input, site) };
     }
     return { site };
@@ -824,7 +824,7 @@ export class BrowserCredentialLoginService {
     credential: { readonly accountId: number | null },
     input: BrowserSignInInput
   ): credential is { readonly accountId: number } {
-    return credential.accountId !== null && input.intent !== "register";
+    return credential.accountId !== null && input.intent === "login";
   }
 
   private async resumeHandoffBeforeFill(sessionId: string): Promise<void> {
@@ -860,8 +860,8 @@ export class BrowserCredentialLoginService {
       sessionId: input.sessionId,
       siteId: site.siteId,
       siteDomain: site.registrableDomain,
-      mode: "register",
-      prefillUsername: input.usernameHint ?? null,
+      mode: input.intent === "update" ? "update" : "register",
+      prefillUsername: input.usernameHint ?? null, reason: input.reason ?? null,
     });
     void request;
     beginCardUserWait(input, "credential_card");
@@ -1419,7 +1419,7 @@ export class BrowserCredentialLoginService {
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
       await this.resumeHandoffBeforeFill(input.sessionId);
       const result = await browserModule.fillLoginForm(input.sessionId, {
-        mode: input.intent,
+        mode: fillModeOf(input.intent),
         allowedDomainSuffixes: [...site.allowedDomainSuffixes],
         recipe,
         username: credential.username,
@@ -1708,4 +1708,8 @@ async function hasSavedAccountsForOrigin(origin: string): Promise<boolean> {
     })
     .catch(() => []);
   return accounts.length > 0;
+}
+
+function fillModeOf(intent: BrowserSignInInput["intent"]): "login" | "register" {
+  return intent === "login" ? "login" : "register";
 }

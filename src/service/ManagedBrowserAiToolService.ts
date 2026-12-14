@@ -2441,6 +2441,18 @@ export class ManagedBrowserAiToolService {
         );
       }
     }
+    if (parsed.data.reason !== undefined) {
+      const { rejectSecretShaped } = await import(
+        "@/entityTypes/skillInstallationTypes"
+      );
+      if (rejectSecretShaped(parsed.data.reason, ["reason"]).length > 0) {
+        throw new ManagedBrowserAiToolError(
+          "invalid_tool_arguments",
+          undefined,
+          "reason_rejected"
+        );
+      }
+    }
     const result = await getDefaultBrowserCredentialLoginService().signIn({
       sessionId: parsed.data.session_id,
       conversationId: context.conversationId,
@@ -2464,6 +2476,9 @@ export class ManagedBrowserAiToolService {
         : {}),
       ...(parsed.data.username_hint !== undefined
         ? { usernameHint: parsed.data.username_hint }
+        : {}),
+      ...(parsed.data.reason !== undefined
+        ? { reason: parsed.data.reason }
         : {}),
     });
     // A-FR-04: the username MAY appear in the result; the password never

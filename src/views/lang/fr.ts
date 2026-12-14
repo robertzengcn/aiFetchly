@@ -4787,7 +4787,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "Connexion requise",
+    cardTitle: "Stockage sécurisé des identifiants",
     openCard: "Se connecter",
     openCardHint: "Nom d'utilisateur, e-mail et mot de passe",
     saved: "Enregistré",
@@ -4801,6 +4801,7 @@ export default {
     saveForFuture: "Enregistrer pour plus tard",
     submit: "Se connecter",
     createAccount: "Créer un compte",
+    updateCredentials: "Mettre à jour les identifiants",
     signMyself: "Je vais me connecter moi-même",
     missingFields: "Saisissez un nom d'utilisateur ou un e-mail, et un mot de passe.",
     missingFieldsRegister: "Saisissez un e-mail et un mot de passe.",

@@ -4801,7 +4801,7 @@ export default {
     },
   },
   browserSignIn: {
-    cardTitle: "Inicio de sesión necesario",
+    cardTitle: "Almacén seguro de credenciales",
     openCard: "Iniciar sesión",
     openCardHint: "Usuario, correo y contraseña",
     saved: "Guardado",
@@ -4815,6 +4815,7 @@ export default {
     saveForFuture: "Guardar para uso futuro",
     submit: "Iniciar sesión",
     createAccount: "Crear cuenta",
+    updateCredentials: "Actualizar credenciales",
     signMyself: "Iniciaré sesión yo mismo",
     missingFields: "Introduce un usuario o un correo, y una contraseña.",
     missingFieldsRegister: "Introduce un correo y una contraseña.",
