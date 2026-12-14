@@ -1333,7 +1333,7 @@ describe("AiChatWorkspaceTranscript scroll-to-bottom button", () => {
     ).toBe(false);
   });
 
-  it("appears when streamed content grows below the viewport without a scroll event", async () => {
+  it("auto-scrolls to the bottom when a new message arrives while pinned to the bottom", async () => {
     const first = msg(MessageType.MESSAGE, {}, "assistant", "short");
     const wrapper = mountTranscript([first]);
     await flushPromises();
@@ -1344,8 +1344,9 @@ describe("AiChatWorkspaceTranscript scroll-to-bottom button", () => {
       wrapper.find('[data-testid="scroll-to-bottom"]').exists()
     ).toBe(false);
 
-    // Content growth (scrollHeight 100 → 1000) fires no scroll event; the
-    // messages watcher must re-evaluate the affordance after the DOM settles.
+    // Content grows as a new message arrives; because the user is pinned to
+    // the bottom, the transcript auto-scrolls to the new bottom and keeps the
+    // scroll-to-bottom button hidden.
     Object.defineProperty(scroller, "scrollHeight", {
       get: () => 1000,
       configurable: true,
@@ -1363,9 +1364,68 @@ describe("AiChatWorkspaceTranscript scroll-to-bottom button", () => {
     });
     await flushPromises();
 
+    expect(scroller.scrollTop).toBe(1000);
+    expect(
+      wrapper.find('[data-testid="scroll-to-bottom"]').exists()
+    ).toBe(false);
+  });
+
+  it("stays at the user's scroll position and keeps the button visible when a new assistant message arrives while scrolled up", async () => {
+    const first = msg(MessageType.MESSAGE, {}, "assistant", "short");
+    const wrapper = mountTranscript([first]);
+    await flushPromises();
+
+    const scroller = transcriptRootEl(wrapper);
+    stubScrollGeometry(scroller, 1000);
+    scroller.scrollTop = 300;
+    scroller.dispatchEvent(new Event("scroll"));
+    await flushPromises();
     expect(
       wrapper.find('[data-testid="scroll-to-bottom"]').exists()
     ).toBe(true);
+
+    Object.defineProperty(scroller, "scrollHeight", {
+      get: () => 1400,
+      configurable: true,
+    });
+    await wrapper.setProps({
+      messages: [
+        first,
+        msg(MessageType.MESSAGE, {}, "assistant", "more output arriving"),
+      ],
+    });
+    await flushPromises();
+
+    expect(scroller.scrollTop).toBe(300);
+    expect(
+      wrapper.find('[data-testid="scroll-to-bottom"]').exists()
+    ).toBe(true);
+  });
+
+  it("re-pins and scrolls to the bottom when a new user message arrives even if scrolled up", async () => {
+    const first = msg(MessageType.MESSAGE, {}, "assistant", "older reply");
+    const wrapper = mountTranscript([first]);
+    await flushPromises();
+
+    const scroller = transcriptRootEl(wrapper);
+    stubScrollGeometry(scroller, 1000);
+    scroller.scrollTop = 200;
+    scroller.dispatchEvent(new Event("scroll"));
+    await flushPromises();
+
+    Object.defineProperty(scroller, "scrollHeight", {
+      get: () => 1200,
+      configurable: true,
+    });
+    await wrapper.setProps({
+      messages: [first, msg(MessageType.MESSAGE, {}, "user", "follow-up")],
+    });
+    await flushPromises();
+
+    expect(scroller.scrollTop).toBe(1200);
+    expect(
+      wrapper.find('[data-testid="scroll-to-bottom"]').exists()
+    ).toBe(false);
   });
 
   it("auto-scrolls to the bottom when an approval card appears so the user sees it", async () => {

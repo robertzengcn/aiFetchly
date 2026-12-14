@@ -226,7 +226,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   ChatV2GeneratedImageReference,
@@ -826,6 +826,8 @@ function assistantBubbleShowsNotice(
 }
 
 const scroller = ref<HTMLDivElement | null>(null);
+let pinnedToBottom = true;
+let scrollRafId: number | null = null;
 const showScrollButton = ref(false);
 
 /** True when the scroller viewport sits within a few px of the bottom. */
@@ -835,23 +837,70 @@ function isNearBottom(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
 
-function onScroll(): void {
-  showScrollButton.value = !isNearBottom();
-}
-
-/** Jump to the latest row and re-hide the affordance (shared implementation). */
-async function jumpToBottom(): Promise<void> {
-  await nextTick();
+function applyScrollToBottom(): void {
   const el = scroller.value;
-  if (!el) return;
+  if (!el || !pinnedToBottom) return;
   el.scrollTop = el.scrollHeight;
   showScrollButton.value = false;
 }
 
-/** Button click: jump to the latest row and re-hide the affordance. */
+function onScroll(): void {
+  const atBottom = isNearBottom();
+  pinnedToBottom = atBottom;
+  showScrollButton.value = !atBottom;
+}
+
+/** Jump to the latest row and re-pin auto-scroll (shared implementation). */
+async function jumpToBottom(): Promise<void> {
+  pinnedToBottom = true;
+  await nextTick();
+  applyScrollToBottom();
+}
+
+/** Auto-scroll to the bottom when pinned; otherwise keep the button in sync. */
+async function scrollToBottomIfPinned(): Promise<void> {
+  await nextTick();
+  if (pinnedToBottom) {
+    applyScrollToBottom();
+  } else {
+    showScrollButton.value = !isNearBottom();
+  }
+}
+
+/** rAF-coalesced auto-scroll for high-frequency streamed token updates. */
+async function scheduleScrollToBottomIfPinned(): Promise<void> {
+  if (!pinnedToBottom) {
+    await nextTick();
+    showScrollButton.value = !isNearBottom();
+    return;
+  }
+  if (scrollRafId !== null) return;
+  await nextTick();
+  if (!pinnedToBottom) {
+    showScrollButton.value = !isNearBottom();
+    return;
+  }
+  if (typeof requestAnimationFrame === "function") {
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      applyScrollToBottom();
+    });
+  } else {
+    applyScrollToBottom();
+  }
+}
+
+/** Button click: jump to the latest row and re-pin auto-scroll. */
 async function onScrollButtonClick(): Promise<void> {
   await jumpToBottom();
 }
+
+onBeforeUnmount(() => {
+  if (scrollRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(scrollRafId);
+    scrollRafId = null;
+  }
+});
 
 // Permission (skill-approval) card visibility (FR-047, design §15.5): the
 // approval card parks a gated tool mid-execution and waits on the user's
@@ -886,18 +935,45 @@ watch(
   { immediate: true }
 );
 
-// Content growth (new rows, streamed tokens) changes scrollHeight without
-// firing a scroll event — re-evaluate the button after the DOM settles.
+// Auto-scroll to bottom on conversation switch, new messages, and streamed
+// content growth while pinned to the bottom. Sending a new user message
+// always re-pins and scrolls to the bottom.
+watch(transcriptConversationId, () => {
+  void jumpToBottom();
+});
+
+watch(
+  () => props.messages.length,
+  (nextLen, prevLen) => {
+    const last = props.messages[props.messages.length - 1];
+    if (nextLen > (prevLen ?? 0) && last?.role === "user") {
+      void jumpToBottom();
+      return;
+    }
+    void scrollToBottomIfPinned();
+  }
+);
+
+watch(
+  () => isWorking.value,
+  () => {
+    void scrollToBottomIfPinned();
+  }
+);
+
 watch(
   () => {
     const last = props.messages[props.messages.length - 1];
-    return `${props.messages.length}:${last ? last.content.length : 0}:${isWorking.value ? 1 : 0}`;
+    return last ? `${last.id}:${last.content.length}` : "";
   },
   () => {
-    void nextTick().then(onScroll);
+    void scheduleScrollToBottomIfPinned();
   }
 );
-onMounted(onScroll);
+
+onMounted(() => {
+  void jumpToBottom();
+});
 </script>
 
 <style scoped>
