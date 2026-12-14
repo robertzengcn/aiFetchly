@@ -1,8 +1,8 @@
 <template>
   <!--
     Authenticated account zone (shell footer): avatar + email activator with a
-    popover menu carrying the plan label, Upgrade (free plans only), System
-    setting, and Login out — the same entries the legacy drawer offered.
+    popover menu carrying the clickable plan label (opens official website),
+    Upgrade (free plans only), System setting, and Login out.
   -->
   <div class="account-menu">
     <v-menu location="top">
@@ -27,7 +27,9 @@
           v-if="accountPlanLabel"
           :title="accountPlanLabel"
           :prepend-icon="accountPlanIcon"
+          class="account-menu__plan"
           data-testid="account-plan"
+          @click="openOfficialWebsite"
         />
         <v-list-item
           v-if="showUpgradePlan"
@@ -58,6 +60,7 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { GetloginUserInfo, Signout } from "@/views/api/users";
+import { openWebsite } from "@/views/api/app";
 import { getIpcTransport } from "@/views/utils/ipcTransport";
 import { USER_OPEN_PRICING_PLAN } from "@/config/channellist";
 import { useEntitlement } from "@/views/utils/subscriptionEntitlement";
@@ -148,6 +151,14 @@ async function openPricingPlan(): Promise<void> {
   }
 }
 
+async function openOfficialWebsite(): Promise<void> {
+  try {
+    await openWebsite();
+  } catch (error: unknown) {
+    console.error("Failed to open official website:", error);
+  }
+}
+
 onMounted(async () => {
   try {
     const res = await GetloginUserInfo();
@@ -196,5 +207,8 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.account-menu__plan {
+  cursor: pointer;
 }
 </style>

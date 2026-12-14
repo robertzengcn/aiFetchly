@@ -76,6 +76,7 @@ prepend-icon="mdi-chat-processing-outline" class="mx-1"
                             :title="accountPlanLabel"
                             :prepend-icon="accountPlanIcon"
                             class="plan_menu_item"
+                            @click="openOfficialWebsite"
                         />
                         <v-list-item
                             v-if="showUpgradePlan"
@@ -229,7 +230,7 @@ import { getAIArtifact } from '@/views/api/aiArtifacts';
 import type { AIArtifactRecord } from '@/entityTypes/aiArtifactTypes';
 import {GetloginUserInfo} from '@/views/api/users'
 import type { UserPlanType } from '@/entityTypes/userType'
-import { getAppName } from '@/views/api/app'
+import { getAppName, openWebsite } from '@/views/api/app'
 import { packageAppName } from '@/config/appPackage'
 import { getLanguagePreference } from '@/views/api/language'
 import { initializeSavedFontScale } from '@/views/utils/initializeFontScale'
@@ -430,6 +431,14 @@ const openPricingPlan = async (): Promise<void> => {
     const res = await getIpcTransport().invoke(USER_OPEN_PRICING_PLAN)
     if (!res || !res.status) {
         showErrorMessage(t('layout.pricing_url_missing') || 'Pricing page URL is not configured')
+    }
+}
+const openOfficialWebsite = async (): Promise<void> => {
+    try {
+        await openWebsite()
+    } catch (error: unknown) {
+        console.error('Failed to open official website:', error)
+        showErrorMessage(t('about.open_website_failed') || 'Could not open the website. Try again later.')
     }
 }
 
