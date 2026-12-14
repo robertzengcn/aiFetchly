@@ -25,6 +25,8 @@ const REF_REVISION_ACTION_TYPES = new Set([
   "clear",
 ]);
 
+const DEFAULT_WAIT_FOR_TIMEOUT_MS = 10_000;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -46,6 +48,27 @@ function promoteAliasField(
   return cloned;
 }
 
+function stripValidPositiveIntFields(
+  source: Record<string, unknown>,
+  keys: readonly string[]
+): Record<string, unknown> {
+  let cloned: Record<string, unknown> | null = null;
+  for (const key of keys) {
+    if (!(key in source)) {
+      continue;
+    }
+    const val = source[key];
+    if (
+      val === undefined ||
+      (typeof val === "number" && Number.isInteger(val) && val > 0)
+    ) {
+      cloned ??= { ...source };
+      delete cloned[key];
+    }
+  }
+  return cloned ?? source;
+}
+
 function normalizeActionChildren(
   items: unknown,
   defaultPageRevision: number | undefined,
@@ -59,13 +82,30 @@ function normalizeActionChildren(
   );
 }
 
-function normalizeRefActionRevision(
+function normalizeRefAction(
   rawAction: Record<string, unknown>,
+  actionType: string,
   defaultPageRevision: number | undefined
 ): Record<string, unknown> {
-  const next = promoteAliasField(rawAction, "pageRevision", "page_revision");
+  let next = promoteAliasField(rawAction, "pageRevision", "page_revision");
   if (next.pageRevision === undefined && defaultPageRevision !== undefined) {
-    return { ...next, pageRevision: defaultPageRevision };
+    next = { ...next, pageRevision: defaultPageRevision };
+  }
+  if (actionType === "select") {
+    next = promoteAliasField(next, "expected_values", "expectedValues");
+  }
+  return next;
+}
+
+function normalizeWaitForAction(
+  rawAction: Record<string, unknown>
+): Record<string, unknown> {
+  let next = stripValidPositiveIntFields(
+    promoteAliasField(rawAction, "timeoutMs", "timeout_ms"),
+    ["pageRevision", "page_revision"]
+  );
+  if (next.timeoutMs === undefined) {
+    next = { ...next, timeoutMs: DEFAULT_WAIT_FOR_TIMEOUT_MS };
   }
   return next;
 }
@@ -75,21 +115,25 @@ function normalizeIfAction(
   defaultPageRevision: number | undefined,
   depth: number
 ): Record<string, unknown> {
+  const cleaned = stripValidPositiveIntFields(rawAction, [
+    "pageRevision",
+    "page_revision",
+  ]);
   const nextThen = normalizeActionChildren(
-    rawAction.then,
+    cleaned.then,
     defaultPageRevision,
     depth
   );
   const nextElse = normalizeActionChildren(
-    rawAction.else,
+    cleaned.else,
     defaultPageRevision,
     depth
   );
   if (nextThen === undefined && nextElse === undefined) {
-    return rawAction;
+    return cleaned;
   }
   return {
-    ...rawAction,
+    ...cleaned,
     ...(nextThen !== undefined ? { then: nextThen } : {}),
     ...(nextElse !== undefined ? { else: nextElse } : {}),
   };
@@ -100,19 +144,23 @@ function normalizeRepeatAction(
   defaultPageRevision: number | undefined,
   depth: number
 ): Record<string, unknown> {
-  const next = promoteAliasField(rawAction, "maxIterations", "max_iterations");
+  const cleaned = stripValidPositiveIntFields(
+    promoteAliasField(rawAction, "maxIterations", "max_iterations"),
+    ["pageRevision", "page_revision"]
+  );
   const nextBody = normalizeActionChildren(
-    rawAction.body,
+    cleaned.body,
     defaultPageRevision,
     depth
   );
-  return nextBody !== undefined ? { ...next, body: nextBody } : next;
+  return nextBody !== undefined ? { ...cleaned, body: nextBody } : cleaned;
 }
 
 /**
- * Hydrate omitted per-action `pageRevision` from top-level `page_revision`
- * (and normalize common snake_case timing/revision keys) before validating
- * against the strict worker `browserActionProgramSchema`.
+ * Hydrate omitted per-action `pageRevision` from top-level `page_revision`,
+ * wrap top-level `actions` into `program` when `program` is omitted, and
+ * normalize common camelCase/snake_case keys before validating against the
+ * strict worker `browserActionProgramSchema`.
  */
 function normalizeBrowserActionNode(
   rawAction: unknown,
@@ -127,10 +175,10 @@ function normalizeBrowserActionNode(
     typeof actionType === "string" &&
     REF_REVISION_ACTION_TYPES.has(actionType)
   ) {
-    return normalizeRefActionRevision(rawAction, defaultPageRevision);
+    return normalizeRefAction(rawAction, actionType, defaultPageRevision);
   }
   if (actionType === "wait_for") {
-    return promoteAliasField(rawAction, "timeoutMs", "timeout_ms");
+    return normalizeWaitForAction(rawAction);
   }
   if (actionType === "if") {
     return normalizeIfAction(rawAction, defaultPageRevision, depth);
@@ -145,7 +193,8 @@ function normalizeBrowserRunActionsInput(raw: unknown): unknown {
   if (!isPlainRecord(raw)) {
     return raw;
   }
-  const topRevision = raw.page_revision;
+  let next = promoteAliasField(raw, "page_revision", "pageRevision");
+  const topRevision = next.page_revision;
   const defaultPageRevision =
     typeof topRevision === "number" &&
     Number.isInteger(topRevision) &&
@@ -153,15 +202,29 @@ function normalizeBrowserRunActionsInput(raw: unknown): unknown {
       ? topRevision
       : undefined;
 
-  if (!isPlainRecord(raw.program) || !Array.isArray(raw.program.actions)) {
-    return raw;
+  if (next.program === undefined && "actions" in next) {
+    const cloned = { ...next };
+    const programObj: Record<string, unknown> = { actions: cloned.actions };
+    delete cloned.actions;
+    if ("intent" in cloned) {
+      if (cloned.intent !== undefined) {
+        programObj.intent = cloned.intent;
+      }
+      delete cloned.intent;
+    }
+    cloned.program = programObj;
+    next = cloned;
+  }
+
+  if (!isPlainRecord(next.program) || !Array.isArray(next.program.actions)) {
+    return next;
   }
 
   return {
-    ...raw,
+    ...next,
     program: {
-      ...raw.program,
-      actions: raw.program.actions.map((action) =>
+      ...next.program,
+      actions: next.program.actions.map((action) =>
         normalizeBrowserActionNode(action, defaultPageRevision, 0)
       ),
     },
@@ -232,11 +295,20 @@ export const browserRunActionsToolSchema = lazySchema(
   (): z.ZodType<BrowserRunActionsToolInput, unknown> =>
     z.preprocess(
       normalizeBrowserRunActionsInput,
-      z.strictObject({
-        session_id: sessionIdSchema,
-        page_revision: z.number().int().positive(),
-        program: browserActionProgramSchema,
-      })
+      z
+        .strictObject({
+          session_id: sessionIdSchema,
+          page_revision: z.number().int().positive(),
+          program: browserActionProgramSchema,
+          intent: z.string().max(300).optional(),
+        })
+        .transform(({ intent, program, ...rest }) => ({
+          ...rest,
+          program:
+            program.intent === undefined && intent !== undefined
+              ? { ...program, intent }
+              : program,
+        }))
     )
 );
 

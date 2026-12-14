@@ -589,6 +589,61 @@ describe("risk routing", () => {
       intent: "probe whether action execution layer works at all",
     });
   });
+
+  it("runActions accepts top-level intent and forwards it on program", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        observationId: "obs-click-1",
+        pageRevision: 7,
+        url: "https://example.test/",
+        origin: "https://example.test",
+        title: "Home",
+        state: "ready",
+        elements: [
+          { ref: "e_znzgkk", role: "link", name: "Start your blog, free" },
+        ],
+        visibleText: "Start your blog, free",
+        notices: [],
+        truncated: false,
+      })
+    );
+    const service = makeService({ module });
+    const intent =
+      'Verify whether direct page actions execute after the bug fix — click the "Start your blog, free" link';
+    const result = await service.runActions(
+      {
+        intent,
+        page_revision: 7,
+        program: {
+          actions: [
+            { type: "click", ref: "e_znzgkk" },
+            { type: "wait_for", condition: "navigation", timeoutMs: 15000 },
+          ],
+        },
+        session_id: SESSION_ID,
+      },
+      { ...CTX, skipPermissionCheck: true }
+    );
+    expect(result.effect).toBe("known");
+    expect(module.runActions).toHaveBeenCalledWith(SESSION_ID, {
+      actions: [
+        {
+          type: "click",
+          ref: "e_znzgkk",
+          pageRevision: 7,
+          expectedRole: "link",
+          expectedName: "Start your blog, free",
+        },
+        {
+          type: "wait_for",
+          condition: "navigation",
+          timeoutMs: 15000,
+        },
+      ],
+      intent,
+    });
+  });
 });
 
 describe("sanitized results", () => {

@@ -5340,6 +5340,14 @@ function managedBrowserToolWrapper(
     });
 }
 
+function countBrowserProgramActions(args: Record<string, unknown> | undefined): number {
+  const program = args?.program as { actions?: unknown[] } | undefined;
+  if (Array.isArray(program?.actions)) {
+    return program.actions.length;
+  }
+  return Array.isArray(args?.actions) ? args.actions.length : 0;
+}
+
 function managedBrowserToolEntries(): SkillDefinition[] {
   const wrap = managedBrowserToolWrapper;
   return [
@@ -5508,6 +5516,11 @@ function managedBrowserToolEntries(): SkillDefinition[] {
             description:
               "Page revision from the observation that produced the refs. Applied automatically to ref actions unless overridden per action.",
           },
+          intent: {
+            type: "string",
+            description:
+              "Optional short human-readable intent for audit (max 300 chars). May also be passed inside program.intent.",
+          },
           program: {
             type: "object",
             description:
@@ -5519,7 +5532,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
               "select {type:'select', ref, values:[...], expected_values?:[...], pageRevision?}; " +
               "press_key {type:'press_key', key}; " +
               "scroll {type:'scroll', direction:'up'|'down'|'left'|'right', amount}; " +
-              "wait_for {type:'wait_for', condition:'element'|'navigation'|'url'|'text'|'networkidle', timeoutMs, ref?, url?, text?}; " +
+              "wait_for {type:'wait_for', condition:'element'|'navigation'|'url'|'text'|'networkidle', timeoutMs?, ref?, url?, text?}; " +
               "extract {type:'extract', refs:[...]}; " +
               "go_back/go_forward/reload/screenshot/stop {type}; " +
               "request_handoff {type:'request_handoff', reason?}; " +
@@ -5609,7 +5622,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
                     },
                     timeoutMs: {
                       type: "number",
-                      description: "Wait timeout in ms (100-240000) for `wait_for`.",
+                      description: "Wait timeout in ms (100-240000, default 10000) for `wait_for`.",
                     },
                     refs: {
                       type: "array",
@@ -5658,20 +5671,9 @@ function managedBrowserToolEntries(): SkillDefinition[] {
       permissionCategory: "automation",
       source: "built-in",
       timeoutClass: "browser",
-      resolveTimeoutClass: (args) => {
-        const program = args?.program as { actions?: unknown[] } | undefined;
-        const count = Array.isArray(program?.actions)
-          ? program.actions.length
-          : 0;
-        return count >= 8 ? "async" : "browser";
-      },
-      resolveAsync: (args) => {
-        const program = args?.program as { actions?: unknown[] } | undefined;
-        const count = Array.isArray(program?.actions)
-          ? program.actions.length
-          : 0;
-        return count >= 8;
-      },
+      resolveTimeoutClass: (args) =>
+        countBrowserProgramActions(args) >= 8 ? "async" : "browser",
+      resolveAsync: (args) => countBrowserProgramActions(args) >= 8,
       execute: async (args, context) =>
         wrap(
           (a, c) => getDefaultManagedBrowserAiToolService().runActions(a, c),

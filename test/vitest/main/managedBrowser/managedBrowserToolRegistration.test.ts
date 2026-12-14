@@ -81,6 +81,8 @@ describe("managed-browser tool registration", () => {
     expect(tool?.resolveTimeoutClass?.({ program: actions(8) })).toBe("async");
     expect(tool?.resolveAsync?.({ program: actions(8) })).toBe(true);
     expect(tool?.resolveAsync?.({ program: actions(3) })).toBe(false);
+    expect(tool?.resolveTimeoutClass?.(actions(8))).toBe("async");
+    expect(tool?.resolveAsync?.(actions(8))).toBe(true);
   });
 
   it("executors surface the safe ai_disabled code when AI is off", async () => {
@@ -114,6 +116,7 @@ it("advertises browser_run_actions program action schema and pageRevision fallba
     required?: string[];
     properties?: {
       page_revision?: { description?: string };
+      intent?: { type?: string; description?: string };
       program?: {
         description?: string;
         required?: string[];
@@ -131,6 +134,7 @@ it("advertises browser_run_actions program action schema and pageRevision fallba
     };
   };
   expect(params.required).toEqual(["session_id", "page_revision", "program"]);
+  expect(params.properties?.intent?.type).toBe("string");
   const program = params.properties?.program;
   expect(program?.required).toEqual(["actions"]);
   const actionProps = program?.properties?.actions?.items?.properties;

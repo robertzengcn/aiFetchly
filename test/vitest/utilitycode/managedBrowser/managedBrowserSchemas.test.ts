@@ -609,5 +609,130 @@ describe("AI tool schemas", () => {
       },
     });
     expect(unknownKey.success).toBe(false);
+
+    const unknownTopKey = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_7f2abc123def",
+      page_revision: 5,
+      extra_field: "bad",
+      program: {
+        actions: [{ type: "click", ref: "e_abc123" }],
+      },
+    });
+    expect(unknownTopKey.success).toBe(false);
+  });
+
+  it("accepts top-level intent and folds it into program.intent", () => {
+    const parsed = browserRunActionsToolSchema().safeParse({
+      intent:
+        'Verify whether direct page actions execute after the bug fix — click the "Start your blog, free" link',
+      page_revision: 7,
+      program: {
+        actions: [
+          { type: "click", ref: "e_znzgkk" },
+          { type: "wait_for", condition: "navigation", timeoutMs: 15000 },
+        ],
+      },
+      session_id: "mb_9ea1de25a3454c8a",
+    });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect("intent" in parsed.data).toBe(false);
+    expect(parsed.data.program.intent).toBe(
+      'Verify whether direct page actions execute after the bug fix — click the "Start your blog, free" link'
+    );
+    expect(parsed.data.program.actions[0]).toMatchObject({
+      type: "click",
+      ref: "e_znzgkk",
+      pageRevision: 7,
+    });
+    expect(parsed.data.program.actions[1]).toEqual({
+      type: "wait_for",
+      condition: "navigation",
+      timeoutMs: 15000,
+    });
+  });
+
+  it("normalizes top-level actions/pageRevision, select expectedValues, wait_for defaults, and enforces strict bounds", () => {
+    const wrapped = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_9ea1de25a3454c8a",
+      pageRevision: 7,
+      intent: "submit choice and wait",
+      actions: [
+        { type: "select", ref: "e_sel1", values: ["o_0"], expectedValues: ["en"] },
+        { type: "wait_for", condition: "element", ref: "e_done", pageRevision: 7 },
+      ],
+    });
+    expect(wrapped.success).toBe(true);
+    if (wrapped.success) {
+      expect(wrapped.data.page_revision).toBe(7);
+      expect(wrapped.data.program.intent).toBe("submit choice and wait");
+      expect(wrapped.data.program.actions[0]).toMatchObject({
+        type: "select",
+        ref: "e_sel1",
+        pageRevision: 7,
+        values: ["o_0"],
+        expected_values: ["en"],
+      });
+      expect(wrapped.data.program.actions[1]).toEqual({
+        type: "wait_for",
+        condition: "element",
+        ref: "e_done",
+        timeoutMs: 10_000,
+      });
+    }
+
+    // Explicit program.intent takes precedence over top-level intent
+    const bothIntents = browserRunActionsToolSchema().safeParse({
+      session_id: "mb_9ea1de25a3454c8a",
+      page_revision: 7,
+      intent: "outer intent",
+      program: {
+        intent: "inner intent",
+        actions: [{ type: "scroll", direction: "down", amount: 100 }],
+      },
+    });
+    expect(bothIntents.success).toBe(true);
+    if (bothIntents.success) {
+      expect(bothIntents.data.program.intent).toBe("inner intent");
+    }
+
+    // Oversized or non-string top-level intent still fails
+    expect(
+      browserRunActionsToolSchema().safeParse({
+        session_id: "mb_9ea1de25a3454c8a",
+        page_revision: 7,
+        intent: "x".repeat(301),
+        program: { actions: [{ type: "scroll", direction: "down", amount: 100 }] },
+      }).success
+    ).toBe(false);
+    expect(
+      browserRunActionsToolSchema().safeParse({
+        session_id: "mb_9ea1de25a3454c8a",
+        page_revision: 7,
+        intent: 42,
+        program: { actions: [{ type: "scroll", direction: "down", amount: 100 }] },
+      }).success
+    ).toBe(false);
+
+    // Passing both top-level actions and program fails strict validation
+    expect(
+      browserRunActionsToolSchema().safeParse({
+        session_id: "mb_9ea1de25a3454c8a",
+        page_revision: 7,
+        actions: [{ type: "scroll", direction: "down", amount: 100 }],
+        program: { actions: [{ type: "scroll", direction: "up", amount: 100 }] },
+      }).success
+    ).toBe(false);
+
+    // Invalid wait_for timeoutMs still fails
+    expect(
+      browserRunActionsToolSchema().safeParse({
+        session_id: "mb_9ea1de25a3454c8a",
+        page_revision: 7,
+        program: {
+          actions: [{ type: "wait_for", condition: "navigation", timeoutMs: 0 }],
+        },
+      }).success
+    ).toBe(false);
   });
 });
