@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BrowserDecisionClient } from "@/entityTypes/browserDecisionTypes";
 import { BrowserTaskRunner } from "@/service/browserDecision/BrowserTaskRunner";
 import type {
   RunnerAction,
@@ -3964,5 +3965,55 @@ describe("signInIntentForGoal", () => {
     expect(signInIntentForGoal("sign up on dev.to")).toBe("register");
     expect(signInIntentForGoal("log in and publish the draft")).toBe("login");
     expect(signInIntentForGoal("create a post")).toBe("login");
+  });
+});
+
+describe("BrowserTaskRunner hosted recovery timeout", () => {
+  it("uses LLM recovery timeout instead of hosted decision timeout when recoveryClient is provided", async () => {
+    let recoveryDeadlineMs = 0;
+    const baseDeps = makeRunnerDeps([
+      { status: "llm_required", reason_code: "unqualified_workload" },
+    ]);
+    const recoveryClient: BrowserDecisionClient = {
+      getCapabilities: async () => ({
+        advertised: true,
+        operationsReported: true,
+        operations: ["CLICK", "DONE", "ESCALATE"],
+        supportsStructuredJsonSchema: false,
+        supportsForcedToolDecision: false,
+        supportsJsonObject: true,
+        nativeDecision: false,
+        maxCandidates: 120,
+        deadlineDefaultMs: 10_000,
+        deadlineHardMs: 30_000,
+        cacheable: false,
+      }),
+      decide: async (input, signal) => {
+        recoveryDeadlineMs = input.deadline_ms;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        if (signal.aborted) {
+          return { status: "provider_error", reason_code: "request_aborted" };
+        }
+        return doneEntry();
+      },
+    };
+    const deps = {
+      ...baseDeps,
+      route: "hosted" as const,
+      recoveryClient,
+    };
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_recovery_timeout",
+        conversationId: "conv-1",
+        goal: "Check heading",
+        completionCriteria: [{ kind: "url_contains", value: "example.test" }],
+        budget: { requestTimeoutMs: 30 },
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(recoveryDeadlineMs).toBeGreaterThanOrEqual(10_000);
+    expect(result.status).toBe("completed");
   });
 });

@@ -109,6 +109,7 @@ describe("HostedDecisionClient correlation validation (N01/design §9.2)", () =>
       model: "auto",
       goal: "open search",
       subgoal: "open search",
+      language_hint: "en",
       constraints: [],
       observation: {
         id: "obs_1",
@@ -274,5 +275,38 @@ describe("HostedDecisionClient config-version re-check (D-FR-02)", () => {
     if (decision.status === "provider_error") {
       expect(decision.reason_code).toBe("request_aborted");
     }
+  });
+});
+
+describe("HostedDecisionClient language_hint resolution", () => {
+  it("normalizes BCP-47 region tags from explicit language_hint", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    const client = new HostedDecisionClient(
+      async () => ({ advertised: true }),
+      async (body) => {
+        posted.push(body as Record<string, unknown>);
+        return decidedEnvelope;
+      }
+    );
+    await client.decide({ ...baseInput, language_hint: "en-US" }, new AbortController().signal);
+    await client.decide({ ...baseInput, language_hint: "pt-br" }, new AbortController().signal);
+    await client.decide({ ...baseInput, language_hint: "zh-CN" }, new AbortController().signal);
+    expect(posted.map((p) => p.language_hint)).toEqual(["en", "pt-BR", "zh"]);
+  });
+
+  it("omits language_hint when non-Latin script is present and no explicit hint is set", async () => {
+    let posted: Record<string, unknown> | undefined;
+    const client = new HostedDecisionClient(
+      async () => ({ advertised: true }),
+      async (body) => {
+        posted = body as Record<string, unknown>;
+        return decidedEnvelope;
+      }
+    );
+    await client.decide(
+      { ...baseInput, goal: "点击搜索按钮", title: "示例页面" },
+      new AbortController().signal
+    );
+    expect(posted?.language_hint).toBeUndefined();
   });
 });

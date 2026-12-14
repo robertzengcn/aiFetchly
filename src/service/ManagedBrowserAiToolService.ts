@@ -1883,7 +1883,7 @@ export class ManagedBrowserAiToolService {
           try {
             const observation = (await this.browserModule.observe(sessionId)) as unknown as Pick<
               import("@/entityTypes/managedBrowserTypes").BrowserObservation,
-              "observationId" | "pageRevision" | "url" | "title" | "state" | "elements" | "visibleText" | "notices"
+              "observationId" | "pageRevision" | "url" | "title" | "language" | "state" | "elements" | "visibleText" | "notices"
             >;
             // R01/C-FR-07: the session's authenticated flag rides the
             // observation for the resume identity recheck.

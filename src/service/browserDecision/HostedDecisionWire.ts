@@ -31,6 +31,7 @@ interface HostedDecisionRequest {
   model: "auto";
   goal: string;
   subgoal: string;
+  language_hint?: string;
   constraints: readonly string[];
   observation: {
     id: string;
@@ -94,6 +95,69 @@ const nonDecisionStatus = {
   needs_more_observation: "llm_required",
 } as const;
 
+const NON_LATIN_SCRIPT_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x4e00, 0x9fff], // CJK
+  [0x3040, 0x30ff], // Hiragana / Katakana
+  [0xac00, 0xd7af], // Hangul
+  [0x0400, 0x04ff], // Cyrillic
+  [0x0600, 0x06ff], // Arabic
+  [0x0900, 0x097f], // Devanagari
+  [0x0370, 0x03ff], // Greek
+  [0x0590, 0x05ff], // Hebrew
+  [0x0e00, 0x0e7e], // Thai
+];
+const LATIN_LETTER_RE = /[A-Za-z]/;
+
+function hasNonLatinScript(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    for (const [low, high] of NON_LATIN_SCRIPT_RANGES) {
+      if (code >= low && code <= high) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function normalizeLanguageHint(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().replace(/_/g, "-");
+  if (!cleaned) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (lower === "pt-br") return "pt-BR";
+  const primary = lower.split("-")[0];
+  if (!primary || !/^[a-z]{2,3}$/.test(primary)) return undefined;
+  return primary;
+}
+
+function resolveHostedLanguageHint(
+  input: BrowserDecisionInput,
+  stateExcerpt: string,
+): string | undefined {
+  const explicit = normalizeLanguageHint(input.language_hint);
+  if (explicit) return explicit;
+  const texts = [
+    input.goal,
+    input.subgoal ?? "",
+    input.title,
+    stateExcerpt,
+    ...input.constraints,
+    ...input.candidates.map((c) => c.name),
+  ];
+  for (const text of texts) {
+    if (hasNonLatinScript(text)) {
+      return undefined;
+    }
+  }
+  for (const text of texts) {
+    if (LATIN_LETTER_RE.test(text)) {
+      return "en";
+    }
+  }
+  return undefined;
+}
+
 export function hostedDecisionRequest(input: BrowserDecisionInput): HostedDecisionRequest {
   const allowedOperations = operation.options.filter((op) => input.allowed_operations.includes(op));
   let remainingOptions = 120;
@@ -123,6 +187,7 @@ export function hostedDecisionRequest(input: BrowserDecisionInput): HostedDecisi
     input.visible_text ?? "",
     ...(input.completion_criteria ?? []),
   ].filter(Boolean).join("\n");
+  const languageHint = resolveHostedLanguageHint(input, stateExcerpt);
   return {
     schema_version: input.schema_version,
     request_id: input.request_id,
@@ -132,6 +197,7 @@ export function hostedDecisionRequest(input: BrowserDecisionInput): HostedDecisi
     model: "auto",
     goal: input.goal,
     subgoal: input.subgoal?.trim() || input.goal.slice(0, 1000),
+    ...(languageHint ? { language_hint: languageHint } : {}),
     constraints: input.constraints,
     observation: {
       id: input.observation_id,

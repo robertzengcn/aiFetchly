@@ -284,13 +284,13 @@ export interface RunnerObservation {
   readonly pageRevision: number;
   readonly url: string;
   readonly title: string;
+  readonly language?: string;
   readonly state?: BrowserDecisionInput["observation_state"];
   readonly capturedAt?: string;
   readonly passwordFieldVisible?: boolean;
   /**
    * R01/C-FR-07: the session's authenticated flag at observation time —
-   * the resume recheck records a signed-out page (the runner never types
-   * credentials; SIGN_IN routes to the credential service).
+   * the resume recheck records a signed-out page (never types credentials).
    */
   readonly authenticated?: boolean | null;
   readonly elements: ReadonlyArray<{
@@ -2149,7 +2149,7 @@ export class BrowserTaskRunner {
         .slice(0, 8)
         .map((criterion) => `${criterion.kind}:${criterion.value}`),
       url: observation.url,
-      title: observation.title.slice(0, 512),
+      title: observation.title.slice(0, 512), ...(observation.language ? { language_hint: observation.language.slice(0, 32) } : {}),
       ...(this.deps.route === "hosted" ? {
         captured_at: observation.capturedAt,
         visible_text: observation.visibleText,
@@ -2204,7 +2204,7 @@ export class BrowserTaskRunner {
     const recoveryInput: BrowserDecisionInput = {
       ...decisionInput,
       step_id: `${decisionInput.step_id}_recovery${this.recoveryCalls}`,
-      subgoal: reason.slice(0, 1000),
+      subgoal: reason.slice(0, 1000), deadline_ms: computeRecoveryDeadlineMs(decisionInput.deadline_ms, Boolean(this.deps.recoveryClient)),
       recent_actions: [
         ...decisionInput.recent_actions,
         {
@@ -2905,4 +2905,17 @@ function taskTermsOf(input: BrowserTaskInput): readonly string[] {
 
 function urlKeyOf(url: URL): string {
   return `${url.origin}${url.pathname}${url.search}${url.hash}`;
+}
+
+function computeRecoveryDeadlineMs(
+  baseDeadlineMs: number,
+  hasDedicatedRecoveryClient: boolean
+): number {
+  if (!hasDedicatedRecoveryClient) {
+    return baseDeadlineMs;
+  }
+  return Math.min(
+    60_000,
+    Math.max(baseDeadlineMs, limitsForRoute("chat").requestTimeoutHardMs)
+  );
 }

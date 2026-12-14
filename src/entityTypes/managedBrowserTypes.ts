@@ -444,6 +444,7 @@ export interface BrowserObservation {
   readonly policyUrl?: string;
   readonly origin: string;
   readonly title: string;
+  readonly language?: string;
   readonly state: "ready" | "loading" | "dialog" | "handoff";
   readonly elements: readonly BrowserElementSummary[];
   readonly visibleText: string;

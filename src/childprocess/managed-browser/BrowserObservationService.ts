@@ -469,6 +469,7 @@ async function buildObservationBody(
   let records: CollectedElementRecord[] = [];
   let title = input.title ?? "";
   let rawText = input.visibleText ?? "";
+  let language = "";
   try {
     const collected = await input.page.evaluate<CollectedElementRecord[]>(
       COLLECT_ELEMENTS_SCRIPT
@@ -479,14 +480,16 @@ async function buildObservationBody(
   }
   if (title === "" || rawText === "") {
     try {
-      const meta = await input.page.evaluate<{ title: string; text: string }>(
+      const meta = await input.page.evaluate<{ title: string; text: string; lang?: string }>(
         `(() => ({
           title: document.title.slice(0, 300),
           text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, ${MANAGED_BROWSER_OBSERVATION_BUDGETS.maxVisibleTextChars + 100}),
+          lang: (document.documentElement && document.documentElement.lang ? document.documentElement.lang : '').trim().slice(0, 32),
         }))()`
       );
       title = title || (meta?.title ?? "");
       rawText = rawText || (meta?.text ?? "");
+      language = extractObservedLanguage(meta);
     } catch {
       /* keep budgets empty */
     }
@@ -608,6 +611,7 @@ async function buildObservationBody(
     policyUrl,
     origin: (extractOrigin(url) ?? url).slice(0, 512),
     title: truncateText(safeTitle, 300).text,
+    ...optionalLanguageField(language),
     state: input.state,
     elements,
     visibleText: safeText,
@@ -660,4 +664,12 @@ export function renderObservationCompact(observation: BrowserObservation): strin
     );
   }
   return lines.join("\n");
+}
+
+function extractObservedLanguage(meta: { lang?: string } | null | undefined): string {
+  return (meta?.lang ?? "").trim().slice(0, 32);
+}
+
+function optionalLanguageField(language: string): { readonly language?: string } {
+  return language ? { language } : {};
 }

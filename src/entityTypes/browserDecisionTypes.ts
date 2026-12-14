@@ -79,6 +79,7 @@ export interface BrowserDecisionInput {
   readonly completion_criteria?: readonly string[];
   readonly url: string;
   readonly title: string;
+  readonly language_hint?: string | null;
   readonly captured_at?: string;
   readonly visible_text?: string;
   readonly observation_state?: "ready" | "loading" | "dialog" | "handoff";
