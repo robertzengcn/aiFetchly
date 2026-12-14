@@ -4347,6 +4347,7 @@ export default {
       title: "ブラウザ操作の承認が必要です",
       body: "アシスタントが管理ブラウザで重要な操作を実行しようとしています：",
       allow: "一度だけ許可",
+      always_allow: "常に許可",
       deny: "拒否",
     },
     notices: {
@@ -4466,6 +4467,7 @@ export default {
       proxy_switch_enabled: "AI プロキシ切替",
       parallel_agents_enabled: "並列ブラウザタスク",
       browser_decision_enabled: "高速ブラウザ判定",
+      always_allow_actions: "確認なしでブラウザ操作を常に許可する",
       max_concurrent_label: "同時ブラウザウィンドウ",
       decision_route_title: "決定ルート（ブラウザ高速化）",
       decision_route_disclosure: "ページデータとユーザー名は選択したプロバイダーに送信されます。チャットプロバイダーを使用がデフォルトで、ネイティブプロファイルは完全に設定されるまで無効です。パスワードがプロバイダーに送信されることはありません。",

@@ -731,10 +731,15 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
     MANAGED_BROWSER_APPROVE,
     managedBrowserApproveInputSchema,
     async (input) => {
+      if (input.decision === "always_allow") {
+        await new ManagedBrowserSettingsModule().updatePreferences({
+          alwaysAllowActions: true,
+        });
+      }
       browserModule.recordApproval({
         sessionId: input.sessionId,
         requestId: input.requestId,
-        decision: input.decision,
+        decision: input.decision === "deny" ? "deny" : "approve",
         ...(input.programDigest
           ? { programDigest: input.programDigest }
           : {}),

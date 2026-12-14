@@ -4424,6 +4424,7 @@ export default {
       title: "Action du navigateur nécessitant une approbation",
       body: "L'assistant souhaite effectuer une action conséquente dans le navigateur géré :",
       allow: "Autoriser une fois",
+      always_allow: "Toujours autoriser",
       deny: "Refuser",
     },
     notices: {
@@ -4548,6 +4549,7 @@ export default {
       proxy_switch_enabled: "Changement de proxy par IA",
       parallel_agents_enabled: "Tâches parallèles du navigateur",
       browser_decision_enabled: "Décisions rapides du navigateur",
+      always_allow_actions: "Toujours autoriser les actions du navigateur sans demander",
       max_concurrent_label: "Fenêtres de navigateur simultanées",
       decision_route_title: "Route de décision (accélération du navigateur)",
       decision_route_disclosure: "Les données de page et les noms d'utilisateur sont envoyés au fournisseur choisi. Utiliser mon fournisseur de chat est la valeur par défaut ; un profil natif reste inerte tant qu'il n'est pas entièrement configuré. Les mots de passe n'atteignent jamais un fournisseur.",

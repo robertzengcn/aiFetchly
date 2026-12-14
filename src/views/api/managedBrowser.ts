@@ -144,7 +144,7 @@ export async function submitBrowserLoginCredential(input: {
 export async function approveBrowserAction(input: {
   sessionId: string;
   requestId: string;
-  decision: "approve" | "deny";
+  decision: "approve" | "always_allow" | "deny";
   /** Digest binding: the approval authorizes exactly this program. */
   programDigest?: string;
   pageRevision?: number;
@@ -189,6 +189,7 @@ export async function updateBrowserPreferences(patch: {
   proxySwitchEnabled?: boolean;
   parallelAgentsEnabled?: boolean;
   browserDecisionEnabled?: boolean;
+  alwaysAllowActions?: boolean;
   /** N01/design 5.3: the decision-route patch (merged into the store). */
     decisionRoute?: {
       mode?: "follow_chat" | "native_profile";

@@ -4440,6 +4440,7 @@ export default {
       title: "La acción del navegador necesita aprobación",
       body: "El asistente quiere realizar una acción trascendente en el navegador gestionado:",
       allow: "Permitir una vez",
+      always_allow: "Permitir siempre",
       deny: "Denegar",
     },
     notices: {
@@ -4564,6 +4565,7 @@ export default {
       proxy_switch_enabled: "Cambio de proxy por IA",
       parallel_agents_enabled: "Tareas paralelas del navegador",
       browser_decision_enabled: "Decisiones rápidas del navegador",
+      always_allow_actions: "Permitir siempre las acciones del navegador sin preguntar",
       max_concurrent_label: "Ventanas de navegador concurrentes",
       decision_route_title: "Ruta de decisión (aceleración del navegador)",
       decision_route_disclosure: "Los datos de la página y los nombres de usuario se envían a su proveedor seleccionado. Usar mi proveedor de chat es lo predeterminado; un perfil nativo permanece inactivo hasta configurarse por completo. Las contraseñas nunca llegan a ningún proveedor.",

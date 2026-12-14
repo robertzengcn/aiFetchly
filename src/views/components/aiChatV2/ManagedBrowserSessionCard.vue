@@ -237,7 +237,7 @@
 
     <v-dialog
       :model-value="approvalRequest !== null"
-      max-width="440"
+      max-width="480"
       persistent
     >
       <v-card v-if="approvalRequest" data-testid="mb-approval-dialog">
@@ -252,14 +252,24 @@
             <strong>{{ approvalRequest.contentSummary }}</strong>
           </p>
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="flex-wrap ga-1">
           <v-btn
             data-testid="mb-approval-allow"
             color="primary"
+            variant="outlined"
             :disabled="busy"
             @click="onApprovalDecision('approve')"
           >
             {{ t("managedBrowser.approval.allow") }}
+          </v-btn>
+          <v-btn
+            data-testid="mb-approval-always-allow"
+            color="primary"
+            variant="flat"
+            :disabled="busy"
+            @click="onApprovalDecision('always_allow')"
+          >
+            {{ t("managedBrowser.approval.always_allow") || "Always allow" }}
           </v-btn>
           <v-spacer />
           <v-btn
@@ -735,7 +745,7 @@ const elapsedLabel = computed(() => {
 });
 
 async function onApprovalDecision(
-  decision: "approve" | "deny"
+  decision: "approve" | "always_allow" | "deny"
 ): Promise<void> {
   const request = approvalRequest.value;
   if (!request || !status.value) {

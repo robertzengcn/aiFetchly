@@ -91,7 +91,7 @@ export const managedBrowserApproveInputSchema = lazySchema(() =>
   z.strictObject({
     sessionId: sessionIdSchema,
     requestId: z.string().min(4).max(96),
-    decision: z.enum(["approve", "deny"]),
+    decision: z.enum(["approve", "always_allow", "deny"]),
     /** Digest binding (TODO-MSB-002): the approval authorizes exactly this. */
     programDigest: z.string().length(64).optional(),
     pageRevision: z.number().int().positive().optional(),
@@ -160,6 +160,7 @@ export const managedBrowserUpdateSettingsInputSchema = lazySchema(() =>
       proxySwitchEnabled: z.boolean().optional(),
       parallelAgentsEnabled: z.boolean().optional(),
       browserDecisionEnabled: z.boolean().optional(),
+      alwaysAllowActions: z.boolean().optional(),
       // N01/design 5.3 + R01/D-FR-18: the decision-route patch (merged
       // into the versioned store; includes probed chat capabilities).
       decisionRoute: z

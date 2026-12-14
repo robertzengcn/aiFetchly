@@ -126,12 +126,14 @@ function makeModule(
 
 function makeSettings(
   browserEnabled = true,
-  signInEnabled = true
+  signInEnabled = true,
+  alwaysAllowActions = false
 ): ManagedBrowserAiToolServiceDeps["settings"] {
   return {
     getEffectiveSettings: vi.fn(async () => ({
       browserEnabled,
       signInEnabled,
+      alwaysAllowActions,
       cacheEnabled: true,
       cacheMaxBytes: 500 * 1024 * 1024,
       clearCacheOnExit: false,
@@ -144,6 +146,7 @@ function makeService(overrides: {
   module?: BrowserModuleLike;
   browserEnabled?: boolean;
   signInEnabled?: boolean;
+  alwaysAllowActions?: boolean;
   aiEnabled?: boolean;
   cacheModule?: { clearCache: (input: unknown) => Promise<unknown> };
 }): ManagedBrowserAiToolService {
@@ -151,7 +154,8 @@ function makeService(overrides: {
     browserModule: overrides.module ?? makeModule(),
     settings: makeSettings(
       overrides.browserEnabled ?? true,
-      overrides.signInEnabled ?? true
+      overrides.signInEnabled ?? true,
+      overrides.alwaysAllowActions ?? false
     ),
     classifier: new BrowserActionRiskClassifier(),
     isAiEnabled: () => overrides.aiEnabled ?? true,
@@ -615,6 +619,52 @@ describe("GAP-01 resolved-target approval", () => {
         contentSummary: expect.stringContaining("Publish"),
       })
     );
+  });
+
+  it("auto-approves consequential actions when alwaysAllowActions is enabled", async () => {
+    const module = moduleWithObservation();
+    const service = makeService({ module, alwaysAllowActions: true });
+    const result = await service.runActions(
+      {
+        session_id: SESSION_ID,
+        page_revision: 4,
+        program: { actions: [{ type: "click", ref: "e_pub", pageRevision: 4 }] },
+      },
+      CTX
+    );
+    expect(result).toBeDefined();
+    expect(module.notifyApprovalRequired).not.toHaveBeenCalled();
+    expect(module.runActions).toHaveBeenCalledTimes(1);
+  });
+
+  it("still enforces credential handoff even when alwaysAllowActions is enabled", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        ...OBSERVATION,
+        elements: [
+          ...OBSERVATION.elements,
+          { ref: "e_pass", role: "textbox", name: "Password", disabled: false },
+        ],
+      })
+    );
+    const service = makeService({ module, alwaysAllowActions: true });
+    const err = await errorOf(
+      service.runActions(
+        {
+          session_id: SESSION_ID,
+          page_revision: 4,
+          program: {
+            actions: [
+              { type: "fill", ref: "e_pass", value: "secret", pageRevision: 4 },
+            ],
+          },
+        },
+        CTX
+      )
+    );
+    expect(err.code).toBe("challenge_requires_handoff");
+    expect(module.runActions).not.toHaveBeenCalled();
   });
 
   // W08/M-FR-05: a CHILD agent runs headless — a consequential call does

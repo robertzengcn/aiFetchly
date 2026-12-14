@@ -114,9 +114,9 @@ function makeReadWriteStore(initial: Record<string, string | null> = {}): {
   );
   let lastKey: string | null = null;
   const reader = {
-    getSettingValue: async (key: string) =>
+    getSettingValue: async (key: string): Promise<string | null> =>
       store.has(key) ? (store.get(key) ?? null) : null,
-    getSettingItem: async (key: string) => {
+    getSettingItem: async (key: string): Promise<{ id: number }> => {
       // Rows pre-exist in production; the store auto-creates.
       if (!store.has(key)) {
         store.set(key, null);
@@ -153,7 +153,7 @@ describe("batchSubAgentModel preference persistence (C02)", () => {
   });
 
   it("an unrelated settings write does NOT drop the stored batch model", async () => {
-    const { reader, store } = makeReadWriteStore();
+    const { reader } = makeReadWriteStore();
     const mod = new ManagedBrowserSettingsModule(reader, () => true, reader as never);
     await mod.updatePreferences({
       decisionRoute: { batchSubAgentModel: "my-lane-model" },
@@ -197,7 +197,7 @@ describe("batchSubAgentModel preference persistence (C02)", () => {
 // ---------------------------------------------------------------------------
 describe("preference write mutex (P01)", () => {
   it("two concurrent route updates both persist (no lost update)", async () => {
-    const { reader, store } = makeReadWriteStore();
+    const { reader } = makeReadWriteStore();
     const mod = new ManagedBrowserSettingsModule(
       reader,
       () => true,
@@ -221,5 +221,21 @@ describe("preference write mutex (P01)", () => {
     // BOTH changes survive: no interleaved merge dropped one of them.
     expect(settings.decisionRoute.chatDecisionModel).toBe("model-b");
     expect(settings.decisionRoute.batchSubAgentModel).toBe("lane-model");
+  });
+});
+
+describe("alwaysAllowActions preference", () => {
+  it("defaults to false and persists true/false updates", async () => {
+    const { reader } = makeReadWriteStore();
+    const mod = new ManagedBrowserSettingsModule(reader, () => true, reader as never);
+    expect((await mod.getEffectiveSettings()).alwaysAllowActions).toBe(false);
+
+    const enabled = await mod.updatePreferences({ alwaysAllowActions: true });
+    expect(enabled.alwaysAllowActions).toBe(true);
+    expect((await mod.getEffectiveSettings()).alwaysAllowActions).toBe(true);
+
+    const disabled = await mod.updatePreferences({ alwaysAllowActions: false });
+    expect(disabled.alwaysAllowActions).toBe(false);
+    expect((await mod.getEffectiveSettings()).alwaysAllowActions).toBe(false);
   });
 });

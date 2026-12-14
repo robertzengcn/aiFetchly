@@ -88,6 +88,32 @@ const cacheModuleSpies = {
     reasonCode: null,
   })),
 };
+const settingsModuleSpies = vi.hoisted(() => ({
+  updatePreferences: vi.fn(async (patch: unknown) => ({
+    browserEnabled: true,
+    cacheEnabled: true,
+    cacheMaxBytes: 500 * 1024 * 1024,
+    clearCacheOnExit: false,
+    disabledReasonCode: null,
+    alwaysAllowActions:
+      (patch as { alwaysAllowActions?: boolean })?.alwaysAllowActions ?? false,
+  })),
+  getEffectiveSettings: vi.fn(async () => ({
+    browserEnabled: true,
+    cacheEnabled: true,
+    cacheMaxBytes: 500 * 1024 * 1024,
+    clearCacheOnExit: false,
+    disabledReasonCode: null,
+    alwaysAllowActions: false,
+  })),
+}));
+vi.mock("@/modules/ManagedBrowserSettingsModule", () => ({
+  ManagedBrowserSettingsModule: class {
+    public updatePreferences = settingsModuleSpies.updatePreferences;
+    public getEffectiveSettings = settingsModuleSpies.getEffectiveSettings;
+  },
+}));
+
 vi.mock("@/modules/ManagedBrowserCacheModule", () => ({
   getDefaultManagedBrowserCacheModule: (): typeof cacheModuleSpies => cacheModuleSpies,
   ManagedBrowserCacheError: FakeCacheError,
@@ -416,6 +442,24 @@ describe("managed-browser-ipc", () => {
       sessionId: "mb_test000000001",
       requestId: "req-1",
       decision: "approve",
+    });
+
+    await invoke(MANAGED_BROWSER_APPROVE, {
+      sessionId: "mb_test000000001",
+      requestId: "req-2",
+      decision: "always_allow",
+      programDigest: "a".repeat(64),
+      pageRevision: 3,
+    });
+    expect(settingsModuleSpies.updatePreferences).toHaveBeenCalledWith({
+      alwaysAllowActions: true,
+    });
+    expect(browserModuleSpies.recordApproval).toHaveBeenCalledWith({
+      sessionId: "mb_test000000001",
+      requestId: "req-2",
+      decision: "approve",
+      programDigest: "a".repeat(64),
+      pageRevision: 3,
     });
 
     await invoke(MANAGED_BROWSER_EXTEND_HANDOFF, {

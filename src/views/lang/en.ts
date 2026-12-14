@@ -4423,6 +4423,7 @@ export default {
       title: "Browser action needs approval",
       body: "The assistant wants to perform a consequential action in the managed browser:",
       allow: "Allow once",
+      always_allow: "Always allow",
       deny: "Deny",
     },
     notices: {
@@ -4543,6 +4544,7 @@ export default {
       proxy_switch_enabled: "AI proxy switching",
       parallel_agents_enabled: "Parallel browser tasks",
       browser_decision_enabled: "Fast browser decisions",
+      always_allow_actions: "Always allow browser actions without asking",
       max_concurrent_label: "Concurrent browser windows",
       decision_route_title: "Decision route (browser acceleration)",
       decision_route_disclosure: "Page data and usernames travel to your selected provider. Use my chat provider is the default; a native profile is inert until fully configured. Passwords never reach any provider.",

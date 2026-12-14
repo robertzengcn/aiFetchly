@@ -4440,6 +4440,7 @@ export default {
       title: "Browseraktion benötigt Genehmigung",
       body: "Der Assistent möchte eine folgenreiche Aktion im verwalteten Browser ausführen:",
       allow: "Einmal erlauben",
+      always_allow: "Immer erlauben",
       deny: "Ablehnen",
     },
     notices: {
@@ -4568,6 +4569,7 @@ export default {
       proxy_switch_enabled: "KI-Proxy-Wechsel",
       parallel_agents_enabled: "Parallele Browser-Aufgaben",
       browser_decision_enabled: "Schnelle Browser-Entscheidungen",
+      always_allow_actions: "Browser-Aktionen immer ohne Nachfrage erlauben",
       max_concurrent_label: "Gleichzeitige Browserfenster",
       decision_route_title: "Entscheidungsroute (Browser-Beschleunigung)",
       decision_route_disclosure: "Seitendaten und Benutzernamen werden an den gewählten Anbieter gesendet. „Meinen Chat-Anbieter verwenden“ ist die Standardeinstellung; ein natives Profil bleibt inaktiv, bis es vollständig konfiguriert ist. Passwörter erreichen niemals einen Anbieter.",

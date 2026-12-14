@@ -642,6 +642,44 @@ describe("GAP-08 chat wiring", () => {
     );
   });
 
+  it("sends always_allow decision when clicking Always allow in the approval dialog", async () => {
+    apiMocks.listActiveSessions.mockImplementation(async () => [status()]);
+    const wrapper = mountCard();
+    await vi.waitFor(() =>
+      expect(wrapper.find("[data-testid='mb-session-card']").exists()).toBe(true)
+    );
+    captureCallback(apiMocks.onManagedBrowserApprovalRequired)({
+      sessionId: "mb_test000000001",
+      requestId: "call-10",
+      programDigest: "c".repeat(64),
+      pageRevision: 5,
+      riskClass: "consequential_write",
+      messageKey: "managedBrowser.approval.required",
+      contentSummary: 'click "Post comment"',
+    });
+    await nextTick();
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find("[data-testid='mb-approval-always-allow']").exists()
+      ).toBe(true)
+    );
+    await wrapper.find("[data-testid='mb-approval-always-allow']").trigger("click");
+    await vi.waitFor(() =>
+      expect(apiMocks.approveBrowserAction).toHaveBeenCalledWith({
+        sessionId: "mb_test000000001",
+        requestId: "call-10",
+        decision: "always_allow",
+        programDigest: "c".repeat(64),
+        pageRevision: 5,
+      })
+    );
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find("[data-testid='mb-approval-dialog']").exists()
+      ).toBe(false)
+    );
+  });
+
   it("shows the coarse progress line with step counts", async () => {
     apiMocks.listActiveSessions.mockImplementation(async () => [status()]);
     const wrapper = mountCard();

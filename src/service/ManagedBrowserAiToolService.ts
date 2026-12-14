@@ -849,7 +849,7 @@ export class ManagedBrowserAiToolService {
       // B02/D-FR-26: the RUNNER seam is NOT the headless-child tool path —
       // its in-job F06 wait answers the card, so it takes the normal
       // publish + approval_required flow (never a flattened proposal).
-      if (context.ownerAgentId && !context.viaRunnerSeam) {
+      if (await this.shouldReturnChildApprovalProposal(context)) {
         return {
           status: "needs_user",
           needs_user: {
@@ -885,13 +885,13 @@ export class ManagedBrowserAiToolService {
       if (preApprovedValid) {
         this.preApprovedRunnerPrograms.delete(context.toolCallId);
       }
-      const priorDecision = preApprovedValid
-        ? "approve"
-        : (this.browserModule.consumeApprovalForProgram?.({
-            sessionId: parsed.data.session_id,
-            programDigest,
-            pageRevision: parsed.data.page_revision,
-          }) ?? null);
+      const priorDecision = await this.resolveProgramApproval({
+        preApprovedValid,
+        sessionId: parsed.data.session_id,
+        programDigest,
+        pageRevision: parsed.data.page_revision,
+      });
+      // Respects persistent alwaysAllowActions, one-time tickets, or bound approval.
       if (priorDecision !== "approve") {
         // PRD D-FR-15a: keep this observation's refs alive while the user
         // decides; the module releases THE PINNED ID when the decision is
@@ -1101,14 +1101,14 @@ export class ManagedBrowserAiToolService {
     // TODO-MSB-009: write-capable sources clear the CONSEQUENTIAL bar —
     // the approval request names the write risk explicitly.
     const writeCapable = isWriteCapableScriptSource(parsed.data.source);
-    // TODO-MSB-002/009: always-confirm — the permission mode never
-    // bypasses; the approval binds to the exact source hash + revision.
-    const priorDecision =
-      this.browserModule.consumeApprovalForProgram?.({
-        sessionId: parsed.data.session_id,
-        programDigest: sourceHash,
-        pageRevision: parsed.data.page_revision,
-      }) ?? null;
+    // TODO-MSB-002/009: always-confirm unless user enabled persistent always-allow;
+    // the approval binds to the exact source hash + revision.
+    const priorDecision = await this.resolveScriptApproval({
+      sessionId: parsed.data.session_id,
+      sourceHash,
+      pageRevision: parsed.data.page_revision,
+    });
+    // Checked against persistent alwaysAllowActions or bound single-use approval.
     if (priorDecision !== "approve") {
       this.browserModule.notifyApprovalRequired?.({
         sessionId: parsed.data.session_id,
@@ -2750,6 +2750,56 @@ export class ManagedBrowserAiToolService {
       );
       return false;
     }
+  }
+
+  private async shouldReturnChildApprovalProposal(
+    context: BrowserToolExecutionContext
+  ): Promise<boolean> {
+    if (!context.ownerAgentId || context.viaRunnerSeam) {
+      return false;
+    }
+    const effective = await this.settings.getEffectiveSettings();
+    return effective.alwaysAllowActions !== true;
+  }
+
+  private async resolveProgramApproval(input: {
+    readonly preApprovedValid: boolean;
+    readonly sessionId: string;
+    readonly programDigest: string;
+    readonly pageRevision: number;
+  }): Promise<"approve" | "deny" | null> {
+    if (input.preApprovedValid) {
+      return "approve";
+    }
+    const effective = await this.settings.getEffectiveSettings();
+    if (effective.alwaysAllowActions === true) {
+      return "approve";
+    }
+    return (
+      this.browserModule.consumeApprovalForProgram?.({
+        sessionId: input.sessionId,
+        programDigest: input.programDigest,
+        pageRevision: input.pageRevision,
+      }) ?? null
+    );
+  }
+
+  private async resolveScriptApproval(input: {
+    readonly sessionId: string;
+    readonly sourceHash: string;
+    readonly pageRevision: number;
+  }): Promise<"approve" | "deny" | null> {
+    const effective = await this.settings.getEffectiveSettings();
+    if (effective.alwaysAllowActions === true) {
+      return "approve";
+    }
+    return (
+      this.browserModule.consumeApprovalForProgram?.({
+        sessionId: input.sessionId,
+        programDigest: input.sourceHash,
+        pageRevision: input.pageRevision,
+      }) ?? null
+    );
   }
 }
 

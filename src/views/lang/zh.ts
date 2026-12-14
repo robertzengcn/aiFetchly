@@ -4199,6 +4199,7 @@ export default {
       title: "浏览器操作需要确认",
       body: "助手想在托管浏览器中执行一个重要操作：",
       allow: "允许一次",
+      always_allow: "始终允许",
       deny: "拒绝",
     },
     notices: {
@@ -4313,6 +4314,7 @@ export default {
       proxy_switch_enabled: "AI 代理切换",
       parallel_agents_enabled: "并行浏览器任务",
       browser_decision_enabled: "快速浏览器决策",
+      always_allow_actions: "始终允许浏览器操作（不再每次询问）",
       max_concurrent_label: "并发浏览器窗口",
       decision_route_title: "决策路由（浏览器加速）",
       decision_route_disclosure: "页面数据和用户名会发送到您选择的提供商。默认使用我的聊天提供商；原生配置在完整配置前保持停用。密码绝不会发送给任何提供商。",
