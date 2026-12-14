@@ -46,9 +46,9 @@ import {
   type BrowserChatNoticeSink,
 } from "@/service/BrowserChatNoticePublisher";
 import {
+  classifyWorkerStartFailure,
   ManagedBrowserWorkerClient,
-  type WorkerClientDeps,
-  type WorkerRequestEnvelope,
+  type WorkerClientDeps, type WorkerRequestEnvelope,
 } from "@/service/ManagedBrowserWorkerClient";
 import type { OutboundEvent } from "@/service/ManagedBrowserWorkerClient";
 import {
@@ -973,12 +973,12 @@ export class ManagedBrowserModule {
       });
       registered = true;
 
-      await client.start().catch((error: Error) => {
-        throw new ManagedBrowserError(
-          "worker_start_timeout",
-          null,
-          error.message
+      await client.start().catch((error: unknown) => {
+        const classified = classifyWorkerStartFailure(error);
+        log.warn(
+          `[ManagedBrowserModule] worker start failed session=${sessionId} code=${classified.code} reason=${classified.reasonCode}: ${classified.message}`
         );
+        throw new ManagedBrowserError(classified.code, classified.reasonCode, classified.message);
       });
 
       // 10-11. Decrypt + domain re-filter, then START_SESSION.

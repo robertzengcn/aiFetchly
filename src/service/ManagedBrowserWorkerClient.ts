@@ -491,3 +491,49 @@ export function resolveWorkerEntryPath(): string {
     ).join(", ")}`
   );
 }
+
+/**
+ * Classify a worker-client `start()` failure into an accurate terminal code
+ * and bounded reason code instead of masking missing/crashed workers as a
+ * timeout.
+ */
+export function classifyWorkerStartFailure(error: unknown): {
+  readonly code: "worker_start_timeout" | "worker_exited";
+  readonly reasonCode: string;
+  readonly message: string;
+} {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === "worker_event_timeout" || message === "worker_start_timeout") {
+    return {
+      code: "worker_start_timeout",
+      reasonCode: "worker_ready_timeout",
+      message,
+    };
+  }
+  if (/worker file not found/i.test(message)) {
+    return {
+      code: "worker_exited",
+      reasonCode: "worker_file_not_found",
+      message,
+    };
+  }
+  if (/shutting down/i.test(message)) {
+    return {
+      code: "worker_exited",
+      reasonCode: "app_shutting_down",
+      message,
+    };
+  }
+  if (message === "worker_exited") {
+    return {
+      code: "worker_exited",
+      reasonCode: "worker_exited_before_ready",
+      message,
+    };
+  }
+  return {
+    code: "worker_exited",
+    reasonCode: "worker_spawn_failed",
+    message,
+  };
+}

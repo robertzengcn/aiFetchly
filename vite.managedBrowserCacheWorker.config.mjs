@@ -21,6 +21,8 @@ export default ({ mode }) => {
       noExternal: ZOD_SSR_NO_EXTERNAL,
     },
     build: {
+      outDir: ".vite/build",
+      emptyOutDir: false,
       rollupOptions: {
         input: {
           ManagedBrowserCacheWorker: path.resolve(
@@ -29,7 +31,6 @@ export default ({ mode }) => {
           ),
         },
         output: {
-          dir: "dist/childprocess",
           entryFileNames: "ManagedBrowserCacheWorker.js",
           format: "cjs",
         },

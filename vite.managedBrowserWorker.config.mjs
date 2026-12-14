@@ -24,6 +24,8 @@ export default ({ mode }) => {
       noExternal: ZOD_SSR_NO_EXTERNAL,
     },
     build: {
+      outDir: ".vite/build",
+      emptyOutDir: false,
       rollupOptions: {
         input: {
           ManagedBrowser: path.resolve(
@@ -32,7 +34,6 @@ export default ({ mode }) => {
           ),
         },
         output: {
-          dir: "dist/childprocess",
           entryFileNames: "ManagedBrowser.js",
           format: "cjs",
         },

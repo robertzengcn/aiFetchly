@@ -321,9 +321,13 @@ class FakeWorkerClient {
   }
 
   public failStart = false;
+  public startError: Error | null = null;
   public failStop = false;
 
   public async start(): Promise<void> {
+    if (this.startError) {
+      throw this.startError;
+    }
     if (this.failStart) {
       throw new Error("worker_start_timeout");
     }
@@ -436,6 +440,7 @@ function makeHarness(
     cache?: FakeCacheCoordinator;
     resolveCachePolicy?: ManagedBrowserModuleDeps["resolveCachePolicy"];
     useDefaultCachePolicy?: boolean;
+    startError?: Error;
   } = {}
 ): Harness {
   const lease = new FakeLease();
@@ -497,6 +502,9 @@ function makeHarness(
     },
     workerClientFactory: (deps) => {
       const client = new FakeWorkerClient(deps, overrides.startScript);
+      if (overrides.startError) {
+        client.startError = overrides.startError;
+      }
       clients.push(client);
       return client as unknown as ManagedBrowserWorkerClient;
     },
@@ -2448,4 +2456,58 @@ describe("start navigation timeout while the user has the browser", () => {
       )
     ).toBe(false);
   });
+});
+
+describe("ManagedBrowserModule.start worker start error classification", () => {
+  const cases: ReadonlyArray<{
+    readonly label: string;
+    readonly error: Error;
+    readonly expectedCode: string;
+    readonly expectedReasonCode: string;
+  }> = [
+    {
+      label: "missing worker entry file",
+      error: new Error("Managed browser worker file not found. Tried: a, b"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_file_not_found",
+    },
+    {
+      label: "worker exits before WORKER_READY",
+      error: new Error("worker_exited"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_exited_before_ready",
+    },
+    {
+      label: "app shutting down",
+      error: new Error("Application is shutting down; refusing worker start"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "app_shutting_down",
+    },
+    {
+      label: "actual ready handshake timeout",
+      error: new Error("worker_event_timeout"),
+      expectedCode: "worker_start_timeout",
+      expectedReasonCode: "worker_ready_timeout",
+    },
+    {
+      label: "unexpected fork error",
+      error: new Error("EACCES spawn"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_spawn_failed",
+    },
+  ];
+
+  for (const testCase of cases) {
+    it(`maps ${testCase.label} to ${testCase.expectedCode}/${testCase.expectedReasonCode}`, async () => {
+      const h = makeHarness({ startError: testCase.error });
+      await expect(
+        h.module.start({ purpose: "classify-start-failure" })
+      ).rejects.toMatchObject({
+        code: testCase.expectedCode,
+        reasonCode: testCase.expectedReasonCode,
+      });
+      expect(h.lease.releaseCalls.length).toBeGreaterThanOrEqual(1);
+      expect(h.module.listActiveSessions()).toHaveLength(0);
+    });
+  }
 });
