@@ -1898,7 +1898,10 @@ describe("TODO-MSB-009 script revision binding", () => {
         timeoutMs: 1_000,
         pageRevision: 3, // stale
       })
-    ).rejects.toMatchObject({ code: "stale_page_reference" });
+    ).rejects.toMatchObject({
+      code: "stale_page_reference",
+      reasonCode: "page_revision_mismatch: expected 7, got 3",
+    });
     // Matching revision executes.
     await expect(
       h.module.evaluateScript(status.sessionId, {

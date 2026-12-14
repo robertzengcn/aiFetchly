@@ -5628,7 +5628,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           },
           page_revision: {
             type: "number",
-            description: "Current page revision (from the latest observation).",
+            description:
+              "Current page revision (from the latest browser_observe, browser_run_actions, or browser_execute_task finalObservation).",
           },
         },
         required: [

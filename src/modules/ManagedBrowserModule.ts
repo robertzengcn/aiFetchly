@@ -1716,7 +1716,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     // TODO-MSB-009: scripts are revision-bound — a stale page reference
     // means the script was written for a different DOM. Fail closed.
     if (record.lastObservation && record.lastObservation.pageRevision !== input.pageRevision) {
-      throw new ManagedBrowserError("stale_page_reference");
+      throw new ManagedBrowserError("stale_page_reference", `page_revision_mismatch: expected ${record.lastObservation.pageRevision}, got ${input.pageRevision}`);
     }
     const message = await this.requestWorker(
       record,

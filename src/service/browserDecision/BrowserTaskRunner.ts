@@ -82,7 +82,7 @@ export interface BrowserTaskResult {
   readonly evidence: readonly string[];
   readonly extracted: readonly unknown[];
   readonly finalObservation: {
-    readonly url: string | null;
+    readonly pageRevision: number; readonly url: string | null;
     readonly title: string | null;
     readonly elements: ReadonlyArray<{ ref: string; role: string; name: string }>;
     readonly visibleText: string;
@@ -2862,6 +2862,7 @@ export class BrowserTaskRunner {
       extracted,
       finalObservation: observation
         ? {
+            pageRevision: observation.pageRevision,
             url: observation.url,
             title: observation.title,
             elements: observation.elements

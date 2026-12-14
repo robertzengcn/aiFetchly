@@ -110,6 +110,8 @@ describe("BrowserTaskRunner (D-FR-05..25)", () => {
     expect(clicks[0]).toMatchObject({ type: "fill", value: "supplier prices" });
     // D-FR-10b: compact final observation for follow-up turns.
     expect(result.finalObservation?.url).toBe("https://example.test/search");
+    expect(result.finalObservation?.pageRevision).toBeTypeOf("number");
+    expect(result.finalObservation?.pageRevision).toBeGreaterThan(0);
   });
 
   it("never trusts a DONE without independent verification (D-AC-09)", async () => {
