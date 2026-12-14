@@ -7,6 +7,9 @@ export interface SignInRecord {
   siteDomain: string;
   mode: "login" | "register" | "update";
   prefillUsername: string | null;
+  submittedUsername?: string | null;
+  submittedEmail?: string | null;
+  hasSubmittedPassword?: boolean;
   reason?: string | null;
   passwordOnly: boolean;
   status: "open" | "saved" | "self";

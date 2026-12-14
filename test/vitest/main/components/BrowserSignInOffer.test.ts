@@ -229,8 +229,10 @@ describe("chat sign-in offer", () => {
     const review = wrapper.find("[data-testid='browser-sign-in-review']");
     expect(review.exists()).toBe(true);
     expect(review.text()).toContain("dev.to");
-    expect(review.text()).toContain("ada");
-    expect(review.text()).toContain("Saved");
+    expect(review.find("[data-testid='review-username']").text()).toContain("ada");
+    expect(review.find("[data-testid='review-email']").text()).toContain("ada@dev.to");
+    expect(review.find("[data-testid='review-password']").text()).toContain("••••••••");
+    expect(review.text()).not.toContain("Saved");
     expect(review.text()).not.toContain("secret-pass");
   });
 

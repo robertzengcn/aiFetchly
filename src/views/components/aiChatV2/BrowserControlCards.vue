@@ -87,13 +87,7 @@
         @cancelled="closeCredentialForm"
         @expired="onCredentialExpired(record.requestId)"
       />
-      <div v-else class="browser-sign-in-review" data-testid="browser-sign-in-review">
-        <p class="browser-sign-in-review__domain">{{ record.siteDomain }}</p>
-        <p v-if="record.prefillUsername" class="browser-sign-in-review__user">
-          {{ record.prefillUsername }}
-        </p>
-        <p>{{ signInReviewLabel(record) }}</p>
-      </div>
+      <BrowserSignInReview v-else :record="record" />
     </div>
   </div>
 </template>
@@ -102,7 +96,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { signInCardRecords, type SignInRecord } from "./signInCardHistory";
 import BrowserTaskBatchCard from "./BrowserTaskBatchCard.vue";
-import BrowserCredentialCard from "./BrowserCredentialCard.vue";
+import BrowserCredentialCard, {
+  type SubmittedCredentialSummary,
+} from "./BrowserCredentialCard.vue";
+import BrowserSignInReview from "./BrowserSignInReview.vue";
 import BrowserAccountPickerCard from "./BrowserAccountPickerCard.vue";
 import BrowserSiteConfirmCard from "./BrowserSiteConfirmCard.vue";
 import BrowserBatchConfirmCard from "./BrowserBatchConfirmCard.vue";
@@ -239,6 +236,14 @@ function isSignInRecord(value: unknown): value is SignInRecord {
     typeof row.siteDomain === "string" &&
     isSignInMode(row.mode) &&
     (row.prefillUsername === null || typeof row.prefillUsername === "string") &&
+    (row.submittedUsername === undefined ||
+      row.submittedUsername === null ||
+      typeof row.submittedUsername === "string") &&
+    (row.submittedEmail === undefined ||
+      row.submittedEmail === null ||
+      typeof row.submittedEmail === "string") &&
+    (row.hasSubmittedPassword === undefined ||
+      typeof row.hasSubmittedPassword === "boolean") &&
     typeof row.passwordOnly === "boolean" &&
     isSignInStatus(row.status)
   );
@@ -311,7 +316,8 @@ function saveSignInHistory(): void {
 
 function upsertSignInRecord(
   request: BrowserCredentialRequestEvent,
-  status: SignInRecord["status"]
+  status: SignInRecord["status"],
+  submitted?: SubmittedCredentialSummary
 ): void {
   const next = signInHistory.value.filter(
     (row: SignInRecord): boolean => row.requestId !== request.requestId
@@ -322,6 +328,13 @@ function upsertSignInRecord(
     siteDomain: request.siteDomain,
     mode: request.mode,
     prefillUsername: request.prefillUsername,
+    ...(submitted
+      ? {
+          submittedUsername: submitted.username,
+          submittedEmail: submitted.email || null,
+          hasSubmittedPassword: submitted.hasPassword,
+        }
+      : {}),
     reason: request.reason ?? null,
     passwordOnly: request.passwordOnly,
     status,
@@ -348,13 +361,6 @@ function signInFaceHint(record: SignInRecord): string {
       : t("browserSignIn.signMyself") || "I'll sign in myself";
   const review = t("browserSignIn.clickToReview") || "Click to review";
   return `${status}. ${review}`;
-}
-
-function signInReviewLabel(record: SignInRecord): string {
-  if (record.status === "saved") {
-    return t("browserSignIn.saved") || "Saved";
-  }
-  return t("browserSignIn.signMyself") || "I'll sign in myself";
 }
 
 function clearCredentialRequest(): void {
@@ -409,10 +415,10 @@ function toggleSignInRecord(record: SignInRecord, event: MouseEvent): void {
   });
 }
 
-function onCredentialSubmitted(): void {
+function onCredentialSubmitted(payload?: SubmittedCredentialSummary): void {
   const active = activeCredentialRequest.value;
   if (active !== null) {
-    upsertSignInRecord(active, "saved");
+    upsertSignInRecord(active, "saved", payload);
   }
   clearCredentialRequest();
 }

@@ -86,8 +86,14 @@ const props = defineProps<{
   passwordOnly?: boolean;
 }>();
 
+export interface SubmittedCredentialSummary {
+  username: string;
+  email: string;
+  hasPassword: boolean;
+}
+
 const emit = defineEmits<{
-  (event: "submitted"): void;
+  (event: "submitted", payload: SubmittedCredentialSummary): void;
   (event: "handoff"): void;
   (event: "cancelled"): void;
   (event: "expired"): void;
@@ -149,8 +155,13 @@ async function submit(): Promise<void> {
     emit("expired");
     return;
   }
+  const submittedSummary: SubmittedCredentialSummary = {
+    username: loginName.value,
+    email: email.value.trim(),
+    hasPassword: password.value.length > 0,
+  };
   password.value = "";
-  emit("submitted");
+  emit("submitted", submittedSummary);
 }
 
 async function signSelf(): Promise<void> {

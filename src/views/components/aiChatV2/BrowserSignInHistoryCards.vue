@@ -27,13 +27,7 @@
       :style="popStyle"
       @click.stop
     >
-      <div class="browser-sign-in-review" data-testid="browser-sign-in-review">
-        <p class="browser-sign-in-review__domain">{{ record.siteDomain }}</p>
-        <p v-if="record.prefillUsername" class="browser-sign-in-review__user">
-          {{ record.prefillUsername }}
-        </p>
-        <p>{{ reviewLabel(record) }}</p>
-      </div>
+      <BrowserSignInReview :record="record" />
     </div>
   </div>
 </template>
@@ -42,6 +36,7 @@
 import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { signInCardRecords, type SignInRecord } from "./signInCardHistory";
+import BrowserSignInReview from "./BrowserSignInReview.vue";
 
 const props = defineProps<{
   conversationId: string;
@@ -79,13 +74,6 @@ function faceHint(record: SignInRecord): string {
       : t("browserSignIn.signMyself") || "I'll sign in myself";
   const review = t("browserSignIn.clickToReview") || "Click to review";
   return `${status}. ${review}`;
-}
-
-function reviewLabel(record: SignInRecord): string {
-  if (record.status === "saved") {
-    return t("browserSignIn.saved") || "Saved";
-  }
-  return t("browserSignIn.signMyself") || "I'll sign in myself";
 }
 
 function placePop(anchor: HTMLElement): void {
