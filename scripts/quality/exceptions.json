@@ -11252,60 +11252,60 @@
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 10,
       "maxComplexity": 180,
-      "maxTotalComplexity": 468,
+      "maxTotalComplexity": 458,
       "functions": [
         {
-          "line": 1504,
+          "line": 1512,
           "column": 16,
           "maxComplexity": 24
         },
         {
-          "line": 1757,
+          "line": 1765,
           "column": 24,
           "maxComplexity": 16
         },
         {
-          "line": 2113,
+          "line": 2121,
           "column": 10,
           "maxComplexity": 28
         },
         {
-          "line": 2856,
+          "line": 2864,
           "column": 10,
           "maxComplexity": 19
         },
         {
-          "line": 4223,
+          "line": 4236,
           "column": 67,
           "maxComplexity": 23
         },
         {
-          "line": 4588,
+          "line": 4601,
           "column": 9,
-          "maxComplexity": 22
+          "maxComplexity": 20
         },
         {
-          "line": 5118,
+          "line": 5129,
           "column": 10,
           "maxComplexity": 19
         },
         {
-          "line": 5236,
+          "line": 5287,
           "column": 18,
-          "maxComplexity": 93
+          "maxComplexity": 85
         },
         {
-          "line": 5661,
+          "line": 5683,
           "column": 34,
           "maxComplexity": 180
         },
         {
-          "line": 6115,
+          "line": 6137,
           "column": 37,
           "maxComplexity": 44
         }
       ],
-      "reason": "Legacy complexity: 9 over-threshold function(s) (worst 180, total 435) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing)",
+      "reason": "Legacy complexity: 9 over-threshold function(s) (worst 180, total 435) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned after tool-result summary extraction and handleLoopSlashCommand extraction (2026-12-14)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -11352,22 +11352,22 @@
       "maxTotalComplexity": 57,
       "functions": [
         {
-          "line": 1169,
+          "line": 1180,
           "column": 65,
           "maxComplexity": 20
         },
         {
-          "line": 1231,
+          "line": 1242,
           "column": 59,
           "maxComplexity": 21
         },
         {
-          "line": 1662,
+          "line": 1673,
           "column": 10,
           "maxComplexity": 16
         }
       ],
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); positions re-measured after the tool-call detail popup additions (clickable tool names + detail dialog, 2026-12-13) — function bodies unchanged",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); positions re-measured after the tool-call detail popup additions (clickable tool names + detail dialog, 2026-12-13) — function bodies unchanged; re-pinned after toolResultDetailText computed property (2026-12-14)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -11602,12 +11602,12 @@
       "maxTotalComplexity": 90,
       "functions": [
         {
-          "line": 428,
+          "line": 429,
           "column": 53,
           "maxComplexity": 90
         }
       ],
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 67, total 67) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); position re-measured after the tool-call detail popup wiring (2026-12-13) — function body unchanged",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 67, total 67) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); position re-measured after the tool-call detail popup wiring (2026-12-13) — function body unchanged; re-pinned after resolveToolDisplaySummary import shift (2026-12-14)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -11632,24 +11632,24 @@
       "path": "src/views/components/aiChatWorkspace/toolExecutionProjection.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 85, total 102) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline)",
+      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 85, total 102) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned and tightened after resolveToolDisplaySummary refactor (2026-12-14)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 95,
-      "maxTotalComplexity": 143,
+      "maxTotalComplexity": 142,
       "functions": [
         {
-          "line": 150,
+          "line": 151,
           "column": 10,
           "maxComplexity": 31
         },
         {
-          "line": 274,
+          "line": 275,
           "column": 10,
-          "maxComplexity": 17
+          "maxComplexity": 16
         },
         {
-          "line": 351,
+          "line": 356,
           "column": 17,
           "maxComplexity": 95
         }
@@ -13313,16 +13313,16 @@
       "path": "src/views/utils/workspaceStreamPresenter.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 84, total 84) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 84, total 84) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned and tightened after extractToolResultSummary refactor (2026-12-14)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 109,
-      "maxTotalComplexity": 109,
+      "maxComplexity": 105,
+      "maxTotalComplexity": 105,
       "functions": [
         {
-          "line": 472,
+          "line": 473,
           "column": 12,
-          "maxComplexity": 109
+          "maxComplexity": 105
         }
       ]
     },

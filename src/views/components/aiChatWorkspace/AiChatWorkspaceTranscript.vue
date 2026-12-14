@@ -268,6 +268,7 @@ import { isOutboundBatchResultMessage } from "@/views/components/outboundEmail/o
 import EmailOrganizationOperationCard from "@/views/components/emailOrganization/EmailOrganizationOperationCard.vue";
 import type { ReportableOutputDescriptor } from "@/views/components/aiContentReport/reportableOutput";
 import { localizeWorkspaceError } from "@/views/utils/workspaceErrorLocalization";
+import { resolveToolDisplaySummary } from "@/utils/toolResultFormatting";
 
 /** R12: extracts an organization operation id from a tool-result message. */
 function organizationOperationIdFromMessage(message: ChatV2MessageView): string | null {
@@ -634,7 +635,13 @@ const projectedItems = computed<ProjectedItem[]>(() => {
               outputKind: "summary",
               isError: msg.metadata?.toolResultStatus === "error",
               isLegacyUnpaired: true,
-              summary: msg.metadata?.toolResultSummary ?? msg.content,
+              summary:
+                resolveToolDisplaySummary(
+                  msg.metadata?.toolResultSummary,
+                  msg.metadata?.summary,
+                  msg.metadata?.toolResult,
+                  msg.content
+                ) ?? msg.content,
             },
           });
           i += 1;

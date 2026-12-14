@@ -97,8 +97,15 @@
               <div v-if="detail.result.error" class="tool-detail__error" data-testid="tool-detail-result-error">
                 {{ detail.result.error }}
               </div>
-              <div v-if="detail.result.summary" class="tool-detail__summary" data-testid="tool-detail-summary">
-                {{ detail.result.summary }}
+              <div v-if="displaySummary" class="tool-detail__summary" data-testid="tool-detail-summary">
+                {{ displaySummary }}
+              </div>
+              <div
+                v-if="contentNotice"
+                class="tool-detail__notice"
+                data-testid="tool-detail-content-notice"
+              >
+                {{ contentNotice }}
               </div>
               <pre v-if="resultText" class="tool-detail__payload" data-testid="tool-detail-result">{{
                 resultText
@@ -160,6 +167,14 @@ import {
 } from "@/views/api/aiChatV2";
 import type { ChatV2ToolCallDetailView } from "@/entityTypes/aiChatV2Types";
 import AiChatToolResultViewer from "./AiChatToolResultViewer.vue";
+import {
+  extractContentNotice,
+  formatToolContentForDisplay,
+  formatToolResultForDisplay,
+  isUntrustedPageContentNotice,
+  resolveToolDisplaySummary,
+} from "@/utils/toolResultFormatting";
+import { translateWithFallback } from "@/views/utils/workspaceErrorLocalization";
 
 /**
  * Tool-call detail popup (click a tool name in the transcript).
@@ -237,11 +252,41 @@ const metaLine = computed(() => {
 
 const argumentsText = computed(() => formatPayload(detail.value?.arguments ?? null));
 
+const displaySummary = computed(() => {
+  const result = detail.value?.result;
+  if (!result) return null;
+  return (
+    resolveToolDisplaySummary(
+      result.summary,
+      undefined,
+      result.toolResult ?? undefined,
+      null
+    ) ?? null
+  );
+});
+
+const contentNotice = computed(() => {
+  const raw = extractContentNotice(detail.value?.result?.toolResult);
+  if (!raw) return null;
+  if (isUntrustedPageContentNotice(raw)) {
+    return translateWithFallback(
+      (key) => t(key),
+      "aiChatV2.toolDetail.content_notice_untrusted",
+      "Page safety notice: Output came from a web page and was treated as untrusted data (not an error)."
+    );
+  }
+  return raw;
+});
+
 const resultText = computed(() => {
   const result = detail.value?.result;
   if (!result) return "";
-  if (result.toolResult) return formatPayload(result.toolResult);
-  if (result.resultContent) return result.resultContent;
+  if (result.toolResult) {
+    return formatPayload(formatToolResultForDisplay(result.toolResult));
+  }
+  if (result.resultContent) {
+    return formatToolContentForDisplay(result.resultContent);
+  }
   return "";
 });
 
@@ -399,5 +444,15 @@ watch(
 .tool-detail__summary {
   font-size: 13px;
   margin: 4px 0;
+}
+
+.tool-detail__notice {
+  background: rgba(var(--v-theme-info), 0.08);
+  border-left: 3px solid rgb(var(--v-theme-info));
+  color: rgba(var(--v-theme-on-surface), 0.85);
+  font-size: 12px;
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
 }
 </style>

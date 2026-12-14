@@ -216,4 +216,79 @@ describe("AiChatWorkspaceTranscript — action-label click opens the shared popu
     expect(stub.exists()).toBe(true);
     expect(stub.text()).toContain("v2-test|tc-9");
   });
+
+  it("displays a clear action label instead of 'Running browser_evaluate_script' for browser_evaluate_script", () => {
+    const groups = buildToolExecutionGroups([
+      msg(MessageType.TOOL_CALL, {
+        toolCallId: "tc-eval",
+        toolName: "browser_evaluate_script",
+        toolArguments: { script: "() => ({})" },
+      }),
+      msg(MessageType.TOOL_RESULT, {
+        toolCallId: "tc-eval",
+        toolName: "browser_evaluate_script",
+        success: true,
+        toolResultStatus: "success",
+      }),
+    ]);
+
+    const wrapper = mountRow(groups[0].executions[0]);
+    const label = wrapper.find('[data-testid="workspace-execution-tool-label"]');
+    expect(label.text()).toBe("Running page script");
+    expect(label.text()).not.toContain("browser_evaluate_script");
+    expect(wrapper.find(".row-tool-name").text()).toBe(
+      "browser_evaluate_script"
+    );
+  });
+
+  it("uses localized tool action labels when registered in i18n messages", () => {
+    const zhI18n = createI18n({
+      legacy: false,
+      locale: "zh",
+      messages: {
+        zh: {
+          workspaceChat: {
+            execution: {
+              runningTool: "正在运行 {tool}",
+              toolActions: {
+                browser_evaluate_script: "运行页面脚本",
+              },
+            },
+          },
+          aiChatV2: {
+            toolDetail: { open_title: "查看完整请求参数与结果" },
+          },
+        },
+      },
+    });
+    const groups = buildToolExecutionGroups([
+      msg(MessageType.TOOL_CALL, {
+        toolCallId: "tc-eval-zh",
+        toolName: "browser_evaluate_script",
+        toolArguments: { script: "() => ({})" },
+      }),
+      msg(MessageType.TOOL_RESULT, {
+        toolCallId: "tc-eval-zh",
+        toolName: "browser_evaluate_script",
+        success: true,
+        toolResultStatus: "success",
+      }),
+    ]);
+
+    const wrapper = mount(AiChatExecutionRow, {
+      global: {
+        plugins: [zhI18n],
+        stubs: {
+          WorkspaceStatusIndicator: true,
+          SemanticToolResult: true,
+          AiChatExecutionDetail: true,
+        },
+      },
+      props: { execution: groups[0].executions[0] },
+    });
+
+    expect(
+      wrapper.find('[data-testid="workspace-execution-tool-label"]').text()
+    ).toBe("运行页面脚本");
+  });
 });

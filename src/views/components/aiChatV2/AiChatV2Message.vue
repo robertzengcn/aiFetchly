@@ -319,7 +319,7 @@
           </div>
           <details v-if="message.content" class="v2-message__details">
             <summary>{{ t("aiChatV2.tool_result_details") || "Details" }}</summary>
-            <pre>{{ message.content }}</pre>
+            <pre>{{ toolResultDetailText }}</pre>
           </details>
         </template>
       </template>
@@ -667,6 +667,7 @@ import {
 } from "@/service/pastedText/PastedTextDisplay";
 import { windowInvoke } from "@/views/utils/apirequest";
 import { localizeWorkspaceError } from "@/views/utils/workspaceErrorLocalization";
+import { formatToolContentForDisplay } from "@/utils/toolResultFormatting";
 
 type Status = "idle" | "streaming" | "cancelled" | "error";
 type ShellPreview = {
@@ -844,6 +845,16 @@ const messageShellClass = computed((): string[] => {
     classes.push("v2-message--tool-result");
   }
   return classes;
+});
+
+const toolResultDetailText = computed(() => {
+  if (
+    props.message.messageType === MessageType.TOOL_RESULT &&
+    typeof props.message.content === "string"
+  ) {
+    return formatToolContentForDisplay(props.message.content);
+  }
+  return props.message.content;
 });
 
 const roleLabel = computed(() => {

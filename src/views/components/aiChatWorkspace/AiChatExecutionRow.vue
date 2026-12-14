@@ -77,7 +77,12 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ToolExecutionStatus, ToolExecutionView } from "./toolExecutionProjection";
-import { actionLabelFor, UNKNOWN_TOOL_LABEL_KEY } from "./toolExecutionProjection";
+import {
+  actionLabelFor,
+  actionLabelKeyFor,
+  UNKNOWN_TOOL_LABEL_KEY,
+} from "./toolExecutionProjection";
+import { translateWithFallback } from "@/views/utils/workspaceErrorLocalization";
 import WorkspaceStatusIndicator from "./WorkspaceStatusIndicator.vue";
 import SemanticToolResult from "./SemanticToolResult.vue";
 import AiChatExecutionDetail from "./AiChatExecutionDetail.vue";
@@ -123,7 +128,12 @@ const terminal = computed(() => TERMINAL.includes(props.execution.status));
 
 const actionLabel = computed(() => {
   const known = actionLabelFor(props.execution.toolName);
-  if (known) return known;
+  if (known) {
+    const labelKey = actionLabelKeyFor(props.execution.toolName);
+    return labelKey
+      ? translateWithFallback((key) => t(key), labelKey, known)
+      : known;
+  }
   if (props.execution.isLegacyUnpaired) {
     return (
       t("workspaceChat.execution.legacyReceipt") || "Previous tool activity"

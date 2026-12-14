@@ -7,6 +7,10 @@ import { AIArtifactModule } from "@/modules/AIArtifactModule";
 import { PluginFileArtifactModule } from "@/modules/PluginFileArtifactModule";
 import { AIChatMessageEntity } from "@/entity/AIChatMessage.entity";
 import { MessageType } from "@/entityTypes/commonType";
+import {
+  extractToolResultSummary,
+  resolveToolDisplaySummary,
+} from "@/utils/toolResultFormatting";
 import { Token } from "@/modules/token";
 import { USER_AI_AUTO_PLAN } from "@/config/usersetting";
 import { buildAutoPlanPromptSection } from "@/service/ChatModePromptSection";
@@ -281,14 +285,7 @@ export class AIChatV2Module extends BaseModule {
         toolResult.success === false
           ? ("error" as const)
           : ("success" as const),
-      toolResultSummary:
-        typeof toolResult.summary === "string"
-          ? toolResult.summary
-          : // Steering-skipped tools carry a stable reason code instead of
-          // a summary — surface it so receipts explain the skip.
-          typeof toolResult.reason === "string"
-          ? toolResult.reason
-          : undefined,
+      toolResultSummary: extractToolResultSummary(toolResult),
       success: toolResult.success !== false,
       executionTimeMs:
         typeof toolResult.executionTimeMs === "number"
@@ -477,13 +474,20 @@ export class AIChatV2Module extends BaseModule {
       ? (meta.toolOutputRefs as Array<Record<string, unknown>>)
       : [];
     const firstRef = refs.length > 0 ? refs[0] : null;
+    const toolResultRecord = this.asRecord(meta.toolResult);
     return {
       status: meta.success === false ? "error" : "success",
       success: meta.success !== false,
       executionTimeMs: this.asNumber(meta.executionTimeMs),
-      summary: this.asString(meta.summary) ?? this.asString(meta.toolResultSummary),
+      summary:
+        resolveToolDisplaySummary(
+          this.asString(meta.summary),
+          this.asString(meta.toolResultSummary),
+          toolResultRecord ?? undefined,
+          null
+        ) ?? null,
       error: this.asString(meta.error),
-      toolResult: this.asRecord(meta.toolResult),
+      toolResult: toolResultRecord,
       resultContent: row.content ? row.content : null,
       toolOutputPreview: this.asString(meta.toolOutputPreview),
       outputId: firstRef ? this.asString(firstRef.outputId) : null,
