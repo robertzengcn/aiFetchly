@@ -26,6 +26,11 @@ import {
   evaluateImageAttachment,
   type PlannerProviderInfo,
 } from "@/service/computerUse/ComputerUsePlannerConsent";
+import type { ImageModelArtifact } from "@/entityTypes/aiImageAttachmentToolTypes";
+
+/** Bounded target-only image ceiling (4 MiB) for visual-planner transient handoff (T05). */
+export const MAX_VISUAL_PLANNER_IMAGE_BYTES = 4 * 1024 * 1024;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
 const SENSITIVE_PATTERN =
   /\b(password|passcode|pin\s*code|one[- ]time|otp|2fa|mfa|verification\s*code|security\s*code|sign\s*in|log\s*in|authenticate|credential|protected\s*view|enable\s*editing|user\s*account\s*control)\b/i;
@@ -207,4 +212,69 @@ export function evaluateObservationAttachment(input: {
     plannerMode: "visual",
     plannerImageAttached: true,
   };
+}
+
+/**
+ * T05 (CU-PLAN-04–08): build bounded transient `ImageModelArtifact[]` ONLY when
+ * live consent, provider, AI gate, sensitivity, and size/geometry bounds all
+ * pass. Returns `artifacts: []` on any revocation or suppression; callers place
+ * returned artifacts ONLY on the transient `modelArtifacts` sibling channel.
+ */
+export function buildVisualPlannerImageArtifacts(input: {
+  readonly settings: ComputerUseSettings;
+  readonly provider: PlannerProviderInfo | null;
+  readonly aiEnabled: boolean;
+  readonly sessionPlannerMode: ComputerUsePlannerMode;
+  readonly sessionState: ComputerUseSessionState;
+  readonly observation: ComputerUseObservation;
+}): {
+  readonly decision: ObservationAttachmentDecision;
+  readonly artifacts: readonly ImageModelArtifact[];
+} {
+  const decision = evaluateObservationAttachment(input);
+  const image = input.observation.transientTargetImage;
+  if (!decision.plannerImageAttached || !image) {
+    return {
+      decision: { ...decision, plannerImageAttached: false },
+      artifacts: [],
+    };
+  }
+  const validMime = image.mimeType === "image/png" || image.mimeType === "image/jpeg";
+  const validSize =
+    image.bytes.byteLength > 0 && image.bytes.byteLength <= MAX_VISUAL_PLANNER_IMAGE_BYTES;
+  const validDims =
+    Number.isInteger(image.width) &&
+    image.width > 0 &&
+    Number.isInteger(image.height) &&
+    image.height > 0;
+  const validHash = SHA256_HEX_PATTERN.test(image.sha256);
+  if (!validMime || !validSize || !validDims || !validHash) {
+    return {
+      decision: {
+        plannerMode: decision.plannerMode,
+        plannerImageAttached: false,
+        suppressedReason: "transient target image failed size/format bounds",
+      },
+      artifacts: [],
+    };
+  }
+  const ext = image.mimeType === "image/png" ? "png" : "jpg";
+  const base64 = Buffer.from(
+    image.bytes.buffer,
+    image.bytes.byteOffset,
+    image.bytes.byteLength
+  ).toString("base64");
+  const artifact: ImageModelArtifact = {
+    kind: "image",
+    fileName: `computer-use-target.${ext}`,
+    relativePath: `computer-use/transient/${input.observation.metadata.observationId}.${ext}`,
+    mimeType: image.mimeType,
+    sizeBytes: image.bytes.byteLength,
+    width: image.width,
+    height: image.height,
+    sha256: image.sha256,
+    detail: "auto",
+    dataUrl: `data:${image.mimeType};base64,${base64}`,
+  };
+  return { decision, artifacts: [artifact] };
 }

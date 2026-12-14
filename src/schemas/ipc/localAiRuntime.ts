@@ -10,24 +10,30 @@
 import { z } from "zod";
 import { lazySchema } from "@/utils/lazySchema";
 import {
-  runtimeIdSchema,
+  runtimeIdV2Schema,
   semverSchema,
 } from "@/schemas/localAiRuntime";
 
 const uuidSchema = z.string().uuid();
 
+// Audit R07: the per-runtime operations accept EVERY runtime this app knows
+// (v1 voice/embedding and the v2 catalog's grounding ids). A v1-only id list
+// made status, prepare, install, update check and remove of the Computer Use
+// components unreachable from the renderer.
+const anyRuntimeIdSchema = runtimeIdV2Schema;
+
 export const runtimeStatusInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimePrepareInstallInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimeInstallInputSchema = lazySchema(() =>
   z.strictObject({
     operationId: uuidSchema,
-    runtimeId: runtimeIdSchema,
+    runtimeId: anyRuntimeIdSchema,
     expectedRuntimeVersion: semverSchema,
     consentToken: uuidSchema,
   }),
@@ -64,12 +70,12 @@ export const runtimeListGroupInputSchema = lazySchema(() =>
 );
 
 export const runtimeCheckUpdateInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimeRemoveInputSchema = lazySchema(() =>
   z.strictObject({
-    runtimeId: runtimeIdSchema,
+    runtimeId: anyRuntimeIdSchema,
     removeModels: z.boolean().default(false),
   }),
 );

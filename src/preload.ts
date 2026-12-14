@@ -670,6 +670,9 @@ import {
   LOCAL_AI_RUNTIME_CHECK_UPDATE,
   LOCAL_AI_RUNTIME_REPAIR,
   LOCAL_AI_RUNTIME_REMOVE,
+  LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET,
+  LOCAL_AI_RUNTIME_INSTALL_SET,
+  LOCAL_AI_RUNTIME_LIST_GROUP,
   LOCAL_AI_RUNTIME_PROGRESS,
   COMPUTER_USE_STATUS,
   COMPUTER_USE_LIST_WINDOWS,
@@ -681,6 +684,11 @@ import {
   COMPUTER_USE_SETTINGS_SET,
   COMPUTER_USE_VALIDATE_HOTKEY,
   COMPUTER_USE_GROUNDING_READINESS,
+  COMPUTER_USE_BACKEND_STATUS,
+  COMPUTER_USE_BACKEND_UNINSTALL,
+  COMPUTER_USE_TRACES_LIST,
+  COMPUTER_USE_TRACES_EXPORT,
+  COMPUTER_USE_TRACES_PRUNE,
 } from "@/config/channellist";
 
 // window.ipcRenderer = ipcRenderer
@@ -1545,6 +1553,10 @@ contextBridge.exposeInMainWorld("api", {
       LOCAL_AI_RUNTIME_CHECK_UPDATE,
       LOCAL_AI_RUNTIME_REPAIR,
       LOCAL_AI_RUNTIME_REMOVE,
+      // Audit R07: v2 component operations (install sets + grouped status)
+      LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET,
+      LOCAL_AI_RUNTIME_INSTALL_SET,
+      LOCAL_AI_RUNTIME_LIST_GROUP,
       // Computer Use (session channels are AI-gated in the main process)
       COMPUTER_USE_STATUS,
       COMPUTER_USE_LIST_WINDOWS,
@@ -1556,6 +1568,13 @@ contextBridge.exposeInMainWorld("api", {
       COMPUTER_USE_SETTINGS_SET,
       COMPUTER_USE_VALIDATE_HOTKEY,
       COMPUTER_USE_GROUNDING_READINESS,
+      // T02: managed backend installation (component management)
+      COMPUTER_USE_BACKEND_STATUS,
+      COMPUTER_USE_BACKEND_UNINSTALL,
+      // T08: redacted trace bundles (component management)
+      COMPUTER_USE_TRACES_LIST,
+      COMPUTER_USE_TRACES_EXPORT,
+      COMPUTER_USE_TRACES_PRUNE,
       // Hooks system channels — Phase 4
       HOOKS_LIST,
       HOOKS_CREATE,

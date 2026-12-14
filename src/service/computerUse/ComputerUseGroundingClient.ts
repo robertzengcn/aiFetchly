@@ -56,6 +56,8 @@ export interface GroundingClientOptions {
    * before the watchdog kills it (PRD stop budget: ≤1 s).
    */
   readonly cancelWatchdogMs?: number;
+  /** T03/R03: invoked when the active worker exits unexpectedly (not via unload/killNow). */
+  readonly onWorkerFailed?: (reason: string) => void;
 }
 
 interface PendingGround {
@@ -104,6 +106,7 @@ export class ComputerUseGroundingClient {
   } | null = null;
   private readonly replyTimeoutMs: number;
   private readonly cancelWatchdogMs: number;
+  private readonly onWorkerFailed: ((reason: string) => void) | undefined;
   /** Results for generations below this are discarded silently (§5.6). */
   private minimumGeneration = 0;
   /**
@@ -121,6 +124,7 @@ export class ComputerUseGroundingClient {
   ) {
     this.replyTimeoutMs = options.replyTimeoutMs ?? 120_000;
     this.cancelWatchdogMs = options.cancelWatchdogMs ?? 1_000;
+    this.onWorkerFailed = options.onWorkerFailed;
   }
 
   /** Identity of the loaded model, or null before load / after teardown (B09). */
@@ -152,7 +156,7 @@ export class ComputerUseGroundingClient {
     this.worker = worker;
     this.cancelling = false; // fresh worker (audit F09)
     worker.on("message", (raw) => this.handleMessage(raw, workerId));
-    worker.once("exit", () => this.handleExit(workerId));
+    worker.once("exit", (code) => this.handleExit(workerId, code));
 
     const reply = this.awaitLoadReply(workerId);
     this.loadReply = reply;
@@ -397,12 +401,17 @@ export class ComputerUseGroundingClient {
     }
   }
 
-  private handleExit(workerId: number): void {
+  private handleExit(workerId: number, code: number): void {
     if (workerId !== this.workerId) return; // an OLD worker's exit
+    const unexpected = this.worker !== null && this.unloadReply === null;
+    this.worker = null;
+    this.loaded = null;
     this.rejectPending(
       new ComputerUseError("backend_unavailable", "grounding worker exited")
     );
-    this.worker = null;
+    if (unexpected) {
+      this.onWorkerFailed?.(`grounding worker exited unexpectedly (code ${code})`);
+    }
   }
 
   private rejectPending(error: Error): void {

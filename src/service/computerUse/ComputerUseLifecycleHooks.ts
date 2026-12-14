@@ -115,3 +115,68 @@ export function createSessionLifecycleHooks(deps: ComputerUseLifecycleHooksDeps)
     },
   };
 }
+
+export interface TargetWindowWatcher {
+  /** Probe active session windows once; stops sessions whose target disappeared. */
+  checkNow(): Promise<void>;
+  start(): void;
+  stop(): void;
+}
+
+/**
+ * T03/R03: watches active sessions' target windows and fires `target-closed`
+ * when a bound target window disappears. Never polls while no session is
+ * active, ignores transient enumeration errors, and prevents overlapping polls.
+ */
+export function createTargetWindowWatcher(deps: {
+  readonly activeSessions: () => readonly ComputerUseLifecycleSession[];
+  readonly listWindows: () => Promise<readonly { readonly windowId: string }[]>;
+  readonly onTargetClosed: (windowId: string) => Promise<void> | void;
+  readonly intervalMs?: number;
+}): TargetWindowWatcher {
+  const intervalMs = deps.intervalMs ?? 2_000;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let inFlight = false;
+
+  const checkNow = async (): Promise<void> => {
+    if (inFlight) return;
+    const active = deps.activeSessions().filter((s) => s.targetWindowId !== null);
+    if (active.length === 0) return;
+    inFlight = true;
+    try {
+      const present = new Set((await deps.listWindows()).map((w) => w.windowId));
+      const closedWindowIds = new Set<string>();
+      for (const session of active) {
+        if (session.targetWindowId !== null && !present.has(session.targetWindowId)) {
+          closedWindowIds.add(session.targetWindowId);
+        }
+      }
+      for (const windowId of closedWindowIds) {
+        await deps.onTargetClosed(windowId);
+      }
+    } catch {
+      /* transient enumeration failure must not falsely kill live sessions */
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  return {
+    checkNow,
+    start(): void {
+      if (timer !== null) return;
+      timer = setInterval(() => {
+        void checkNow();
+      }, intervalMs);
+      if (typeof timer === "object" && "unref" in timer) {
+        timer.unref();
+      }
+    },
+    stop(): void {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    },
+  };
+}

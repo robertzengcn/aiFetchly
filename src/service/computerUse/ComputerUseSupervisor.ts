@@ -78,6 +78,8 @@ export interface ComputerUseSessionConfig {
   readonly targetWindowId: string;
   readonly plannerMode: ComputerUsePlannerMode;
   readonly groundingModelRuntimeId: string | null;
+  /** T08: when true, auto-pause and revoke generation after every dispatched step. */
+  readonly stepThrough?: boolean;
 }
 
 interface SessionRecord {
@@ -673,6 +675,20 @@ export class ComputerUseSupervisor {
     return record.currentObservation;
   }
 
+  /** T08: enable or disable supervisor-enforced step-through on a live session. */
+  setStepThrough(sessionId: string, enabled: boolean): ComputerUseSessionSummary {
+    const record = this.getRecord(sessionId);
+    if (record.state === "STOPPING" || record.state === "STOPPED" || record.state === "FAILED") {
+      throw new ComputerUseError(
+        "session_state_invalid",
+        `Cannot change step-through mode from state ${record.state}`
+      );
+    }
+    record.config = { ...record.config, stepThrough: enabled };
+    record.updatedAt = this.now();
+    return this.summaryOf(record);
+  }
+
   /** Back to READY so the caller may retry; never overrides a lifecycle change (audit B02). */
   private recoverToRetryable(record: SessionRecord): void {
     if (record.state === "OBSERVING") {
@@ -1200,7 +1216,22 @@ export class ComputerUseSupervisor {
       return this.revokedOutcome(actionId, generationAtDispatch, dispatchedAt);
     }
 
-    record.state = "READY";
+    if (record.config.stepThrough) {
+      // T08: step-through enforces at most one action per user-resumed step;
+      // revoke the generation so the next step requires explicit resume AND a
+      // fresh observation.
+      this.targetStore.invalidateGeneration(record.generation);
+      this.authorization.invalidateGeneration(record.generation);
+      this.taskAuthority.invalidateGeneration(record.sessionId, record.generation);
+      record.generation += 1;
+      record.currentObservationId = null;
+      record.currentObservationExpiresAt = null;
+      record.currentObservationBounds = null;
+      record.currentObservation = null;
+      record.state = "PAUSED";
+    } else {
+      record.state = "READY";
+    }
     record.updatedAt = this.now();
     return {
       actionId,
@@ -1536,6 +1567,7 @@ export class ComputerUseSupervisor {
       targetWindow: record.targetWindow,
       plannerMode: record.config.plannerMode,
       groundingModelRuntimeId: record.config.groundingModelRuntimeId,
+      ...(record.config.stepThrough !== undefined ? { stepThrough: record.config.stepThrough } : {}),
       startedAt: record.startedAt,
       updatedAt: record.updatedAt,
       stopHotkey: record.stopHotkey,

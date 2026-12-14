@@ -39,6 +39,11 @@ import {
   COMPUTER_USE_SESSION_PAUSE,
   COMPUTER_USE_SESSION_RESUME,
   COMPUTER_USE_SETTINGS_SET,
+  COMPUTER_USE_BACKEND_STATUS,
+  COMPUTER_USE_BACKEND_UNINSTALL,
+  COMPUTER_USE_TRACES_LIST,
+  COMPUTER_USE_TRACES_EXPORT,
+  COMPUTER_USE_TRACES_PRUNE,
 } from "@/config/channellist";
 
 const stopped = { sessionId: "cus_00000000-0000-4000-8000-000000000001", state: "STOPPED" };
@@ -157,5 +162,75 @@ describe("T05: toggling the visual planner reaches live sessions", () => {
     expect(enabled.status).toBe(true);
     expect(order).toEqual(["apply", "write"]);
     setComputerUseSettingsStore(null);
+  });
+});
+
+describe("T02: the backend installation is a managed component", () => {
+  beforeEach(() => {
+    handlers.clear();
+    ensureHostedAiEnabled.mockReset();
+  });
+
+  it("status and uninstall reach the installer without the AI gate — revoking a backend is a local control", async () => {
+    ensureHostedAiEnabled.mockImplementation(() => new Promise<boolean>(() => undefined));
+    const backendInstallStatus = vi.fn(async () => ({
+      state: "installed",
+      backendVersion: "0.1.0",
+      lockDigest: "a".repeat(64),
+      runtimeRoot: "/userData/computer-use/backend/0.1.0-aaaaaaaaaaaa",
+      identity: "verified",
+    }));
+    const uninstallBackend = vi.fn(async () => ({ removed: true, backendVersion: "0.1.0" }));
+    register({ backendInstallStatus, uninstallBackend } as never);
+
+    const status = await invoke(COMPUTER_USE_BACKEND_STATUS, {});
+    expect(status.status).toBe(true);
+    expect(status.data).toMatchObject({ state: "installed", identity: "verified", backendVersion: "0.1.0" });
+
+    const removed = await invoke(COMPUTER_USE_BACKEND_UNINSTALL, {});
+    expect(removed.status).toBe(true);
+    expect(removed.data).toEqual({ removed: true, backendVersion: "0.1.0" });
+    // The gate is stalled on purpose: neither call awaited it.
+    expect(ensureHostedAiEnabled).not.toHaveBeenCalled();
+  });
+
+  it("uninstall is refused while an install operation is in progress", async () => {
+    register({
+      uninstallBackend: vi.fn(async () => {
+        throw new Error("busy");
+      }),
+    } as never);
+    const removed = await invoke(COMPUTER_USE_BACKEND_UNINSTALL, {});
+    expect(removed.status).toBe(false);
+  });
+});
+
+describe("T08: trace management IPC channels", () => {
+  beforeEach(() => {
+    handlers.clear();
+    ensureHostedAiEnabled.mockReset();
+  });
+
+  it("lists, exports with reviewed consent, and prunes traces without awaiting the AI gate", async () => {
+    ensureHostedAiEnabled.mockImplementation(() => new Promise<boolean>(() => undefined));
+    const listTraces = vi.fn(async () => [{ schemaVersion: 1, traceId: "tr-1" }]);
+    const exportReviewedTrace = vi.fn(async (input: { traceId: string; reviewedConsent: boolean }) => ({
+      schemaVersion: 1,
+      traceId: input.traceId,
+      target: { consent: input.reviewedConsent },
+    }));
+    const pruneTraces = vi.fn(async () => ({ removedIds: ["tr-old"], retainedBytes: 128 }));
+    register({ listTraces, exportReviewedTrace, pruneTraces } as never);
+
+    expect((await invoke(COMPUTER_USE_TRACES_LIST, {})).status).toBe(true);
+    const exported = await invoke(COMPUTER_USE_TRACES_EXPORT, { traceId: "tr-1", reviewedConsent: true });
+    expect(exported.status).toBe(true);
+    expect(exportReviewedTrace).toHaveBeenCalledWith({ traceId: "tr-1", reviewedConsent: true });
+    expect((await invoke(COMPUTER_USE_TRACES_PRUNE, {})).status).toBe(true);
+    expect(ensureHostedAiEnabled).not.toHaveBeenCalled();
+
+    // Path traversal traceId is rejected by the IPC schema before reaching the store.
+    const bad = await invoke(COMPUTER_USE_TRACES_EXPORT, { traceId: "../secret", reviewedConsent: true });
+    expect(bad.status).toBe(false);
   });
 });

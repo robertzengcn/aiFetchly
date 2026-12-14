@@ -22,6 +22,11 @@ import {
   COMPUTER_USE_SETTINGS_SET,
   COMPUTER_USE_STATUS,
   COMPUTER_USE_VALIDATE_HOTKEY,
+  COMPUTER_USE_BACKEND_STATUS,
+  COMPUTER_USE_BACKEND_UNINSTALL,
+  COMPUTER_USE_TRACES_LIST,
+  COMPUTER_USE_TRACES_EXPORT,
+  COMPUTER_USE_TRACES_PRUNE,
 } from "@/config/channellist";
 import { log } from "@/modules/Logger";
 import {
@@ -51,8 +56,13 @@ import {
   type PlannerProviderInfo,
 } from "@/service/computerUse/ComputerUsePlannerConsent";
 import { z } from "zod";
+import type { TraceManifestV1 } from "@/service/computerUse/ComputerUseTraceStore";
 
 const noInputSchema = z.strictObject({});
+const traceExportInputSchema = z.strictObject({
+  traceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+  reviewedConsent: z.boolean(),
+});
 
 type ComputerUseSettingsInput = z.infer<ReturnType<typeof computerUseSettingsInputSchema>>;
 
@@ -131,6 +141,27 @@ export function registerComputerUseIpcHandlers(deps: {
    * session must switch mode so the change applies by its next observation.
    */
   onPlannerModeChanged?: (sessionId: string, mode: "visual" | "local_only") => void;
+  /**
+   * T02: the managed Windows backend installation. Status and revoke are
+   * component-management controls: they never depend on the AI gate, so a
+   * user can always see and remove an installed backend.
+   */
+  backendInstallStatus?: () => Promise<{
+    readonly state: "not_installed" | "corrupted" | "installed";
+    readonly backendVersion?: string;
+    readonly lockDigest?: string;
+    readonly runtimeRoot?: string;
+    readonly identity?: "verified" | "mismatch";
+    readonly detail?: string;
+  }>;
+  uninstallBackend?: () => Promise<{ readonly removed: boolean; readonly backendVersion?: string }>;
+  /** T08: opt-in redacted trace listing, reviewed export, and pruning. */
+  listTraces?: () => Promise<TraceManifestV1[]>;
+  exportReviewedTrace?: (input: {
+    readonly traceId: string;
+    readonly reviewedConsent: boolean;
+  }) => Promise<TraceManifestV1>;
+  pruneTraces?: () => Promise<{ readonly removedIds: readonly string[]; readonly retainedBytes: number }>;
 }): void {
   const modelChangeBlocked = (): boolean =>
     deps.listSessions().some(
@@ -261,6 +292,37 @@ export function registerComputerUseIpcHandlers(deps: {
     () => noInputSchema,
     async () => deps.groundingReadiness()
   );
+
+  // T02: the backend installation is a managed component (status + revoke).
+  if (deps.backendInstallStatus) {
+    registerValidatedHandler(COMPUTER_USE_BACKEND_STATUS, () => noInputSchema, async () =>
+      deps.backendInstallStatus!()
+    );
+  }
+  if (deps.uninstallBackend) {
+    registerValidatedHandler(COMPUTER_USE_BACKEND_UNINSTALL, () => noInputSchema, async () =>
+      deps.uninstallBackend!()
+    );
+  }
+
+  // T08: redacted, opt-in trace management (local diagnostics, not AI-gated).
+  if (deps.listTraces) {
+    registerValidatedHandler(COMPUTER_USE_TRACES_LIST, () => noInputSchema, async () =>
+      deps.listTraces!()
+    );
+  }
+  if (deps.exportReviewedTrace) {
+    registerValidatedHandler(
+      COMPUTER_USE_TRACES_EXPORT,
+      () => traceExportInputSchema,
+      async (input) => deps.exportReviewedTrace!(input).catch(unwrapCode)
+    );
+  }
+  if (deps.pruneTraces) {
+    registerValidatedHandler(COMPUTER_USE_TRACES_PRUNE, () => noInputSchema, async () =>
+      deps.pruneTraces!()
+    );
+  }
 
   // Keep ipcMain referenced for future event pushes (control strip state).
   void ipcMain;

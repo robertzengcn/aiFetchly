@@ -1021,6 +1021,13 @@ export const COMPUTER_USE_SETTINGS_GET = "computer-use:settings-get";
 export const COMPUTER_USE_SETTINGS_SET = "computer-use:settings-set";
 export const COMPUTER_USE_VALIDATE_HOTKEY = "computer-use:validate-hotkey";
 export const COMPUTER_USE_GROUNDING_READINESS = "computer-use:grounding-readiness";
+// T02 (CU-INST-01/09): the managed backend installation is a component.
+export const COMPUTER_USE_BACKEND_STATUS = "computer-use:backend-status";
+export const COMPUTER_USE_BACKEND_UNINSTALL = "computer-use:backend-uninstall";
+// T08 (CU-DEBUG-05–08): redacted, opt-in trace bundles (list / reviewed export / prune).
+export const COMPUTER_USE_TRACES_LIST = "computer-use:traces-list";
+export const COMPUTER_USE_TRACES_EXPORT = "computer-use:traces-export";
+export const COMPUTER_USE_TRACES_PRUNE = "computer-use:traces-prune";
 
 // Hooks system — Phase 4 management UI channels.
 export const HOOKS_LIST = "hooks:list";

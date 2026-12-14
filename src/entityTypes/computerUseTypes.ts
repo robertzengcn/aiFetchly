@@ -168,12 +168,23 @@ export interface ComputerUseObservationMetadata {
   readonly plannerImageAttached?: boolean;
 }
 
+/** Transient target-only capture bytes for approved visual-planner handoff (T05). Never persisted or logged. */
+export interface ComputerUseTransientTargetImage {
+  readonly mimeType: "image/png" | "image/jpeg";
+  readonly bytes: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  readonly sha256: string;
+}
+
 /** Structured observation normalized from accessibility data. Untrusted text. */
 export interface ComputerUseObservation {
   readonly metadata: ComputerUseObservationMetadata;
   /** Bounded accessibility text; never expanded into authority. */
   readonly structuredText: string;
   readonly elements: readonly ComputerUseUiElement[];
+  /** T05: transient target-only image; routed ONLY via modelArtifacts when consented and non-sensitive. */
+  readonly transientTargetImage?: ComputerUseTransientTargetImage;
 }
 
 /** One normalized accessibility element. */
@@ -340,6 +351,8 @@ export interface ComputerUseSessionSummary {
   readonly targetWindow: ComputerUseWindowInfo | null;
   readonly plannerMode: ComputerUsePlannerMode;
   readonly groundingModelRuntimeId: string | null;
+  /** T08: when true, the supervisor auto-pauses after every dispatched action. */
+  readonly stepThrough?: boolean;
   readonly startedAt: number;
   readonly updatedAt: number;
   readonly stopHotkey: string | null;
@@ -415,6 +428,7 @@ export type ComputerUseMetricName =
   | "stop_acknowledgment_ms"
   | "last_input_after_stop_ms"
   | "stop_completion_ms"
+  | "overlay_display_ms"
   | "observation_latency_ms"
   | "grounding_latency_warm_ms"
   | "worker_cold_start_ms";
@@ -564,7 +578,23 @@ export interface ComputerUseResolvedTargetBinding {
   readonly observationId: ComputerUseObservationId;
 }
 
+/** Negotiated backend capability snapshot reported by a live desktop adapter (R05). */
+export interface ComputerUseNegotiatedCapabilities {
+  readonly backendVersion: string;
+  readonly protocolVersion: string;
+  readonly contractVersion: number;
+  readonly capture?: boolean;
+  readonly dispatch?: boolean;
+  readonly supportedActions: readonly string[];
+  readonly permissions?: Readonly<Record<string, string>>;
+  readonly displaySupport?: { readonly multiMonitor: boolean; readonly mixedDpi: boolean };
+  readonly grounder?: { readonly state: string; readonly provider: string };
+  readonly plannerMode?: "local_only" | "visual_planner";
+}
+
 export interface ComputerUseDesktopAdapter {
+  /** Optional negotiated readiness/capabilities probe (audit R05). */
+  capabilities?(): Promise<ComputerUseNegotiatedCapabilities>;
   listWindows(): Promise<ComputerUseWindowInfo[]>;
   /**
    * Capture the target window. The reply's `metadata.generation` and

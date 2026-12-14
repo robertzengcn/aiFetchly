@@ -153,7 +153,13 @@ export type WireCapabilities = {
   backendVersion: string;
   protocolVersion: string;
   contractVersion: number;
+  capture?: boolean;
+  dispatch?: boolean;
   supportedActions: readonly string[];
+  permissions?: Readonly<Record<string, string>>;
+  displaySupport?: { readonly multiMonitor: boolean; readonly mixedDpi: boolean };
+  grounder?: { readonly state: string; readonly provider: string };
+  plannerMode?: "local_only" | "visual_planner";
 };
 
 export interface DesktopResolvedTargetBinding {
@@ -614,6 +620,14 @@ export class ComputerUseContractDesktopAdapter implements ComputerUseDesktopAdap
     private readonly transport: DesktopBackendTransport,
     private readonly options: ContractDesktopAdapterOptions = {}
   ) {}
+
+  async capabilities(): Promise<WireCapabilities> {
+    try {
+      return await this.transport.capabilities();
+    } catch (error) {
+      throw normalizeTransportError(error);
+    }
+  }
 
   async listWindows(): Promise<ComputerUseWindowInfo[]> {
     try {

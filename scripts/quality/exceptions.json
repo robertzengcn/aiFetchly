@@ -7261,6 +7261,79 @@
       ]
     },
     {
+      "path": "src/service/computerUse/ComputerUseBackendInstaller.ts",
+      "ruleId": "sonarjs/cognitive-complexity",
+      "maxCount": 2,
+      "reason": "New in the 2026-12-15 computer-use backend installer change: two over-threshold functions (worst 32, total 62) in the template/record verification and the single-use consent install flow. Both are order-sensitive guard chains (consent -> identity -> verify -> provision) with the complexity coming from explicit per-failure error codes; split into per-phase helpers by the expiry below rather than at the merge.",
+      "owner": "maintainer",
+      "expiresOn": "2027-03-15",
+      "maxComplexity": 32,
+      "maxTotalComplexity": 62,
+      "functions": [
+        {
+          "line": 263,
+          "column": 117,
+          "maxComplexity": 32
+        },
+        {
+          "line": 397,
+          "column": 11,
+          "maxComplexity": 30
+        }
+      ]
+    },
+    {
+      "path": "src/service/computerUse/ComputerUseBackendLaunch.ts",
+      "ruleId": "sonarjs/cognitive-complexity",
+      "maxCount": 1,
+      "reason": "New in the 2026-12-15 computer-use backend launch change: the desktop backend factory closure is one unit (complexity 16, limit 15) whose steps are an ordered identity chain - platform gate, installation/profile read, R09 identity re-verification, launch resolution; extract the read step by the expiry below.",
+      "owner": "maintainer",
+      "expiresOn": "2027-03-15",
+      "maxComplexity": 16,
+      "maxTotalComplexity": 16,
+      "functions": [
+        {
+          "line": 338,
+          "column": 19,
+          "maxComplexity": 16
+        }
+      ]
+    },
+    {
+      "path": "src/service/computerUse/ComputerUseBackendResolution.ts",
+      "ruleId": "sonarjs/cognitive-complexity",
+      "maxCount": 1,
+      "reason": "New in the 2026-12-15 computer-use backend launch-profile resolution change: one over-threshold resolver (complexity 24, limit 15) that normalizes the profile with explicit per-field rejection reasons; split into per-section validators by the expiry below.",
+      "owner": "maintainer",
+      "expiresOn": "2027-03-15",
+      "maxComplexity": 24,
+      "maxTotalComplexity": 24,
+      "functions": [
+        {
+          "line": 273,
+          "column": 17,
+          "maxComplexity": 24
+        }
+      ]
+    },
+    {
+      "path": "src/service/computerUse/ComputerUseVisionFallbackService.ts",
+      "ruleId": "sonarjs/cognitive-complexity",
+      "maxCount": 1,
+      "reason": "New in the 2026-12-15 computer-use vision fallback change: findWithVision (complexity 17, limit 15) is a lease/observation/version validation chain followed by load-and-ground; extract the lease validation by the expiry below.",
+      "owner": "maintainer",
+      "expiresOn": "2027-03-15",
+      "maxComplexity": 17,
+      "maxTotalComplexity": 17,
+      "functions": [
+        {
+          "line": 79,
+          "column": 9,
+          "maxComplexity": 17
+        }
+      ]
+    },
+    {
       "path": "src/service/contact-verification/ContactVerificationService.ts",
       "ruleId": "@typescript-eslint/explicit-function-return-type",
       "maxCount": 1,

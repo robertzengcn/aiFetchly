@@ -20,11 +20,15 @@
 import {
   ComputerUseError,
   type ComputerUseDesktopAdapter,
+  type ComputerUseNegotiatedCapabilities,
   type ComputerUseObserveContext,
   type ComputerUseActionRequest,
+  type ComputerUsePlannerMode,
   type ComputerUseWindowInfo,
   type GroundingReadiness,
 } from "@/entityTypes/computerUseTypes";
+import type { ComputerUseCapabilitiesInfo } from "@/service/computerUse/ComputerUseHostTools";
+import type { ComputerUsePermissionState } from "@/service/computerUse/ComputerUsePermissions";
 import type {
   LocalAiRuntimeState,
   LocalAiRuntimeStatus,
@@ -99,6 +103,10 @@ export interface BackendOwnershipManager {
    * immediately in `finally`. Never permanently caches a missing backend.
    */
   discoverWindows(): Promise<ComputerUseWindowInfo[]>;
+  /** Audit R05: last negotiated capabilities snapshot from a live backend, or null. */
+  lastCapabilities(): ComputerUseNegotiatedCapabilities | null;
+  /** Audit R05: probe negotiated capabilities (reuses active session backend if live). */
+  refreshCapabilities(): Promise<ComputerUseNegotiatedCapabilities | null>;
   /** Invalidate any cached/unbound state on backend install or withdrawal. */
   invalidate(): Promise<void>;
 }
@@ -114,6 +122,18 @@ export function createBackendOwnershipManager(
 ): BackendOwnershipManager {
   let sessionBinding: Promise<ComputerUseDesktopAdapter | null> | null = null;
   let inFlightDiscovery: Promise<ComputerUseWindowInfo[]> | null = null;
+  let cachedCapabilities: ComputerUseNegotiatedCapabilities | null = null;
+
+  const probeCapabilities = async (adapter: ComputerUseDesktopAdapter): Promise<ComputerUseNegotiatedCapabilities | null> => {
+    if (!adapter.capabilities) return cachedCapabilities;
+    try {
+      const caps = await adapter.capabilities();
+      cachedCapabilities = caps;
+      return caps;
+    } catch {
+      return null;
+    }
+  };
 
   const ensureSessionBackend = async (): Promise<ComputerUseDesktopAdapter> => {
     // Wait for any transient discovery process to finish and dispose before
@@ -133,7 +153,18 @@ export function createBackendOwnershipManager(
   };
 
   const sessionAdapter: ComputerUseDesktopAdapter = {
-    listWindows: async () => (await ensureSessionBackend()).listWindows(),
+    capabilities: async () => {
+      const adapter = await ensureSessionBackend();
+      if (!adapter.capabilities) throw backendUnavailable();
+      const caps = await adapter.capabilities();
+      cachedCapabilities = caps;
+      return caps;
+    },
+    listWindows: async () => {
+      const adapter = await ensureSessionBackend();
+      await probeCapabilities(adapter);
+      return adapter.listWindows();
+    },
     observe: async (targetWindowId: string, context?: ComputerUseObserveContext) =>
       (await ensureSessionBackend()).observe(targetWindowId, context),
     dispatchInput: async (
@@ -161,6 +192,7 @@ export function createBackendOwnershipManager(
     if (sessionBinding) {
       const active = await sessionBinding;
       if (active) {
+        await probeCapabilities(active);
         return active.listWindows();
       }
       sessionBinding = null;
@@ -176,6 +208,7 @@ export function createBackendOwnershipManager(
         throw backendUnavailable();
       }
       try {
+        await probeCapabilities(temp);
         return await temp.listWindows();
       } finally {
         await temp.dispose?.().catch(() => undefined);
@@ -191,7 +224,26 @@ export function createBackendOwnershipManager(
     }
   };
 
+  const refreshCapabilities = async (): Promise<ComputerUseNegotiatedCapabilities | null> => {
+    if (sessionBinding) {
+      const active = await sessionBinding;
+      if (active) return probeCapabilities(active);
+      sessionBinding = null;
+    }
+    const temp = await resolve().catch(() => null);
+    if (!temp) {
+      cachedCapabilities = null;
+      return null;
+    }
+    try {
+      return await probeCapabilities(temp);
+    } finally {
+      await temp.dispose?.().catch(() => undefined);
+    }
+  };
+
   const invalidate = async (): Promise<void> => {
+    cachedCapabilities = null;
     if (inFlightDiscovery) {
       await inFlightDiscovery.catch(() => undefined);
       inFlightDiscovery = null;
@@ -207,7 +259,64 @@ export function createBackendOwnershipManager(
   return {
     sessionAdapter,
     discoverWindows,
+    lastCapabilities: () => cachedCapabilities,
+    refreshCapabilities,
     invalidate,
+  };
+}
+
+/**
+ * Audit R05: derive public `computer_capabilities` from negotiated backend
+ * readiness, live host permissions, and measured grounder state — never static
+ * hardcoded actions or a fabricated CPU provider.
+ */
+export function deriveCapabilitiesSnapshot(input: {
+  readonly platform: NodeJS.Platform;
+  readonly negotiated: ComputerUseNegotiatedCapabilities | null;
+  readonly groundingReadiness: GroundingReadiness;
+  readonly groundingProvider: string | null;
+  readonly plannerMode: ComputerUsePlannerMode;
+  readonly permissions: ComputerUsePermissionState;
+}): ComputerUseCapabilitiesInfo {
+  const isSupportedPlatform = input.platform === "win32";
+  const neg = input.negotiated;
+  const backendCapable = neg !== null && (neg.capture === true || neg.dispatch === true);
+  const available = isSupportedPlatform && backendCapable && input.permissions.capture;
+  const supportedActions =
+    available && input.permissions.input && neg?.dispatch === true
+      ? [...neg.supportedActions]
+      : [];
+  const defaultPerm = isSupportedPlatform ? "not_determined" : "unsupported_platform";
+  const negotiatedPerms = neg?.permissions ?? {};
+  const accessibility = !isSupportedPlatform
+    ? "unsupported_platform"
+    : !input.permissions.capture
+      ? "denied"
+      : (negotiatedPerms.accessibility ?? defaultPerm);
+  const screenRecording = !isSupportedPlatform
+    ? "unsupported_platform"
+    : !input.permissions.capture
+      ? "denied"
+      : (negotiatedPerms.screenRecording ?? defaultPerm);
+  const inputMonitoring = !isSupportedPlatform
+    ? "unsupported_platform"
+    : !input.permissions.input
+      ? "denied"
+      : (negotiatedPerms.inputMonitoring ?? defaultPerm);
+  return {
+    available,
+    ...(neg ? { backendVersion: neg.backendVersion, protocolVersion: neg.protocolVersion, contractVersion: neg.contractVersion } : {}),
+    supportedActions,
+    permissions: { accessibility, screenRecording, inputMonitoring },
+    grounder: {
+      state: input.groundingReadiness === "ready" ? "ready" : input.groundingReadiness,
+      provider:
+        input.groundingReadiness === "ready" && input.groundingProvider
+          ? input.groundingProvider
+          : "none",
+    },
+    plannerMode: input.plannerMode === "visual" ? "visual_planner" : "local_only",
+    displaySupport: neg?.displaySupport ?? { multiMonitor: false, mixedDpi: false },
   };
 }
 

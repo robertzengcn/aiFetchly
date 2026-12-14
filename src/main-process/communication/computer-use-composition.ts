@@ -29,12 +29,14 @@ import {
 } from "@/service/computerUse/ComputerUseElevationService";
 import {
   createBackendOwnershipManager,
+  deriveCapabilitiesSnapshot,
   deriveGroundingReadiness,
   excludeOwnWindows,
   type DesktopBackendResolver,
 } from "@/service/computerUse/ComputerUseBackendResolution";
 import { evaluateVisualPlannerEnable } from "@/service/computerUse/ComputerUsePlannerConsent";
 import {
+  buildVisualPlannerImageArtifacts,
   createComputerUseSessionAuthority,
   evaluateObservationAttachment,
   type ComputerUseSessionAuthority,
@@ -46,13 +48,26 @@ import {
 } from "@/service/computerUse/ComputerUseAuthorityControls";
 import { isAiEnabled } from "@/service/AiFeatureGate";
 import { setComputerUseHostToolDeps } from "@/service/computerUse/ComputerUseHostTools";
-import { createSessionLifecycleHooks, type ComputerUseLifecycleHooks } from "@/service/computerUse/ComputerUseLifecycleHooks";
+import {
+  createSessionLifecycleHooks,
+  createTargetWindowWatcher,
+  type ComputerUseLifecycleHooks,
+  type TargetWindowWatcher,
+} from "@/service/computerUse/ComputerUseLifecycleHooks";
+import { ComputerUseMeasurementService } from "@/service/computerUse/ComputerUseMeasurementService";
+import { ComputerUseVisionFallbackService } from "@/service/computerUse/ComputerUseVisionFallbackService";
+import { createGroundingWorkerProcessFactory } from "@/main-process/communication/computer-use-grounding-worker";
+import type { GroundingWorkerFactory } from "@/service/computerUse/ComputerUseGroundingClient";
 import {
   derivePermissionState,
   evaluatePermission,
   type ComputerUsePermissionState,
 } from "@/service/computerUse/ComputerUsePermissions";
 import type { ComputerUseHistory } from "@/service/computerUse/ComputerUseHistory";
+import type {
+  BackendInspectState,
+  ComputerUseBackendInstaller,
+} from "@/service/computerUse/ComputerUseBackendInstaller";
 import type { ComputerUseSettingsStore } from "@/main-process/communication/computer-use-ipc";
 import {
   ComputerUseError,
@@ -65,7 +80,11 @@ import {
   type ComputerUseWindowInfo,
   type GroundingReadiness,
 } from "@/entityTypes/computerUseTypes";
-import { LOCAL_AI_MODEL_RUNTIME_IDS, type LocalAiRuntimeId } from "@/entityTypes/localAiRuntimeTypes";
+import {
+  LOCAL_AI_MODEL_RUNTIME_IDS,
+  type LocalAiRuntimeId,
+  type ResolvedLocalAiRuntime,
+} from "@/entityTypes/localAiRuntimeTypes";
 import type { LocalAiRuntimeModule as ModuleType } from "@/modules/LocalAiRuntimeModule";
 
 const GROUNDING_RUNTIME_ID = "grounding-onnxruntime";
@@ -82,6 +101,13 @@ export interface ComputerUseCompositionDeps {
   readonly plannerProvider?: () => { provider: string; modelId: string; supportsImageInput: boolean } | null;
   /** T08: sanitized session/action history (absent = history disabled). */
   readonly history?: ComputerUseHistory;
+  /**
+   * T02: the managed backend installer. Present = the backend can be
+   * inspected and revoked; absent = no backend is installed in this build.
+   */
+  readonly backendInstaller?: ComputerUseBackendInstaller;
+  /** T06: injectable grounding worker factory (defaults to utilityProcess). */
+  readonly groundingWorkerFactory?: GroundingWorkerFactory;
 }
 
 /**
@@ -239,6 +265,17 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
   });
   supervisorRef = supervisor;
 
+  // T06: live local-vision fallback wired to the supervisor, runtime module,
+  // and worker-failed lifecycle handler.
+  let notifyWorkerFailed: () => void = () => undefined;
+  const visionFallback = new ComputerUseVisionFallbackService({
+    supervisor,
+    workerFactory: deps.groundingWorkerFactory ?? createGroundingWorkerProcessFactory(),
+    resolveModel: (runtimeId): Promise<ResolvedLocalAiRuntime | null> => deps.runtimeModule.resolveForUse(runtimeId),
+    resolveRuntime: (): Promise<ResolvedLocalAiRuntime | null> => deps.runtimeModule.resolveForUse(GROUNDING_RUNTIME_ID),
+    onWorkerFailed: (): void => notifyWorkerFailed(),
+  });
+
   // Audit R04: ONE unified host-owned session service shared by renderer IPC and public tools.
   const startOwnedSession = async (input: { targetWindowId: string }): Promise<ComputerUseSessionSummary> => {
     const verdict = evaluatePermission(livePermissions(), "observe");
@@ -257,6 +294,7 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
   };
   const stopOwnedSession = (sessionId: string, reason = "user_request"): Promise<ComputerUseSessionSummary> =>
     record(supervisor.stopSession(sessionId), reason).then((summary) => {
+      visionFallback.cancelForGeneration(summary.generation);
       target.processId = null;
       sessionAuthority.clearSession(sessionId);
       return summary;
@@ -267,7 +305,10 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     sessionId: string,
     reason: "user_request" | "human_input" | "focus_change" | "handoff" = "user_request"
   ): Promise<ComputerUseSessionSummary> =>
-    record(supervisor.pauseSession(sessionId, reason), reason);
+    record(supervisor.pauseSession(sessionId, reason), reason).then((summary) => {
+      visionFallback.cancelForGeneration(summary.generation);
+      return summary;
+    });
 
   const resumeOwnedSession = async (sessionId: string): Promise<ComputerUseSessionSummary> => {
     const verdict = evaluatePermission(livePermissions(), "observe");
@@ -324,6 +365,7 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
   // asynchronously and served from the last snapshot.
   const readiness = {
     value: "not_installed" as GroundingReadiness,
+    provider: null as string | null,
     readyModels: new Set<string>(),
     refresh: async (): Promise<void> => {
       try {
@@ -336,6 +378,15 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
           model,
           selectedModelId: selected,
         });
+        const resolvedRuntime =
+          readiness.value === "ready"
+            ? await deps.runtimeModule.resolveForUse(GROUNDING_RUNTIME_ID).catch(() => null)
+            : null;
+        const declaredProviders = resolvedRuntime?.manifest?.executionProviders;
+        readiness.provider =
+          readiness.value === "ready"
+            ? (declaredProviders && declaredProviders.length > 0 ? declaredProviders[0] : "cpu")
+            : null;
         readiness.readyModels.clear();
         for (const id of LOCAL_AI_MODEL_RUNTIME_IDS) {
           const status = await deps.runtimeModule.getStatus(id);
@@ -343,6 +394,7 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
         }
       } catch (error) {
         readiness.value = process.platform === "win32" ? "not_installed" : "unsupported_target";
+        readiness.provider = null;
         console.warn("[computer-use] readiness refresh failed:", error);
       }
     },
@@ -359,19 +411,18 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     })
     .catch(() => undefined);
 
-  // T01b/R04: the nine public tools run through the SAME host-owned session
-  // service and authority checks as renderer IPC.
+  // T01b/R04/R05: the nine public tools run through the SAME host-owned session
+  // service and derive capabilities from live negotiated backend readiness + permissions.
   setComputerUseHostToolDeps({
-    capabilities: () => ({
-      available: process.platform === "win32",
-      supportedActions: ["click", "double_click", "right_click", "type_text", "scroll", "move_pointer", "drag", "key", "hotkey"],
-      grounder: {
-        state: readiness.value === "ready" ? "ready" : readiness.value,
-        provider: readiness.value === "ready" ? "cpu" : "none",
-      },
-      plannerMode: effectivePlannerMode(),
-      displaySupport: { multiMonitor: false, mixedDpi: false },
-    }),
+    capabilities: () =>
+      deriveCapabilitiesSnapshot({
+        platform: process.platform,
+        negotiated: backendOwnership.lastCapabilities(),
+        groundingReadiness: readiness.value,
+        groundingProvider: readiness.provider,
+        plannerMode: effectivePlannerMode(),
+        permissions: livePermissions(),
+      }),
     startSession: (input) => startOwnedSession({ targetWindowId: input.targetWindowId }),
     stopSession: (sessionId) => stopOwnedSession(sessionId, "tool_stop"),
     pauseSession: (sessionId) => pauseOwnedSession(sessionId, "handoff"),
@@ -380,6 +431,8 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     currentObservation: (sessionId) => supervisor.getCurrentObservation(sessionId),
     registerAccessibilityTarget: (sessionId, observationId, capturePoint, region) =>
       supervisor.registerAccessibilityTarget(sessionId, observationId, capturePoint, region),
+    findWithVision: (sessionId, observationId, targetDescription) =>
+      visionFallback.findWithVision(sessionId, observationId, targetDescription),
     dispatch: (sessionId, request, actionClass) =>
       supervisor.dispatch(sessionId, request, actionClass).then((outcome) => {
         // Only the action KIND is recorded — never handles, text or points.
@@ -392,12 +445,24 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     assertSessionOwner: (sessionId, ctx) => sessionAuthority.assertSessionOwner(sessionId, ctx?.conversationId),
     assertHandoffConfirmed: (sessionId) => sessionAuthority.assertHandoffConfirmed(sessionId),
     onSessionStopped: (sessionId) => sessionAuthority.clearSession(sessionId),
+    buildVisualArtifacts: (sessionId, observation) => {
+      const summary = supervisor.getSummary(sessionId);
+      return buildVisualPlannerImageArtifacts({
+        settings: settings(),
+        provider: deps.plannerProvider?.() ?? null,
+        aiEnabled: isAiEnabled(),
+        sessionPlannerMode: summary.plannerMode,
+        sessionState: summary.state,
+        observation,
+      }).artifacts;
+    },
   });
 
   // T03: OS and application events reach every active session. Electron's
   // shim narrows app/powerMonitor/screen; reach the event APIs structurally.
   // T08: every lifecycle transition is mirrored into sanitized history
   // (see `record` above).
+  const measurements = new ComputerUseMeasurementService();
   const lifecycle = createSessionLifecycleHooks({
     activeSessions: () =>
       supervisor
@@ -410,10 +475,28 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     onError: (sessionId, event, error) =>
       console.error(`[computer-use] lifecycle ${event} failed for ${sessionId}:`, error),
   });
+  notifyWorkerFailed = (): void => {
+    void lifecycle.handle("worker-failed");
+  };
+  // T03/R03: stop any active session whose target window disappears.
+  const targetWatcher = createTargetWindowWatcher({
+    activeSessions: () =>
+      supervisor
+        .listSessions()
+        .filter((session) => session.state !== "STOPPED" && session.state !== "FAILED")
+        .map((session) => ({ sessionId: session.sessionId, targetWindowId: session.targetWindow?.windowId ?? null })),
+    listWindows: () => backendOwnership.discoverWindows(),
+    onTargetClosed: (windowId) => lifecycle.handle("target-closed", { windowId }),
+  });
+  targetWatcher.start();
   type EventSource = { on(event: string, listener: (...args: unknown[]) => void): unknown };
   const appEvents = app as unknown as EventSource & { once(event: string, listener: () => void): unknown };
   const powerMonitor = (electron as unknown as { powerMonitor?: EventSource }).powerMonitor;
-  appEvents.once("will-quit", () => void lifecycle.handle("quit"));
+  appEvents.once("will-quit", () => {
+    targetWatcher.stop();
+    void visionFallback.dispose();
+    void lifecycle.handle("quit");
+  });
   powerMonitor?.on("suspend", () => void lifecycle.handle("suspend"));
   powerMonitor?.on("resume", () => void lifecycle.handle("resume"));
   powerMonitor?.on("lock-screen", () => void lifecycle.handle("lock"));
@@ -429,6 +512,8 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     readiness,
     authorityWatch,
     lifecycle,
+    targetWatcher,
+    measurements,
     sessionAuthority,
     /** T05/R04: apply a planner toggle to any live session (including PAUSED/HANDOFF/OBSERVING). */
     setPlannerMode: (sessionId: string, mode: "visual" | "local_only"): void => {
@@ -459,6 +544,24 @@ export function createComputerUseComposition(deps: ComputerUseCompositionDeps): 
     },
     /** Audit R03: invalidate discovery/backend state on install or withdrawal. */
     invalidateBackend: (): Promise<void> => backendOwnership.invalidate(),
+    /** T02: what the managed backend installation looks like right now. */
+    backendInstallStatus: async (): Promise<BackendInspectState> =>
+      deps.backendInstaller ? deps.backendInstaller.inspect() : { state: "not_installed" },
+    /** T02: revoke the backend — sessions and the process stop BEFORE any file is removed. */
+    uninstallBackend: async (): Promise<{ removed: boolean; backendVersion?: string }> => {
+      if (!deps.backendInstaller) return { removed: false };
+      const result = await deps.backendInstaller.uninstall({
+        beforeRemove: async () => {
+          // The lifecycle policy stops every active session (disposing the
+          // bound backend process) and then invalidates the ownership state;
+          // Windows keeps the files of a running process locked, so the owner
+          // always lets go first.
+          await lifecycle.handle("backend-uninstalled");
+        },
+      });
+      void readiness.refresh();
+      return result;
+    },
     groundingReadiness: (): GroundingReadiness => {
       void readiness.refresh();
       return readiness.value;
@@ -476,6 +579,8 @@ export interface ComputerUseComposition {
   };
   readonly authorityWatch: AutomationAuthorityWatch;
   readonly lifecycle: ComputerUseLifecycleHooks;
+  readonly targetWatcher: TargetWindowWatcher;
+  readonly measurements: ComputerUseMeasurementService;
   readonly sessionAuthority: ComputerUseSessionAuthority;
   setPlannerMode(sessionId: string, mode: "visual" | "local_only"): void;
   startSession(input: { readonly targetWindowId: string }): Promise<ComputerUseSessionSummary>;
@@ -487,6 +592,8 @@ export interface ComputerUseComposition {
   resumeSession(sessionId: string): Promise<ComputerUseSessionSummary>;
   listWindows(): Promise<ComputerUseWindowInfo[]>;
   invalidateBackend(): Promise<void>;
+  backendInstallStatus(): Promise<BackendInspectState>;
+  uninstallBackend(): Promise<{ removed: boolean; backendVersion?: string }>;
   groundingReadiness(): GroundingReadiness;
   isModelReady(runtimeId: string): boolean;
 }

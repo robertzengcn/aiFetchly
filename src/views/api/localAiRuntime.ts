@@ -10,6 +10,9 @@ import {
   LOCAL_AI_RUNTIME_REPAIR,
   LOCAL_AI_RUNTIME_REMOVE,
   LOCAL_AI_RUNTIME_PROGRESS,
+  LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET,
+  LOCAL_AI_RUNTIME_INSTALL_SET,
+  LOCAL_AI_RUNTIME_LIST_GROUP,
 } from "@/config/channellist";
 import type {
   LocalAiRuntimeDownloadProgress,
@@ -17,6 +20,10 @@ import type {
   LocalAiRuntimeInstallOffer,
   LocalAiRuntimeInstallRequest,
   LocalAiRuntimeInstallResult,
+  LocalAiRuntimeInstallSetOffer,
+  LocalAiRuntimeInstallSetRequest,
+  LocalAiRuntimeInstallSetResult,
+  LocalAiRuntimeGroupId,
   LocalAiRuntimeStatus,
   LocalAiRuntimeUpdateOffer,
 } from "@/entityTypes/localAiRuntimeTypes";
@@ -76,6 +83,30 @@ export async function removeLocalAiRuntime(
     runtimeId,
     removeModels,
   })) as { removed: boolean };
+}
+
+// Audit R07: the v2 component operations the main process already registers —
+// install sets (ONNX runtime + grounding model under one consent) and the
+// grouped status list — were unreachable from the renderer.
+export async function listLocalAiRuntimeGroup(
+  groupId: LocalAiRuntimeGroupId,
+): Promise<LocalAiRuntimeStatus[]> {
+  const resp = await windowInvoke(LOCAL_AI_RUNTIME_LIST_GROUP, { groupId });
+  return (resp as LocalAiRuntimeStatus[]) ?? [];
+}
+
+export async function prepareLocalAiRuntimeInstallSet(
+  runtimeIds: readonly LocalAiRuntimeId[],
+): Promise<LocalAiRuntimeInstallSetOffer> {
+  return (await windowInvoke(LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET, {
+    runtimeIds,
+  })) as LocalAiRuntimeInstallSetOffer;
+}
+
+export async function installLocalAiRuntimeInstallSet(
+  input: LocalAiRuntimeInstallSetRequest,
+): Promise<LocalAiRuntimeInstallSetResult> {
+  return (await windowInvoke(LOCAL_AI_RUNTIME_INSTALL_SET, input)) as LocalAiRuntimeInstallSetResult;
 }
 
 /**

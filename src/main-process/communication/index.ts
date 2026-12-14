@@ -70,15 +70,21 @@ import { createComputerUseComposition } from "@/main-process/communication/compu
 import { createPlannerProviderReader } from "@/service/computerUse/ComputerUsePlannerProvider";
 import {
   createInstalledBackendResolver,
+  nodeBackendIdentityProbe,
   readInstalledBackendInstallation,
   type InstalledBackendInstallation,
 } from "@/service/computerUse/ComputerUseBackendLaunch";
+import {
+  createBackendInstaller,
+  nodeBackendInstallerFs,
+} from "@/service/computerUse/ComputerUseBackendInstaller";
 import { getSharedMcpSessionPool } from "@/service/MCPToolService";
 import {
   createComputerUseHistory,
   createComputerUseHistoryStore,
   resolveComputerUseHistoryDbPath,
 } from "@/service/computerUse/ComputerUseHistory";
+import { createComputerUseTraceStore } from "@/service/computerUse/ComputerUseTraceStore";
 import { Token } from "@/modules/token";
 import { USERSDBPATH } from "@/config/usersetting";
 import fs from "node:fs/promises";
@@ -225,6 +231,9 @@ export function registerCommunicationIpcHandlers(
       }
     };
     const computerUseDataDir = join(app.getPath("userData"), "computer-use");
+    // Audit R09: ONE read returns the installation record together with the
+    // launch profile shipped beside it — the profile is never read a second
+    // time, so it cannot disagree with the identity that was verified.
     const readBackendInstallation = () : Promise<{ readonly installation: InstalledBackendInstallation; readonly launchProfile: unknown; } | null> =>
       readInstalledBackendInstallation({
         recordPath: join(computerUseDataDir, "backend-installation.json"),
@@ -232,17 +241,36 @@ export function registerCommunicationIpcHandlers(
         readLaunchProfile: (runtimeRoot) =>
           fs.readFile(join(runtimeRoot, "launch-profile.json"), "utf8").then(JSON.parse),
       });
+    // Audit R09: the launch identity is re-established from the installation's
+    // actual bytes (upstream lock, dependency lock, launch profile, interpreter)
+    // before any backend process is started.
+    const backendIdentityProbe = nodeBackendIdentityProbe();
+    // Audit R03: a backend failure (deadline, exit, disconnect) stops every
+    // active session through the lifecycle policy. The composition is created
+    // below, so the callback is bound through a late reference.
+    let notifyBackendFailed: (reason: string) => void = () => undefined;
     const resolveBackend = createInstalledBackendResolver({
       pool: getSharedMcpSessionPool(),
-      readInstallation: async () => (await readBackendInstallation())?.installation ?? null,
-      readLaunchProfile: async (installation) =>
-        fs.readFile(join(installation.runtimeRoot, "launch-profile.json"), "utf8").then(JSON.parse),
+      readInstalled: readBackendInstallation,
+      probe: backendIdentityProbe,
+      onBackendFailed: (reason) => notifyBackendFailed(reason),
+    });
+    // T02: the managed backend installer — the producer of the record the
+    // resolver reads. It verifies a delivered closure against the plugin's
+    // bound template and writes `backend-installation.json` only for bytes
+    // whose identity it re-established. Launch probing happens at the first
+    // session start through the transport's strict readiness gate.
+    const backendInstaller = createBackendInstaller({
+      dataDir: computerUseDataDir,
+      fs: nodeBackendInstallerFs(),
+      probe: backendIdentityProbe,
     });
     const computerUse = createComputerUseComposition({
       runtimeModule,
       settingsStore: computerUseSettings,
       plannerProvider,
       resolveBackend,
+      backendInstaller,
       // T08: sanitized history through the app's database (Models/Entities).
       // Audit R08: stored in the ACTIVE profile database (USERSDBPATH) — never
       // the application-level userData directory, which would replace the live
@@ -263,6 +291,15 @@ export function registerCommunicationIpcHandlers(
           console.warn(`[computer-use] history write failed (${operation}):`, error instanceof Error ? error.message : error),
       }),
     });
+    notifyBackendFailed = (reason: string): void => {
+      console.warn(`[computer-use] desktop backend failed: ${reason}`);
+      void computerUse.lifecycle.handle("backend-failed");
+    };
+    const traceStore = createComputerUseTraceStore({
+      tracesDir: join(computerUseDataDir, "traces"),
+      isEnabled: () => computerUseSettings.read().debugCaptureEnabled,
+      retentionDays: () => computerUseSettings.read().debugRetentionDays,
+    });
     registerComputerUseIpcHandlers({
       listSessions: () => computerUse.supervisor.listSessions(),
       startSession: (input) => computerUse.startSession(input),
@@ -274,6 +311,11 @@ export function registerCommunicationIpcHandlers(
       isModelReady: (runtimeId) => computerUse.isModelReady(runtimeId),
       plannerProvider,
       onPlannerModeChanged: (sessionId, mode) => computerUse.setPlannerMode(sessionId, mode),
+      backendInstallStatus: () => computerUse.backendInstallStatus(),
+      uninstallBackend: () => computerUse.uninstallBackend(),
+      listTraces: () => traceStore.listTraces(),
+      exportReviewedTrace: (input) => traceStore.exportReviewedTrace(input),
+      pruneTraces: () => traceStore.prune(),
     });
     registerAIProviderIpcHandlers();
     registerAiChatVoiceIpcHandlers();

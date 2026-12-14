@@ -27,6 +27,7 @@ import {
   evaluatePermission,
   type ComputerUsePermissionState,
 } from "@/service/computerUse/ComputerUsePermissions";
+import type { ImageModelArtifact } from "@/entityTypes/aiImageAttachmentToolTypes";
 
 export const COMPUTER_USE_TOOL_NAMES = [
   "computer_capabilities",
@@ -51,7 +52,9 @@ export interface ComputerUseCapabilitiesInfo {
   readonly available: boolean;
   readonly backendVersion?: string;
   readonly protocolVersion?: string;
+  readonly contractVersion?: number;
   readonly supportedActions: readonly string[];
+  readonly permissions?: Readonly<Record<string, string>>;
   readonly grounder: { readonly state: string; readonly provider: string };
   readonly plannerMode: string;
   readonly displaySupport: { readonly multiMonitor: boolean; readonly mixedDpi: boolean };
@@ -74,6 +77,7 @@ const INPUT_KEY_ALIASES: Readonly<Record<string, string>> = {
   targetDescription: "target_description",
   expectedState: "expected_state",
   targetWindowId: "target_window_id",
+  targetRef: "target_window_id",
   actionId: "action_id",
   toHandle: "to_handle",
 };
@@ -148,6 +152,14 @@ export interface ComputerUseHostToolDeps {
   assertHandoffConfirmed?: (sessionId: string) => void;
   /** Audit R04: clean up authority records when stopped. */
   onSessionStopped?: (sessionId: string) => void;
+  /**
+   * T05: produce bounded transient target-only visual-planner artifacts for an
+   * observation ONLY when live consent, provider, and sensitivity checks pass.
+   */
+  buildVisualArtifacts?: (
+    sessionId: string,
+    observation: ComputerUseObservation
+  ) => readonly ImageModelArtifact[];
 }
 
 export interface ComputerUseToolError {
@@ -237,8 +249,14 @@ function failed(error: ComputerUseError, stage: string): ComputerUseToolResult {
   return { error: toolError(error, stage) };
 }
 
+const TOOL_IMAGE_DATA_URI_PATTERN = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi;
+
 function boundText(text: string): string {
-  return text.length > MAX_STRUCTURED_TEXT_CHARS ? `${text.slice(0, MAX_STRUCTURED_TEXT_CHARS)}…` : text;
+  // T05: screenshots and embedded image data URIs stay out of ordinary tool JSON.
+  const scrubbed = text.replace(TOOL_IMAGE_DATA_URI_PATTERN, "[image-redacted]");
+  return scrubbed.length > MAX_STRUCTURED_TEXT_CHARS
+    ? `${scrubbed.slice(0, MAX_STRUCTURED_TEXT_CHARS)}…`
+    : scrubbed;
 }
 
 function observationRecord(observation: ComputerUseObservation): Record<string, unknown> {
@@ -358,7 +376,12 @@ async function startSessionTool(
   deps.assertTrustedStart?.(input.target_window_id, context);
   const summary = await deps.startSession({ targetWindowId: input.target_window_id, purpose: input.purpose }, context);
   deps.onSessionStarted?.(summary, context);
-  return { sessionId: summary.sessionId, state: summary.state, plannerMode: summary.plannerMode ?? "local_only" };
+  return {
+    sessionId: summary.sessionId,
+    state: summary.state,
+    plannerMode: summary.plannerMode ?? "local_only",
+    scopedCapabilities: deps.capabilities(),
+  };
 }
 
 async function observeTool(
@@ -396,8 +419,20 @@ async function findTool(
       groundingSource: "accessibility",
     };
   }
-  const vision = await deps.findWithVision?.(input.session_id, observation.metadata.observationId, input.target_description).catch(() => null);
-  if (vision) return { targetHandle: vision.targetHandle, source: vision.source, groundingSource: vision.source };
+  if (deps.findWithVision) {
+    try {
+      const vision = await deps.findWithVision(
+        input.session_id,
+        observation.metadata.observationId,
+        input.target_description
+      );
+      if (vision) return { targetHandle: vision.targetHandle, source: vision.source, groundingSource: vision.source };
+    } catch (error) {
+      if (error instanceof ComputerUseError && error.code !== "target_not_found") {
+        throw error;
+      }
+    }
+  }
   throw new ComputerUseError("target_not_found", "No control matches the description", "after_reobserve");
 }
 
@@ -490,7 +525,12 @@ async function requestHandoffTool(
 ): Promise<ComputerUseToolResult> {
   deps.assertSessionOwner?.(input.session_id, context);
   const summary = await deps.pauseSession(input.session_id, "handoff");
-  return { state: summary.state, automaticInput: "revoked" };
+  return {
+    sessionId: summary.sessionId,
+    state: summary.state,
+    automaticInput: "revoked",
+    inputRevoked: true,
+  };
 }
 
 async function resumeAfterHandoffTool(
@@ -505,7 +545,12 @@ async function resumeAfterHandoffTool(
   const summary = await deps.resumeSession(input.session_id);
   // A fresh observation is mandatory before any further input.
   const observation = await deps.observe(input.session_id);
-  return { state: summary.state, observation: observationRecord(observation) };
+  return {
+    sessionId: summary.sessionId,
+    state: summary.state,
+    observationId: observation.metadata.observationId,
+    observation: observationRecord(observation),
+  };
 }
 
 async function stopSessionTool(
@@ -514,7 +559,11 @@ async function stopSessionTool(
 ): Promise<ComputerUseToolResult> {
   const summary = await deps.stopSession(input.session_id);
   deps.onSessionStopped?.(input.session_id);
-  return { state: summary.state };
+  return {
+    sessionId: summary.sessionId,
+    state: summary.state,
+    stopped: summary.state === "STOPPED",
+  };
 }
 
 const TOOL_HANDLERS: Record<ComputerUseToolName, ToolHandler> = {
@@ -580,6 +629,82 @@ export function hasComputerUseHostToolDeps(): boolean {
 /** Whether the nine tools may be advertised at all on this platform/build. */
 export function isComputerUseToolingAvailable(): boolean {
   return process.platform === "win32" && registry !== null;
+}
+
+export interface ComputerUseChatToolExecution {
+  readonly success: boolean;
+  readonly result: ComputerUseToolResult;
+  /** T05: transient target-only image artifacts — NEVER copied into `result`. */
+  readonly modelArtifacts?: readonly ImageModelArtifact[];
+}
+
+/**
+ * T05: execute a Computer Use public tool and separate safe metadata-only tool
+ * JSON (`result`) from optional transient visual-planner images (`modelArtifacts`).
+ * Screenshots NEVER appear inside `result`.
+ */
+export async function executeComputerUseToolForChat(
+  name: ComputerUseToolName,
+  params: unknown,
+  deps: ComputerUseHostToolDeps,
+  context?: ComputerUseToolContext
+): Promise<ComputerUseChatToolExecution> {
+  const capturedArtifacts: ImageModelArtifact[] = [];
+  const wrappedDeps: ComputerUseHostToolDeps = {
+    ...deps,
+    observe: async (sessionId) => {
+      const obs = await deps.observe(sessionId);
+      const artifacts = deps.buildVisualArtifacts?.(sessionId, obs) ?? [];
+      capturedArtifacts.splice(0, capturedArtifacts.length, ...artifacts);
+      // Record the exact attachment truth on metadata while stripping image bytes from JSON.
+      const { transientTargetImage: _strip, ...safeObs } = obs;
+      return {
+        ...safeObs,
+        metadata: {
+          ...safeObs.metadata,
+          plannerImageAttached: artifacts.length > 0,
+        },
+      };
+    },
+  };
+  const result = await executeComputerUseTool(name, params, wrappedDeps, context);
+  const failedResult = typeof result.error === "object" && result.error !== null;
+  if (!failedResult && (name === "computer_observe" || name === "computer_resume_after_handoff")) {
+    result.plannerImageAttached = capturedArtifacts.length > 0;
+  }
+  return {
+    success: !failedResult,
+    result,
+    ...(!failedResult && capturedArtifacts.length > 0 ? { modelArtifacts: capturedArtifacts } : {}),
+  };
+}
+
+/** Executor entry returning sibling transient visual-planner artifacts when approved. */
+export async function executeComputerUseToolWithArtifactsFromRegistry(
+  name: string,
+  params: unknown,
+  context?: ComputerUseToolContext
+): Promise<ComputerUseChatToolExecution> {
+  if (!isComputerUseToolName(name)) {
+    return {
+      success: false,
+      result: { error: { errorCode: "protocol_mismatch", message: `Unknown Computer Use tool ${name}`, stage: "dispatch", retryClass: "none" } },
+    };
+  }
+  if (!registry) {
+    return {
+      success: false,
+      result: {
+        error: {
+          errorCode: "backend_unavailable",
+          message: "Computer Use is not available in this build",
+          stage: "startup",
+          retryClass: "none",
+        },
+      },
+    };
+  }
+  return executeComputerUseToolForChat(name, params, registry, context);
 }
 
 /** Executor entry: route one tool through the installed surface with caller context. */

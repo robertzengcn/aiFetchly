@@ -104,14 +104,28 @@ describe("T01b: the nine public tools", () => {
 
   it("start/stop/handoff/resume drive the supervisor and return states, never coordinates", async () => {
     const env = deps();
-    expect(await executeComputerUseTool("computer_start_session", { target_window_id: "win-1", purpose: "fill the lead list" }, env.deps)).toEqual({ sessionId: SESSION, state: "READY", plannerMode: "local_only" });
-    expect(await executeComputerUseTool("computer_request_handoff", { session_id: SESSION, reason: "sign-in prompt" }, env.deps)).toEqual({ state: "HANDOFF", automaticInput: "revoked" });
+    expect(await executeComputerUseTool("computer_start_session", { target_window_id: "win-1", purpose: "fill the lead list" }, env.deps)).toMatchObject({
+      sessionId: SESSION,
+      state: "READY",
+      plannerMode: "local_only",
+      scopedCapabilities: expect.objectContaining({ available: true }),
+    });
+    expect(await executeComputerUseTool("computer_request_handoff", { session_id: SESSION, reason: "sign-in prompt" }, env.deps)).toEqual({
+      sessionId: SESSION,
+      state: "HANDOFF",
+      automaticInput: "revoked",
+      inputRevoked: true,
+    });
     expect(env.calls.pauseSession?.[0]).toEqual([SESSION, "handoff"]);
     const resumed = await executeComputerUseTool("computer_resume_after_handoff", { session_id: SESSION }, env.deps);
     expect(resumed.state).toBe("READY");
     // Resume carries a FRESH observation.
     expect((resumed.observation as Record<string, unknown>).observationId).toBe("obs-1");
-    expect(await executeComputerUseTool("computer_stop_session", { session_id: SESSION }, env.deps)).toEqual({ state: "STOPPED" });
+    expect(await executeComputerUseTool("computer_stop_session", { session_id: SESSION }, env.deps)).toEqual({
+      sessionId: SESSION,
+      state: "STOPPED",
+      stopped: true,
+    });
     expect(JSON.stringify(resumed)).not.toMatch(/capturePoint|"x":\s*\d+/);
   });
 
@@ -245,7 +259,11 @@ describe("T01b: the nine public tools", () => {
     expect(result.error).toMatchObject({ errorCode: "ai_disabled" });
     expect(off.calls.observe).toBeUndefined();
     // Stop remains available regardless of permissions (audit D02).
-    expect(await executeComputerUseTool("computer_stop_session", { session_id: SESSION }, off.deps)).toEqual({ state: "STOPPED" });
+    expect(await executeComputerUseTool("computer_stop_session", { session_id: SESSION }, off.deps)).toEqual({
+      sessionId: SESSION,
+      state: "STOPPED",
+      stopped: true,
+    });
   });
 
   it("invalid arguments and unknown session ids are rejected before any supervisor call", async () => {
@@ -267,7 +285,11 @@ describe("T01b: registry and executor entry", () => {
 
   it("routes through the installed surface and fails typed without one", async () => {
     setComputerUseHostToolDeps(deps().deps);
-    expect(await executeComputerUseToolFromRegistry("computer_stop_session", { session_id: SESSION })).toEqual({ state: "STOPPED" });
+    expect(await executeComputerUseToolFromRegistry("computer_stop_session", { session_id: SESSION })).toEqual({
+      sessionId: SESSION,
+      state: "STOPPED",
+      stopped: true,
+    });
     setComputerUseHostToolDeps(null);
     expect((await executeComputerUseToolFromRegistry("computer_observe", { session_id: SESSION })).error).toMatchObject({ errorCode: "backend_unavailable", stage: "startup" });
     expect((await executeComputerUseToolFromRegistry("computer_format_disk", {})).error).toMatchObject({ errorCode: "protocol_mismatch" });

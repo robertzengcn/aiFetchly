@@ -43,6 +43,7 @@ import {
   LOCAL_AI_RUNTIME_PREPARE_INSTALL,
   LOCAL_AI_RUNTIME_INSTALL,
   LOCAL_AI_RUNTIME_CANCEL_INSTALL,
+  LOCAL_AI_RUNTIME_CHECK_UPDATE,
   LOCAL_AI_RUNTIME_REPAIR,
   LOCAL_AI_RUNTIME_REMOVE,
   LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET,
@@ -225,6 +226,47 @@ describe("local-ai-runtime IPC registration", () => {
     ]) {
       expect(handlers.has(channel)).toBe(true);
     }
+  });
+
+  it("R07: grounding (v2 catalog) ids pass every per-runtime channel end to end", async () => {
+    // Status, ordinary prepare/install, update check, repair and remove must
+    // accept the v2 ids at the IPC boundary; a v1-only id schema used to make
+    // every grounding operation unreachable from the renderer.
+    const status = await invoke(LOCAL_AI_RUNTIME_STATUS, { runtimeId: "grounding-onnxruntime" });
+    expect(status.status).toBe(true);
+    expect(stub.getStatus).toHaveBeenCalledWith("grounding-onnxruntime");
+
+    const prepared = await invoke(LOCAL_AI_RUNTIME_PREPARE_INSTALL, {
+      runtimeId: "grounding-model-gui-actor-2b-int4",
+    });
+    expect(prepared.status).toBe(true);
+    expect(stub.prepareInstall).toHaveBeenCalledWith("grounding-model-gui-actor-2b-int4");
+
+    const installed = await invoke(LOCAL_AI_RUNTIME_INSTALL, {
+      operationId: "11111111-2222-4333-8444-555555555555",
+      runtimeId: "grounding-model-gui-actor-2b-int4",
+      expectedRuntimeVersion: "0.9.0",
+      consentToken: "22222222-3333-4444-8555-666666666666",
+    });
+    expect(installed.status).toBe(true);
+    expect(stub.install).toHaveBeenCalledWith({
+      operationId: "11111111-2222-4333-8444-555555555555",
+      runtimeId: "grounding-model-gui-actor-2b-int4",
+      expectedRuntimeVersion: "0.9.0",
+      consentToken: "22222222-3333-4444-8555-666666666666",
+    });
+
+    const update = await invoke(LOCAL_AI_RUNTIME_CHECK_UPDATE, { runtimeId: "grounding-onnxruntime" });
+    expect(update.status).toBe(true);
+    const repaired = await invoke(LOCAL_AI_RUNTIME_REPAIR, { runtimeId: "grounding-onnxruntime" });
+    expect(repaired.status).toBe(true);
+    expect(stub.repair).toHaveBeenCalledWith("grounding-onnxruntime");
+    const removed = await invoke(LOCAL_AI_RUNTIME_REMOVE, {
+      runtimeId: "grounding-model-gui-actor-2b-fp16",
+      removeModels: true,
+    });
+    expect(removed.status).toBe(true);
+    expect(stub.remove).toHaveBeenCalledWith({ runtimeId: "grounding-model-gui-actor-2b-fp16", removeModels: true });
   });
 
   it("T07: prepare-install-set routes the runtime ids to the module and returns the offer", async () => {

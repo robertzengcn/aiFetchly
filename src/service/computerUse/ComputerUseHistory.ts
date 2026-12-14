@@ -88,6 +88,7 @@ export const HISTORY_REASON_MAX_CHARS = 200;
  * shapes (bearer/JWT tokens, vendor key ids, URL credentials, long digit runs
  * such as card/ID numbers and e-mail addresses), not only a selected few.
  */
+const DATA_IMAGE_URI_PATTERN = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi;
 const PATH_PATTERN = /[A-Za-z]:\\[^\s]*|\/(?:Users|home|etc|private|tmp|var)\/[^\s]*/g;
 const SECRET_PATTERN = /(password|passwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*\S+/gi;
 const URL_CREDENTIAL_PATTERN = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
@@ -103,6 +104,7 @@ const CONTROL_PATTERN = /[\u0000-\u001f\u007f]+/g;
 /** Bound and redact untrusted text before it reaches the database. */
 export function sanitizeHistoryText(value: string, maxChars: number): string {
   return value
+    .replace(DATA_IMAGE_URI_PATTERN, "[image-redacted]")
     .replace(PATH_PATTERN, "[path]")
     .replace(URL_CREDENTIAL_PATTERN, "$1[redacted]@")
     // Specific token shapes first, so a generic `authorization: <value>`

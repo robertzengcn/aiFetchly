@@ -283,6 +283,7 @@ export const localAiRuntimeActiveStateSchema = z
 
 export {
   runtimeIdSchema,
+  runtimeIdV2Schema,
   runtimePlatformSchema,
   runtimeArchSchema,
   semverSchema,
