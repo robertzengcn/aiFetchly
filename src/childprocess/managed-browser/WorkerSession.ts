@@ -559,9 +559,12 @@ export class WorkerSession {
             inputDispatched: info.inputDispatched,
           });
         },
-        // E13/D-FR-16: the worker-side gate authorizes a goto only against
-        // observed link URLs and the current page.
-        observedUrlKeys: this.observedUrlKeys,
+        // E13/D-FR-16: once an observation has harvested links, the
+        // worker-side gate authorizes a goto only against observed link URLs
+        // and the current page. Before any links have been observed (e.g. the
+        // initial startSession navigation to requestedStartUrl), the allowlist
+        // check in evaluateNavigationTarget governs.
+        observedUrlKeys: this.activeObservedUrlKeys(),
         currentPageKey: ((): string | null => {
           try {
             const u = new URL(page.url());
@@ -665,6 +668,10 @@ export class WorkerSession {
       this.currentRunActionsAbort = null;
         this.currentDispatchFlag = null;
     }
+  }
+
+  private activeObservedUrlKeys(): ReadonlySet<string> | undefined {
+    return this.observedUrlKeys.size > 0 ? this.observedUrlKeys : undefined;
   }
 
   /**
