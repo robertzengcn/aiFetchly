@@ -242,6 +242,70 @@ it("starts a public worker ready without navigating to YouTube or reading accoun
   await session.dispose("user_stop");
 });
 
+it("allows initial startSession navigation to an allowed start_url on non-public sessions before first observation", async () => {
+  const messages: ManagedBrowserOutboundMessage[] = [];
+  const navigations: string[] = [];
+  const evidence = {
+    ...mismatchedEvidence,
+    browserMajor: 999,
+    userAgentMajor: 999,
+    userAgent: "Mozilla/5.0 Chrome/999.0.0.1 Safari/537.36",
+  };
+  let currentUrl = "https://www.youtube.com/";
+  const page = fakePage(evidence);
+  page.url = (): string => currentUrl;
+  page.goto = async (url: string): Promise<unknown> => {
+    navigations.push(url);
+    currentUrl = url;
+    return undefined;
+  };
+  const browser = {
+    pages: async (): Promise<unknown[]> => [page],
+    newPage: async (): Promise<unknown> => page,
+    close: async (): Promise<void> => undefined,
+    defaultBrowserContext: (): {
+      setCookie: () => Promise<void>;
+      cookies: () => Promise<unknown[]>;
+    } => ({
+      setCookie: async (): Promise<void> => undefined,
+      cookies: async (): Promise<unknown[]> => [],
+    }),
+    process: (): { pid: number } => ({ pid: 4242 }),
+    on: (): undefined => undefined,
+  } as unknown as PuppeteerBrowserLike;
+  const session = new WorkerSession({
+    sessionId: "mb_start_nav_test",
+    sessionNonce: "nonce-start-nav-test",
+    send: (message): void => {
+      messages.push(message);
+    },
+    launchBrowser: async (): Promise<PuppeteerBrowserLike> => browser,
+  });
+  await session.startSession(
+    buildStartPayload({
+      platform: {
+        platformId: 2,
+        platformName: "YouTube",
+        loginUrl: "https://accounts.google.com/",
+        verificationUrl: "https://www.youtube.com/",
+        allowedDomainSuffixes: ["youtube.com", "google.com"],
+      },
+    })
+  );
+  // Immediately after SESSION_READY (before any OBSERVE), ManagedBrowserModule
+  // navigates to requestedStartUrl via RUN_ACTIONS.
+  await session.runActions("req-start-nav", {
+    actions: [{ type: "navigate", url: "https://www.youtube.com/feed/subscriptions" }],
+  });
+  const actionResult = messages.find(
+    (m): m is Extract<ManagedBrowserOutboundMessage, { type: "ACTION_RESULT" }> =>
+      m.type === "ACTION_RESULT"
+  );
+  expect(actionResult?.results[0]?.success).toBe(true);
+  expect(navigations).toContain("https://www.youtube.com/feed/subscriptions");
+  await session.dispose("user_stop");
+});
+
 // ---------------------------------------------------------------------------
 // F07: ACTION_RESULT carries the full step evidence
 // ---------------------------------------------------------------------------
@@ -408,8 +472,8 @@ describe("B06 challenge ordering in runActions", () => {
       newPage: async () => page,
       close: async () => undefined,
       defaultBrowserContext: (() => ({
-        setCookie: async () => undefined,
-        cookies: async () => [],
+        setCookie: async (): Promise<void> => undefined,
+        cookies: async (): Promise<unknown[]> => [],
       })) as unknown as PuppeteerBrowserLike["defaultBrowserContext"],
       process: () => ({ pid: 4242 }),
       on: () => undefined,
@@ -417,10 +481,10 @@ describe("B06 challenge ordering in runActions", () => {
     const session = new WorkerSession({
       sessionId: "mb_b06-challenge-1",
       sessionNonce: "b06-nonce-1",
-      send: (message) => {
+      send: (message): void => {
         raw.push(JSON.stringify(message));
       },
-      launchBrowser: async () => fakeBrowser,
+      launchBrowser: async (): Promise<PuppeteerBrowserLike> => fakeBrowser,
     });
     await session.startSession(
       buildStartPayload({

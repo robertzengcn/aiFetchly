@@ -21,6 +21,8 @@ import {
   publicObservationOf,
   type ManagedBrowserModuleDeps,
 } from "@/modules/ManagedBrowserModule";
+import { MANAGED_BROWSER_TIMEOUTS } from "@/config/managedBrowser";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import type { ManagedBrowserCacheCoordinator } from "@/modules/ManagedBrowserCacheModule";
 import { ManagedBrowserSettingsModule } from "@/modules/ManagedBrowserSettingsModule";
 import {
@@ -321,9 +323,13 @@ class FakeWorkerClient {
   }
 
   public failStart = false;
+  public startError: Error | null = null;
   public failStop = false;
 
   public async start(): Promise<void> {
+    if (this.startError) {
+      throw this.startError;
+    }
     if (this.failStart) {
       throw new Error("worker_start_timeout");
     }
@@ -436,6 +442,8 @@ function makeHarness(
     cache?: FakeCacheCoordinator;
     resolveCachePolicy?: ManagedBrowserModuleDeps["resolveCachePolicy"];
     useDefaultCachePolicy?: boolean;
+    startError?: Error;
+    idleTimeoutMs?: number;
   } = {}
 ): Harness {
   const lease = new FakeLease();
@@ -473,6 +481,9 @@ function makeHarness(
     ...overrides.settings,
   };
   const module = new ManagedBrowserModule({
+    ...(overrides.idleTimeoutMs !== undefined
+      ? { idleTimeoutMs: overrides.idleTimeoutMs }
+      : {}),
     settings: {
       getEffectiveSettings: async () => settings,
     } as unknown as ManagedBrowserSettingsModule,
@@ -497,6 +508,9 @@ function makeHarness(
     },
     workerClientFactory: (deps) => {
       const client = new FakeWorkerClient(deps, overrides.startScript);
+      if (overrides.startError) {
+        client.startError = overrides.startError;
+      }
       clients.push(client);
       return client as unknown as ManagedBrowserWorkerClient;
     },
@@ -1079,6 +1093,70 @@ describe("ManagedBrowserModule misc", () => {
     const observation = await h.module.observe(status.sessionId);
     expect(observation.origin).toBe("https://www.youtube.com");
     expect(h.module.getStatus(status.sessionId)?.pageRevision).toBe(1);
+  });
+
+  it("suppresses automatic sign-in offers for an answered page until the browser leaves it", async (): Promise<void> => {
+    const origin = "https://www.youtube.com";
+    const signInUrl = `${origin}/signup`;
+    let url = signInUrl;
+    let passwordVisible = true;
+    let pageRevision = 0;
+    const h = makeHarness({
+      startScript: {
+        OBSERVE: (): ManagedBrowserOutboundMessage => ({
+          protocolVersion: 2,
+          requestId: "req-offer-fixture",
+          sequence: pageRevision + 1,
+          sessionId: "mb_offer_fixture",
+          type: "OBSERVATION_RESULT",
+          observation: {
+            sessionId: "mb_offer_fixture",
+            observationId: `obs-${++pageRevision}`,
+            pageRevision,
+            url,
+            origin,
+            title: "Test form",
+            state: "ready",
+            elements: [],
+            visibleText: "",
+            notices: passwordVisible ? [{ code: "sensitive_field_visible" }] : [],
+            truncated: false,
+          },
+        }),
+      },
+    });
+    const offerCard = vi.fn();
+    h.module.setPasswordFieldCardOffer(offerCard);
+    const { sessionId } = await h.module.start({
+      accountId: ACCOUNT_ID,
+      conversationId: "signup-chat",
+      purpose: "test",
+    });
+
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledExactlyOnceWith({
+      sessionId,
+      conversationId: "signup-chat",
+      origin,
+    });
+
+    h.module.markCredentialCardAnswered(sessionId);
+    await h.module.requestHandoff(sessionId, "captcha_sensitive_flow");
+    const observed = await h.module.observe(sessionId);
+    expect(observed.notices).toContainEqual({ code: "sensitive_field_visible" });
+    passwordVisible = false;
+    await h.module.observe(sessionId);
+    passwordVisible = true;
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledTimes(1);
+
+    passwordVisible = false;
+    url = `${origin}/dashboard`;
+    await h.module.observe(sessionId);
+    passwordVisible = true;
+    url = signInUrl;
+    await h.module.observe(sessionId);
+    expect(offerCard).toHaveBeenCalledTimes(2);
   });
 
   it("getStatusByAccount finds the live session", async () => {
@@ -1826,7 +1904,10 @@ describe("TODO-MSB-009 script revision binding", () => {
         timeoutMs: 1_000,
         pageRevision: 3, // stale
       })
-    ).rejects.toMatchObject({ code: "stale_page_reference" });
+    ).rejects.toMatchObject({
+      code: "stale_page_reference",
+      reasonCode: "page_revision_mismatch: expected 7, got 3",
+    });
     // Matching revision executes.
     await expect(
       h.module.evaluateScript(status.sessionId, {
@@ -2383,5 +2464,137 @@ describe("start navigation timeout while the user has the browser", () => {
         new ManagedBrowserError("navigation_blocked")
       )
     ).toBe(false);
+  });
+});
+
+describe("ManagedBrowserModule.start worker start error classification", () => {
+  const cases: ReadonlyArray<{
+    readonly label: string;
+    readonly error: Error;
+    readonly expectedCode: string;
+    readonly expectedReasonCode: string;
+  }> = [
+    {
+      label: "missing worker entry file",
+      error: new Error("Managed browser worker file not found. Tried: a, b"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_file_not_found",
+    },
+    {
+      label: "worker exits before WORKER_READY",
+      error: new Error("worker_exited"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_exited_before_ready",
+    },
+    {
+      label: "app shutting down",
+      error: new Error("Application is shutting down; refusing worker start"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "app_shutting_down",
+    },
+    {
+      label: "actual ready handshake timeout",
+      error: new Error("worker_event_timeout"),
+      expectedCode: "worker_start_timeout",
+      expectedReasonCode: "worker_ready_timeout",
+    },
+    {
+      label: "unexpected fork error",
+      error: new Error("EACCES spawn"),
+      expectedCode: "worker_exited",
+      expectedReasonCode: "worker_spawn_failed",
+    },
+  ];
+
+  for (const testCase of cases) {
+    it(`maps ${testCase.label} to ${testCase.expectedCode}/${testCase.expectedReasonCode}`, async () => {
+      const h = makeHarness({ startError: testCase.error });
+      await expect(
+        h.module.start({ purpose: "classify-start-failure" })
+      ).rejects.toMatchObject({
+        code: testCase.expectedCode,
+        reasonCode: testCase.expectedReasonCode,
+      });
+      expect(h.lease.releaseCalls.length).toBeGreaterThanOrEqual(1);
+      expect(h.module.listActiveSessions()).toHaveLength(0);
+    });
+  }
+});
+
+describe("ManagedBrowserModule idle session auto-close", () => {
+  it("auto-closes a ready session after idleTimeoutMs of inactivity", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-close-test",
+    });
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    await vi.waitFor(
+      () => {
+        expect(h.module.listActiveSessions()).toHaveLength(0);
+      },
+      { timeout: 1_000 }
+    );
+    expect(h.lease.releaseCalls.length).toBeGreaterThanOrEqual(1);
+    expect(h.module.getStatus(status.sessionId)).toBeNull();
+  });
+
+  it("does not auto-close while the session is in user handoff", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-handoff-test",
+    });
+    await h.module.requestHandoff(status.sessionId, "user_requested");
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    expect(h.module.getStatus(status.sessionId)?.state).toBe("handoff");
+    await h.module.stop(status.sessionId, "user_stop");
+  });
+
+  it("uses at least a 30-minute default idleSessionMs so 10-minute user waits are not cut off", (): void => {
+    expect(MANAGED_BROWSER_TIMEOUTS.idleSessionMs).toBeGreaterThanOrEqual(
+      30 * 60_000
+    );
+  });
+
+  it("does not auto-close a ready session while an observation is pinned for approval", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-approval-pin-test",
+    });
+    await h.module.setObservationPin(status.sessionId, "obs-pin-1", true);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(h.module.listActiveSessions()).toHaveLength(1);
+    expect(h.module.getStatus(status.sessionId)?.state).toBe("ready");
+    await h.module.setObservationPin(status.sessionId, "obs-pin-1", false);
+    await h.module.stop(status.sessionId, "user_stop");
+  });
+
+  it("does not auto-close a ready session while an idle blocker (pending card or active runner) is registered", async () => {
+    const h = makeHarness({ idleTimeoutMs: 40 });
+    const status = await h.module.start({
+      accountId: ACCOUNT_ID,
+      purpose: "idle-blocker-test",
+    });
+    let blocked = true;
+    const unregister = registerIdleSessionBlocker(
+      (sessionId: string): boolean => blocked && sessionId === status.sessionId
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      expect(h.module.listActiveSessions()).toHaveLength(1);
+      expect(h.module.getStatus(status.sessionId)?.state).toBe("ready");
+      blocked = false;
+      await vi.waitFor(
+        () => {
+          expect(h.module.listActiveSessions()).toHaveLength(0);
+        },
+        { timeout: 1_000 }
+      );
+    } finally {
+      unregister();
+    }
   });
 });

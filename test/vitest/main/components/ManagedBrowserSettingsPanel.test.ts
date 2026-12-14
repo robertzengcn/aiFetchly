@@ -38,6 +38,7 @@ const baseSettings: EffectiveManagedBrowserSettings = {
       proxySwitchEnabled: true,
       parallelAgentsEnabled: true,
       browserDecisionEnabled: true,
+      alwaysAllowActions: false,
       decisionRoute: DEFAULT_DECISION_ROUTE,
 };
 
@@ -548,6 +549,21 @@ describe("ManagedBrowserSettingsPanel feature switches (T25/T29)", () => {
     await vi.waitFor(() =>
       expect(apiMocks.updateBrowserPreferences).toHaveBeenCalledWith({
         browserDecisionEnabled: false,
+      })
+    );
+  });
+
+  it("persists the alwaysAllowActions toggle through updateBrowserPreferences", async () => {
+    const wrapper = mountPanel();
+    await vi.waitFor(() =>
+      expect(apiMocks.getEffectiveBrowserSettings).toHaveBeenCalled()
+    );
+    await wrapper
+      .find("[data-testid='mb-toggle-always-allow-actions']")
+      .setValue(true as never);
+    await vi.waitFor(() =>
+      expect(apiMocks.updateBrowserPreferences).toHaveBeenCalledWith({
+        alwaysAllowActions: true,
       })
     );
   });

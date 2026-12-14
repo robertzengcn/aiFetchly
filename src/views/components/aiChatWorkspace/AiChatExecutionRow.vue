@@ -8,9 +8,22 @@
   >
     <WorkspaceStatusIndicator :visual="rowVisual" />
     <span class="row-main">
-      <!-- Primary label: human-readable action (FR-045). -->
-      <span class="row-label">{{ actionLabel }}</span>
-      <!-- Raw tool name: secondary monospace metadata for experts. -->
+      <!-- Primary label: human-readable action (FR-045). When the row is
+           bound to a persisted tool-call id, the label itself is clickable
+           to open the full detail popup — same look, not styled as a link.
+           -->
+      <button
+        v-if="execution.toolCallId"
+        type="button"
+        class="row-label row-label-clickable"
+        data-testid="workspace-execution-tool-label"
+        :title="t('aiChatV2.toolDetail.open_title') || 'View full request parameters and result'"
+        @click="emit('open-tool-detail', execution.toolCallId)"
+      >
+        {{ actionLabel }}
+      </button>
+      <span v-else class="row-label">{{ actionLabel }}</span>
+      <!-- Raw tool name: secondary monospace metadata for experts (plain text). -->
       <span v-if="rawNameShown" class="row-tool-name">{{ execution.toolName }}</span>
       <!-- Stage A §3.3 (FR-006): required-persistence failure — the localized
            reason replaces the tool summary; the tool is never re-run. -->
@@ -64,7 +77,12 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ToolExecutionStatus, ToolExecutionView } from "./toolExecutionProjection";
-import { actionLabelFor, UNKNOWN_TOOL_LABEL_KEY } from "./toolExecutionProjection";
+import {
+  actionLabelFor,
+  actionLabelKeyFor,
+  UNKNOWN_TOOL_LABEL_KEY,
+} from "./toolExecutionProjection";
+import { translateWithFallback } from "@/views/utils/workspaceErrorLocalization";
 import WorkspaceStatusIndicator from "./WorkspaceStatusIndicator.vue";
 import SemanticToolResult from "./SemanticToolResult.vue";
 import AiChatExecutionDetail from "./AiChatExecutionDetail.vue";
@@ -81,6 +99,13 @@ const emit = defineEmits<{
     e: 'use-generated-image',
     reference: { messageId: string; imageIndex: number } | null
   ): void;
+  /**
+   * Click the row's action label ("Running browser_get_status") → open the
+   * full persisted detail popup for the call (request parameters + result).
+   * Forwarded to the transcript, which owns the single shared dialog
+   * instance. The label keeps its normal styling — no link affordance.
+   */
+  (e: 'open-tool-detail', toolCallId: string): void;
 }>();
 void emit;
 
@@ -103,7 +128,12 @@ const terminal = computed(() => TERMINAL.includes(props.execution.status));
 
 const actionLabel = computed(() => {
   const known = actionLabelFor(props.execution.toolName);
-  if (known) return known;
+  if (known) {
+    const labelKey = actionLabelKeyFor(props.execution.toolName);
+    return labelKey
+      ? translateWithFallback((key) => t(key), labelKey, known)
+      : known;
+  }
   if (props.execution.isLegacyUnpaired) {
     return (
       t("workspaceChat.execution.legacyReceipt") || "Previous tool activity"
@@ -223,6 +253,27 @@ const rowVisual = computed<ConversationStatusVisual>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.row-label-clickable {
+  /* Clickable action label ("Running browser_get_status"): opens the full
+     persisted detail popup. Deliberately NOT link-styled — the label keeps
+     its normal color and text decoration; only the pointer cursor and the
+     focus outline signal interactivity. */
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.row-label-clickable:focus-visible {
+  outline: 1px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 
 .row-meta {

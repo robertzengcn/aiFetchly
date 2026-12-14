@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   getCredentialCardWaitRegistry,
   getAccountPickerWaitRegistry,
+  getSiteConfirmWaitRegistry,
+  hasPendingBrowserUserCard,
   BrowserCredentialLoginService,
 } from "@/service/browserLogin/BrowserCredentialLoginService";
 import { displayConversationOf } from "@/service/browserLogin/BrowserCredentialLoginService";
@@ -18,20 +20,29 @@ const fillLoginFormMock = vi.fn().mockResolvedValue({
   filledFieldStamps: ["user", "pass"],
 });
 
+// R-CAPTCHA-01: the handoff call must be observable from the service test.
+const requestHandoffMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({})
+);
+
+const observation = {
+  observationId: "obs-live",
+  pageRevision: 1,
+  url: "https://www.example.test/login",
+  origin: "https://www.example.test",
+  title: "Example",
+  state: "ready",
+  elements: [],
+  visibleText: "",
+  notices: [{ code: "sensitive_field_visible" }],
+  truncated: false,
+};
+const observeMock = vi.fn().mockResolvedValue(observation);
+
 vi.mock("@/modules/ManagedBrowserModule", () => ({
   getDefaultManagedBrowserModule: () => ({
-    observe: vi.fn().mockResolvedValue({
-      observationId: "obs-live",
-      pageRevision: 1,
-      url: "https://www.example.test/login",
-      origin: "https://www.example.test",
-      title: "Example",
-      state: "ready",
-      elements: [],
-      visibleText: "",
-      notices: [],
-      truncated: false,
-    }),
+    observe: (...args: unknown[]): ReturnType<typeof observeMock> =>
+      observeMock(...args),
     getStatus: () => ({
       sessionId: "mb_signin0001",
       accountId: 0,
@@ -43,7 +54,7 @@ vi.mock("@/modules/ManagedBrowserModule", () => ({
     fillLoginForm: (
       ...args: unknown[]
     ): ReturnType<typeof fillLoginFormMock> => fillLoginFormMock(...args),
-    requestHandoff: vi.fn().mockResolvedValue({}),
+    requestHandoff: requestHandoffMock,
     bindAccountToSession: vi.fn().mockResolvedValue(undefined),
   }),
 }));
@@ -120,9 +131,10 @@ describe("credential card wait registry (A-FR-05/06)", () => {
 
     const submit = reg.consume({ requestId: request.requestId, conversationId: "conv-1" });
     expect(submit).not.toBeNull();
-    submit!.resolve({ username: "u", password: "p", save: true, cancelled: false });
+    submit!.resolve({ username: "u", email: "", password: "p", save: true, cancelled: false });
     await expect(promise).resolves.toEqual({
       username: "u",
+      email: "",
       password: "p",
       save: true,
       cancelled: false,
@@ -212,6 +224,7 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
     });
     consumed!.resolve({
       username: "newuser@example.test",
+      email: "newuser@example.test",
       password: "sentinel-card-password",
       save: true,
       cancelled: false,
@@ -239,17 +252,71 @@ describe("BrowserCredentialLoginService no-account path (A-AC-05)", () => {
       requestId: pending[0]!.requestId,
       conversationId: "conv-cancel",
     });
-    consumed!.resolve({ username: "", password: "", save: false, cancelled: true });
+    consumed!.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
     const result = await pendingPromise;
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("user_cancelled");
     expect(failures).toHaveLength(0);
+  });
+
+  it("does not ask for a password when the live page is already signed in", async () => {
+    const reg = getCredentialCardWaitRegistry();
+    requestHandoffMock.mockClear();
+    observeMock.mockResolvedValueOnce({
+      ...observation,
+      url: "https://www.example.test/feed",
+      notices: [{ code: "untrusted_content" }],
+    });
+    const service = new BrowserCredentialLoginService();
+    const result = await service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-already",
+      intent: "login",
+    });
+    expect(result).toMatchObject({
+      status: "already_signed_in",
+      reasonCode: "already_signed_in",
+    });
+    expect(reg.listForConversation("conv-already")).toHaveLength(0);
+    expect(requestHandoffMock).not.toHaveBeenCalled();
   });
 });
 
 describe("account creation card", () => {
   beforeEach(() => {
     fakeAccounts.length = 0;
+  });
+
+  it("returns form_not_found before asking for credentials on a signup entry page", async (): Promise<void> => {
+    const conversationId = "conv-signup-entry";
+    const registry = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const cardPosted = new Promise<"card_posted">((resolve) => {
+      registry.setSink(() => resolve("card_posted"));
+    });
+    observeMock.mockResolvedValueOnce({
+      ...observation,
+      url: "https://www.example.test/enter",
+      notices: [{ code: "untrusted_content" }],
+    });
+
+    const controller = new AbortController();
+    const signIn = service.signIn({
+      sessionId: "mb_signupentry",
+      conversationId,
+      intent: "register",
+      signal: controller.signal,
+    });
+    try {
+      expect(await Promise.race([signIn, cardPosted])).toMatchObject({
+        status: "failed",
+        reasonCode: "form_not_found",
+      });
+    } finally {
+      controller.abort();
+      await signIn;
+      registry.setSink(() => undefined);
+    }
   });
 
   it("asks for email and password on a register card, then fills the signup form", async (): Promise<void> => {
@@ -272,6 +339,7 @@ describe("account creation card", () => {
     });
     consumed!.resolve({
       username: "david@aiagentlnc.com",
+      email: "david@aiagentlnc.com",
       password: "sentinel-register-password",
       save: true,
       cancelled: false,
@@ -290,18 +358,31 @@ describe("account creation card", () => {
     );
   });
 
-  it("shows the create-account card even when a saved login exists", async (): Promise<void> => {
-    fakeAccounts.push({ id: 101, user: "saved@example.test" });
+  it("shows the create-account card even when a saved login with password exists", async (): Promise<void> => {
+    fakeAccounts.push(
+      { id: 101, user: "saved@example.test" },
+      { id: 102, user: "second@example.test" }
+    );
+    fakeCredential = {
+      ok: true,
+      username: "saved@example.test",
+      password: "saved-password",
+    };
     const reg = getCredentialCardWaitRegistry();
+    const pickerReg = getAccountPickerWaitRegistry();
+    const pickerSeen: unknown[] = [];
+    pickerReg.setSink((req) => pickerSeen.push(req));
     const service = new BrowserCredentialLoginService();
     const pendingPromise = service.signIn({
       sessionId: "mb_signin0001",
       conversationId: "conv-register-saved",
       intent: "register",
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.waitFor(() =>
+      expect(reg.listForConversation("conv-register-saved")).toHaveLength(1)
+    );
+    expect(pickerSeen).toHaveLength(0);
     const pending = reg.listForConversation("conv-register-saved");
-    expect(pending).toHaveLength(1);
     expect(pending[0]!.mode).toBe("register");
     const consumed = reg.consume({
       requestId: pending[0]!.requestId,
@@ -309,6 +390,7 @@ describe("account creation card", () => {
     });
     consumed!.resolve({
       username: "",
+      email: "",
       password: "",
       save: false,
       cancelled: true,
@@ -317,6 +399,137 @@ describe("account creation card", () => {
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("user_cancelled");
   });
+
+  it("shows the Secure credentials store card with reason in update mode even when saved accounts exist", async (): Promise<void> => {
+    fakeAccounts.push({ id: 101, user: "bad@example.test" });
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const reg = getCredentialCardWaitRegistry();
+    const pickerReg = getAccountPickerWaitRegistry();
+    const pickerSeen: unknown[] = [];
+    pickerReg.setSink((req) => pickerSeen.push(req));
+    const reason =
+      "Email addresses are not valid usernames. Usernames can only contain letters, digits, dashes and underscores.";
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-update-cred",
+      intent: "update",
+      reason,
+    });
+    await vi.waitFor(() =>
+      expect(reg.listForConversation("conv-update-cred")).toHaveLength(1)
+    );
+    expect(pickerSeen).toHaveLength(0);
+    const pending = reg.listForConversation("conv-update-cred")[0]!;
+    expect(pending.mode).toBe("update");
+    expect(pending.reason).toBe(reason);
+    reg
+      .consume({ requestId: pending.requestId, conversationId: "conv-update-cred" })!
+      .resolve({
+        username: "valid_user_12",
+        email: "bad@example.test",
+        password: "sentinel-updated-pw",
+        save: true,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(savedCredentials.map((c) => c.username)).toContain("valid_user_12");
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      expect.objectContaining({
+        mode: "register",
+        username: "valid_user_12",
+        email: "bad@example.test",
+      })
+    );
+  });
+
+  it("sends the card's companion email to the fill (R-REG-01)", async (): Promise<void> => {
+    fillLoginFormMock.mockClear();
+    savedCredentials.length = 0;
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-register-email",
+      intent: "register",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-register-email");
+    expect(pending).toHaveLength(1);
+    getCredentialCardWaitRegistry()
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-register-email",
+      })!
+      .resolve({
+        username: "aifetchly",
+        email: "david@aiagentlnc.com",
+        password: "sentinel-email-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    // R-REG-01: the email value reaches the WORKER fill request so the
+    // page function can place it in its own field — the username alone
+    // corrupts email-only fields (autocomplete="email" outranks a bare
+    // Username input, so the username used to land in the email box).
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      expect.objectContaining({
+        mode: "register",
+        username: "aifetchly",
+        email: "david@aiagentlnc.com",
+      })
+    );
+    expect(savedCredentials).toHaveLength(0);
+  });
+
+  it("hands off to the CAPTCHA reason when the form carries an unsolved widget (R-CAPTCHA-01)", async (): Promise<void> => {
+    fillLoginFormMock.mockClear();
+    fillLoginFormMock.mockResolvedValueOnce({
+      outcome: "unknown",
+      reasonCode: "captcha_in_form",
+      filledFieldStamps: ["username", "password"],
+      recipe: null,
+    });
+    savedCredentials.length = 0;
+    failures.length = 0;
+    requestHandoffMock.mockClear();
+    const reg = getCredentialCardWaitRegistry();
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-captcha",
+      intent: "login",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-captcha");
+    getCredentialCardWaitRegistry()
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-captcha",
+      })!
+      .resolve({
+        username: "human@example.test",
+        email: "",
+        password: "sentinel-captcha-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    // The widget blocks submission, so the credential has yet to be verified.
+    expect(result.status).toBe("handoff_required");
+    expect(result.reasonCode).toBe("captcha_in_form");
+    expect(requestHandoffMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      "captcha_sensitive_flow"
+    );
+    expect(failures).toHaveLength(0);
+  });
 });
 
 describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
@@ -324,6 +537,32 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
     fakeAccounts.length = 0;
     fakeCredential = { ok: false as const, reason: "credential_unavailable" as const };
     fakeCoolingDown = () => false;
+  });
+
+  it("reuses the email saved alongside a newly registered account for normal sign-in", async (): Promise<void> => {
+    fakeAccounts.push({ id: 101, user: "fixture-user" });
+    fakeCredential = {
+      ok: true,
+      username: "fixture-user",
+      email: "fixture@example.test",
+      password: "fixture-password",
+    };
+    fillLoginFormMock.mockClear();
+    requestHandoffMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    const result = await service.signIn({
+      sessionId: "mb_post_register",
+      conversationId: "conv-post-register",
+      intent: "login",
+      accountId: 101,
+    });
+
+    expect(result).toMatchObject({ status: "signed_in", accountId: 101 });
+    expect(fillLoginFormMock).toHaveBeenCalledExactlyOnceWith(
+      "mb_post_register",
+      expect.objectContaining({ mode: "login", email: "fixture@example.test" })
+    );
+    expect(requestHandoffMock).not.toHaveBeenCalled();
   });
 
   it("reserves the account BEFORE the awaited cooldown check (no TOCTOU)", async () => {
@@ -397,6 +636,7 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
   });
 
   it("a STOP during the card wait terminates without opening a handoff", async () => {
+    requestHandoffMock.mockClear();
     const reg = getCredentialCardWaitRegistry();
     const service = new BrowserCredentialLoginService();
     const controller = new AbortController();
@@ -414,13 +654,7 @@ describe("F12 attempt reservation, stop-vs-cancel, refusal reasons", () => {
     expect(result.status).toBe("failed");
     expect(result.reasonCode).toBe("cancelled");
     // A Stop never opens the handoff dialog.
-    const { getDefaultManagedBrowserModule } = await import(
-      "@/modules/ManagedBrowserModule"
-    );
-    const module = getDefaultManagedBrowserModule() as unknown as {
-      requestHandoff: ReturnType<typeof vi.fn>;
-    };
-    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(requestHandoffMock).not.toHaveBeenCalled();
   });
 });
 
@@ -521,6 +755,35 @@ describe("BrowserCredentialLoginService multi-account picker path (B02)", () => 
     expect(JSON.stringify(result)).not.toContain("sentinel-picker-password");
   });
 
+  it("shows the account picker card (not credential card) when one saved account exists and login has no accountId", async () => {
+    fakeAccounts.push({ id: 205, user: "solo@example.test" });
+    fakeCredential = {
+      ok: true as const,
+      username: "solo@example.test",
+      password: "sentinel-solo-password",
+    };
+    const pickerReg = getAccountPickerWaitRegistry();
+    const credReg = getCredentialCardWaitRegistry();
+    const pickerSeen: Array<{ requestId: string; conversationId: string; candidates: unknown }> = [];
+    pickerReg.setSink((request) => pickerSeen.push(request));
+    const service = new BrowserCredentialLoginService();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-picker-single",
+      intent: "login",
+    });
+    await vi.waitFor(() => expect(pickerSeen).toHaveLength(1));
+    expect(credReg.listForConversation("conv-picker-single")).toHaveLength(0);
+    expect(pickerSeen[0]!.candidates).toHaveLength(1);
+    pickerReg.consume({
+      requestId: pickerSeen[0]!.requestId,
+      conversationId: "conv-picker-single",
+    })!.resolve({ accountId: 205, cancelled: false });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(result.accountId).toBe(205);
+  });
+
   it("a cancelled picker opens the handoff instead of signing in", async () => {
     fakeAccounts.push(
       { id: 211, user: "alice@example.test" },
@@ -586,6 +849,7 @@ describe("edited-username cooldown reservation release (B14)", () => {
       })!
       .resolve({
         username: "dave@example.test",
+        email: "dave@example.test",
         password: "sentinel-b14-password",
         save: false,
         cancelled: false,
@@ -610,5 +874,179 @@ describe("edited-username cooldown reservation release (B14)", () => {
     });
     expect(second.status).toBe("signed_in");
     expect(second.accountId).toBe(302);
+  });
+});
+
+describe("password-field sign-in card", () => {
+  beforeEach(() => {
+    fakeAccounts.length = 0;
+  });
+
+  it("skips the automatic sign-in card when saved accounts already exist for the site", async (): Promise<void> => {
+    fakeAccounts.push({ id: 401, user: "existing@example.test" });
+    const service = new BrowserCredentialLoginService();
+    await service.offerPasswordCard({
+      sessionId: "mb_offer_existing_1",
+      conversationId: "conv-offer-existing",
+      origin: "https://www.example.test/login",
+    });
+    expect(
+      getCredentialCardWaitRegistry().listForConversation("conv-offer-existing")
+    ).toHaveLength(0);
+  });
+
+  it("posts a card, saves the social account, and fills the browser", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    await service.offerPasswordCard({
+      sessionId: "mb_offer0000001",
+      conversationId: "conv-offer",
+      origin: "https://www.example.test/login",
+    });
+    const pending = getCredentialCardWaitRegistry().listForConversation("conv-offer");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.siteDomain).toBe("www.example.test");
+    const consumed = getCredentialCardWaitRegistry().consume({
+      requestId: pending[0]!.requestId,
+      conversationId: "conv-offer",
+    });
+    consumed!.resolve({
+      username: "ada@example.test",
+      email: "ada@example.test",
+      password: "sentinel-offer-password",
+      save: true,
+      cancelled: false,
+    });
+    await new Promise((resolve: (value: void) => void) => setTimeout(resolve, 20));
+    expect(savedCredentials.map((item) => item.username)).toContain("ada@example.test");
+    expect(fillLoginFormMock).toHaveBeenCalledWith(
+      "mb_offer0000001",
+      expect.objectContaining({
+        mode: "login",
+        username: "ada@example.test",
+      })
+    );
+    expect(JSON.stringify(fillLoginFormMock.mock.calls)).toContain("sentinel-offer-password");
+  });
+
+  it("reuses the open card so sign-in fills the page once", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    const registry = getCredentialCardWaitRegistry();
+    await service.offerPasswordCard({
+      sessionId: "mb_reuse0000001",
+      conversationId: "conv-reuse",
+      origin: "https://www.example.test/login",
+    });
+    const offered = registry.listForConversation("conv-reuse");
+    expect(offered).toHaveLength(1);
+    const requestId = offered[0]!.requestId;
+    const signIn = service.signIn({
+      sessionId: "mb_reuse0000001",
+      conversationId: "conv-reuse",
+      intent: "register",
+    });
+    await vi.waitFor((): void => {
+      expect(registry.wasAdopted(requestId)).toBe(true);
+    });
+    expect(registry.listForConversation("conv-reuse")).toHaveLength(1);
+    const consumed = registry.consume({
+      requestId,
+      conversationId: "conv-reuse",
+    });
+    consumed!.resolve({
+      username: "ada@example.test",
+      email: "ada@example.test",
+      password: "sentinel-offer-password",
+      save: true,
+      cancelled: false,
+    });
+    const result = await signIn;
+    expect(result.status).toBe("signed_in");
+    const modes = fillLoginFormMock.mock.calls.map(
+      (call): string => (call[1] as { mode: string }).mode
+    );
+    expect(modes).toEqual(["register"]);
+  });
+
+  it("reports pending account picker and site confirm cards via hasSession and hasPendingBrowserUserCard", (): void => {
+    const pickerRegistry = getAccountPickerWaitRegistry();
+    const picker = pickerRegistry.create({
+      conversationId: "conv-picker-has-session",
+      sessionId: "mb_picker_has_session_1",
+      siteDomain: "example.test",
+      candidates: [{ id: 1, user: "a@example.test", name: "a@example.test" }],
+    });
+    expect(pickerRegistry.hasSession("mb_picker_has_session_1")).toBe(true);
+    expect(hasPendingBrowserUserCard("mb_picker_has_session_1")).toBe(true);
+    pickerRegistry.consume({
+      requestId: picker.request.requestId,
+      conversationId: "conv-picker-has-session",
+    });
+    expect(pickerRegistry.hasSession("mb_picker_has_session_1")).toBe(false);
+    expect(hasPendingBrowserUserCard("mb_picker_has_session_1")).toBe(false);
+
+    const confirmRegistry = getSiteConfirmWaitRegistry();
+    const confirm = confirmRegistry.create({
+      conversationId: "conv-confirm-has-session",
+      sessionId: "mb_confirm_has_session_1",
+      siteId: 42,
+      registrableDomain: "example.test",
+      proposedDomains: ["example.test"],
+      token: "tok-1",
+    });
+    expect(confirmRegistry.hasSession("mb_confirm_has_session_1")).toBe(true);
+    expect(hasPendingBrowserUserCard("mb_confirm_has_session_1")).toBe(true);
+    confirmRegistry.consume({
+      requestId: confirm.request.requestId,
+      conversationId: "conv-confirm-has-session",
+    });
+    expect(confirmRegistry.hasSession("mb_confirm_has_session_1")).toBe(false);
+    expect(hasPendingBrowserUserCard("mb_confirm_has_session_1")).toBe(false);
+  });
+
+  it("swallows worker_exited rejection if the session closes before offerPasswordCard fills", async (): Promise<void> => {
+    savedCredentials.length = 0;
+    fillLoginFormMock.mockReset();
+    fillLoginFormMock.mockRejectedValueOnce(new Error("worker_exited"));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const service = new BrowserCredentialLoginService();
+      await service.offerPasswordCard({
+        sessionId: "mb_offer_closed_1",
+        conversationId: "conv-offer-closed",
+        origin: "https://www.example.test/login",
+      });
+      const pending = getCredentialCardWaitRegistry().listForConversation(
+        "conv-offer-closed"
+      );
+      expect(pending).toHaveLength(1);
+      const consumed = getCredentialCardWaitRegistry().consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-offer-closed",
+      });
+      consumed!.resolve({
+        username: "ada@example.test",
+        email: "ada@example.test",
+        password: "sentinel-offer-password",
+        save: true,
+        cancelled: false,
+      });
+      await new Promise((resolve: (value: void) => void) => setTimeout(resolve, 30));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      fillLoginFormMock.mockResolvedValue({
+        outcome: "success",
+        reasonCode: null,
+        filledFieldStamps: ["user", "pass"],
+      });
+    }
   });
 });

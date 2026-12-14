@@ -144,6 +144,26 @@ export function localizeWorkspaceError(
 }
 
 /**
+ * Resolve an i18n key via `translate`, treating vue-i18n key-echoes or empty
+ * returns as missing translations and falling back cleanly to `fallback`.
+ */
+export function translateWithFallback(
+  translate: (key: string) => unknown,
+  key: string,
+  fallback: string
+): string {
+  const translated = translate(key);
+  if (
+    typeof translated === "string" &&
+    translated.length > 0 &&
+    translated !== key
+  ) {
+    return translated;
+  }
+  return fallback;
+}
+
+/**
  * Resolve a code to its localized copy; vue-i18n echoes the raw key when a
  * translation is missing (truthy string), so treat a key-echo as missing and
  * fall back to the English guidance. Never drop the reason (unknown codes
@@ -154,15 +174,12 @@ function localizedNameFor(
   key: string | undefined,
   english: string | undefined
 ): string | undefined {
+  if (key && english !== undefined) {
+    return translateWithFallback(translate, key, english);
+  }
   if (key) {
-    const translated = translate(key);
-    if (
-      typeof translated === "string" &&
-      translated.length > 0 &&
-      translated !== key
-    ) {
-      return translated;
-    }
+    const translated = translateWithFallback(translate, key, "");
+    if (translated.length > 0) return translated;
   }
   return english;
 }

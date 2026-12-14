@@ -13,10 +13,11 @@ import {
 /**
  * YouTube/Google pilot adapter (technical design §21.1).
  *
- * Authentication evidence uses STABLE structural signals only — account
- * avatar button presence, sign-in CTA absence, Google login redirect — never
- * translated visible text as the sole signal. One ambiguous signal never
- * declares authentication (design §13.2).
+ * Authentication evidence uses STABLE structural signals only — the account
+ * avatar button, or the absence of a sign-in control when the avatar is
+ * missing is not enough on its own. A stray sign-in link does not override
+ * a visible account avatar. Never use translated visible text as the sole
+ * signal (design §13.2).
  *
  * Selectors here are the adapter's owned surface and must be covered by
  * fixture tests; CI never logs into Google or YouTube.
@@ -120,9 +121,10 @@ export class YouTubeBrowserAdapter implements PlatformBrowserAdapter {
       if (probe?.signInCta === false) evidence.push("sign_in_cta_absent");
       if (probe?.mastheadApp) evidence.push("youtube_app_present");
 
-      // Positive signals: avatar present AND no sign-in CTA. Absence of the
-      // CTA alone is NOT authentication (design §13.2 ambiguity rule).
-      if (probe?.avatarButton && probe?.signInCta === false) {
+      // A visible account avatar means the user is signed in. Logged-in
+      // YouTube pages still contain stray sign-in links (switch account).
+      // Absence of the CTA alone is NOT authentication.
+      if (probe?.avatarButton) {
         return { state: "authenticated", evidenceCodes: evidence };
       }
       if (probe?.signInCta) {

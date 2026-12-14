@@ -2,7 +2,7 @@ import { SocialAccountModel } from "@/model/SocialAccount.model";
 import { log } from "@/modules/Logger";
 import { SocialAccountEntity } from "@/entity/SocialAccount.entity";
 import { ProxyEntity } from "@/entity/Proxy.entity";
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { BaseModule } from "@/modules/baseModule";
 import {
   SocialAccountResponse,
@@ -131,7 +131,7 @@ export class SocialAccountModule extends BaseModule {
           // the source of truth (S-FR-06, registry-first): a registered
           // site with the id supplies the display name; the static list
           // is the fallback for legacy ids not in the registry.
-          const socialType = await (async () => {
+          const socialType = await (async (): Promise<string> => {
             const { getDefaultBrowserSiteModule } = await import(
               "@/modules/BrowserSiteModule"
             );
@@ -234,6 +234,50 @@ export class SocialAccountModule extends BaseModule {
   }
 
   /**
+   * An edit that changes the platform rebinds site_id and drops the old
+   * credential and cookie snapshot. The user re-enters them for the new site.
+   */
+  private async rebindAccountSite(
+    socialAccount: SocialAccountEntity,
+    data: SocialAccountDetailData
+  ): Promise<void> {
+    if (!data.id || !data.social_type_id) {
+      return;
+    }
+    const existing = await this.socialAccountModel.findRowById(data.id);
+    if (!existing || existing.social_type_id === data.social_type_id) {
+      return;
+    }
+    const siteModule = (
+      await import("@/modules/BrowserSiteModule")
+    ).getDefaultBrowserSiteModule();
+    const newSite = await siteModule.getSite(data.social_type_id);
+    socialAccount.site_id = newSite ? newSite.siteId : null;
+    socialAccount.pass = "";
+    try {
+      await this.accountSessionService.clearAccountSession(data.id);
+    } catch (err: unknown) {
+      console.error("[socialaccount] rebind cookie clear failed:", err);
+    }
+  }
+
+  private async proxyRowsForAccount(
+    proxies: NonNullable<SocialAccountDetailData["proxy"]>
+  ): Promise<ProxyEntity[]> {
+    const rows = await Promise.all(
+      proxies.map(async (proxy): Promise<ProxyEntity | null> => {
+        if (!proxy.id) {
+          return null;
+        }
+        const proxyModule = new ProxyModule();
+        const detail = await proxyModule.getProxyDetail(proxy.id);
+        return (detail.data ?? null) as ProxyEntity | null;
+      })
+    );
+    return rows.filter((row): row is ProxyEntity => row !== null);
+  }
+
+  /**
    * Save social account
    */
   public async saveSocialAccount(
@@ -242,62 +286,13 @@ export class SocialAccountModule extends BaseModule {
     try {
       const socialAccount = new SocialAccountEntity();
 
-      // Map the data
       if (socialAccountData.id) {
         socialAccount.id = socialAccountData.id;
       }
-      // if (socialAccountData.social_type) {
-      //     socialAccount.social_type = socialAccountData.social_type;
-      // }
       if (socialAccountData.social_type_id) {
         socialAccount.social_type_id = socialAccountData.social_type_id;
-        // B06/S-FR-06/A-FR-07: an EDIT that changes the platform is an
-        // explicit REBIND — the stale site_id used to survive the save,
-        // so sign-in matching (site_id OR social_type_id) matched the
-        // OLD site AND the new platform at once, and a password decrypt
-        // could trust the stale site. The site_id rebinds to the new
-        // platform's registry site, or to null when the registry has no
-        // site for it (the credential lookup's legacy fallback then
-        // resolves via social_type_id — which now matches the NEW
-        // platform).
-        if (socialAccountData.id) {
-          const existing = await this.socialAccountModel.findRowById(
-            socialAccountData.id
-          );
-          if (
-            existing &&
-            existing.social_type_id !== socialAccountData.social_type_id
-          ) {
-            const siteModule = (
-              await import("@/modules/BrowserSiteModule")
-            ).getDefaultBrowserSiteModule();
-            const newSite = await siteModule.getSite(
-              socialAccountData.social_type_id
-            );
-            socialAccount.site_id = newSite ? newSite.siteId : null;
-            // P06/S-FR-01: the platform change is an EXPLICIT identity
-            // transition — the OLD platform's stored credential and its
-            // cookie snapshot must not silently carry across (a YouTube
-            // password is useless — and dangerous — against a Facebook
-            // login). The user re-enters the credential for the new
-            // platform; sign-in refuses until then.
-            socialAccount.pass = "";
-            try {
-              await this.accountSessionService.clearAccountSession(
-                socialAccountData.id
-              );
-            } catch (err) {
-              console.error(
-                "[socialaccount] rebind cookie clear failed:",
-                err
-              );
-            }
-          }
-        }
+        await this.rebindAccountSite(socialAccount, socialAccountData);
       }
-      // if (socialAccountData.social_type_url) {
-      //     socialAccount.social_type_url = socialAccountData.social_type_url;
-      // }
       socialAccount.user = socialAccountData.user;
       if (
         socialAccountData.pass !== undefined &&
@@ -307,10 +302,6 @@ export class SocialAccountModule extends BaseModule {
       }
       socialAccount.status = socialAccountData.status;
       socialAccount.name = socialAccountData.name;
-      // P04/Q-01: a NEWLY CREATED account is not part of the one-time
-      // existing-account migration cohort — it is born prompted (the
-      // detail-page toggle is its consent surface), so it can never
-      // enter the pending prompt set.
       if (!socialAccountData.id) {
         socialAccount.ai_use_prompted = true;
       }
@@ -321,25 +312,9 @@ export class SocialAccountModule extends BaseModule {
         socialAccount.email = socialAccountData.email;
       }
       if (socialAccountData.proxy) {
-        // Convert Proxy[] to ProxyEntity[] by finding existing proxy entities
-        const proxyEntities = await Promise.all(
-          socialAccountData.proxy.map(async (proxy) => {
-            if (proxy.id) {
-              // Find existing proxy entity by ID
-              // const existingProxy = await this.sqliteDb.connection
-              //     .getRepository(ProxyEntity)
-              //     .findOne({ where: { id: proxy.id } });
-              // return existingProxy;
-              const proxyModule = new ProxyModule();
-              const proxyDetail = await proxyModule.getProxyDetail(proxy.id);
-              return proxyDetail.data;
-            }
-            return null;
-          })
+        socialAccount.proxy = await this.proxyRowsForAccount(
+          socialAccountData.proxy
         );
-        socialAccount.proxy = proxyEntities.filter(
-          (p) => p !== null
-        ) as ProxyEntity[];
       }
 
       const savedId = await this.socialAccountModel.saveSocialAccount(
@@ -351,7 +326,7 @@ export class SocialAccountModule extends BaseModule {
         msg: "Social account saved successfully",
         data: { id: savedId },
       };
-    } catch (error) {
+    } catch (error: unknown) {
       if (error instanceof SecretKeyUnavailableError) {
         return {
           status: false,
@@ -510,7 +485,7 @@ export class SocialAccountModule extends BaseModule {
 
   /**
    * A-FR-07: the ONLY decrypting credential read used by sign-in. Returns
-   * the username + decrypted password ONLY when the stored site identity
+   * the username, email and decrypted password only when the stored site identity
    * matches the CURRENT page's registrable domain — the caller derives that
    * identity from the live page URL, never from the LLM.
    */
@@ -526,7 +501,7 @@ export class SocialAccountModule extends BaseModule {
      * so host-specific allowlists (accounts.google.com) can match. */
     currentHostname: string
   ): Promise<
-    | { ok: true; username: string; password: string }
+    | { ok: true; username: string; email: string; password: string }
     | {
         ok: false;
         reason:
@@ -569,19 +544,23 @@ export class SocialAccountModule extends BaseModule {
     if (!password || !account.user) {
       return { ok: false, reason: "credential_unavailable" };
     }
-    return { ok: true, username: account.user, password };
+    return { ok: true, username: account.user, email: account.email ?? "", password };
   }
 
   /** R21/A-FR-06: update the password of an existing account (encrypted). */
   public async updatePasswordForAccount(
     accountId: number,
-    password: string
+    password: string,
+    email = ""
   ): Promise<void> {
     // F12: delegate to the Model layer (no direct repository access).
     await this.ensureConnection();
     const encrypted = await this.encryptPass(password);
     if (encrypted) {
       await this.socialAccountModel.updatePassword(accountId, encrypted);
+      if (email.length > 0) {
+        await this.socialAccountModel.updateEmail(accountId, email);
+      }
       // R08/A-FR-10: the credential was REPLACED — a prior wrong-
       // credential block lifts with it.
       await this.credentialReplaced(accountId);
@@ -776,6 +755,7 @@ export class SocialAccountModule extends BaseModule {
     readonly siteId: number | null;
     readonly platformId?: number;
     readonly username: string;
+    readonly email?: string;
     readonly password: string;
     readonly save: boolean;
   }): Promise<number> {
@@ -805,12 +785,14 @@ export class SocialAccountModule extends BaseModule {
       await this.socialAccountModel.updateCredentialWithOptIn(existing.id, {
         encryptedPass: encrypted,
         aiUseEnabled: true,
+        email: input.email && input.email.length > 0 ? input.email : undefined,
       });
       return existing.id;
     }
     const entity = new SocialAccountEntity();
     entity.user = input.username;
     entity.name = input.username;
+    entity.email = input.email && input.email.length > 0 ? input.email : "";
     entity.social_type_id = platformId;
     entity.site_id = input.siteId;
     entity.status = 1;

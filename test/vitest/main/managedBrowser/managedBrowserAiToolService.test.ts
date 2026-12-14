@@ -124,10 +124,16 @@ function makeModule(
   } as BrowserModuleLike;
 }
 
-function makeSettings(browserEnabled = true) {
+function makeSettings(
+  browserEnabled = true,
+  signInEnabled = true,
+  alwaysAllowActions = false
+): ManagedBrowserAiToolServiceDeps["settings"] {
   return {
     getEffectiveSettings: vi.fn(async () => ({
       browserEnabled,
+      signInEnabled,
+      alwaysAllowActions,
       cacheEnabled: true,
       cacheMaxBytes: 500 * 1024 * 1024,
       clearCacheOnExit: false,
@@ -139,12 +145,18 @@ function makeSettings(browserEnabled = true) {
 function makeService(overrides: {
   module?: BrowserModuleLike;
   browserEnabled?: boolean;
+  signInEnabled?: boolean;
+  alwaysAllowActions?: boolean;
   aiEnabled?: boolean;
   cacheModule?: { clearCache: (input: unknown) => Promise<unknown> };
-}) {
+}): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
     browserModule: overrides.module ?? makeModule(),
-    settings: makeSettings(overrides.browserEnabled ?? true),
+    settings: makeSettings(
+      overrides.browserEnabled ?? true,
+      overrides.signInEnabled ?? true,
+      overrides.alwaysAllowActions ?? false
+    ),
     classifier: new BrowserActionRiskClassifier(),
     isAiEnabled: () => overrides.aiEnabled ?? true,
     cacheModule:
@@ -429,13 +441,13 @@ describe("runAuthorizedForRunner (D-AC-05 runner seam)", () => {
 });
 
 describe("risk routing", () => {
-  it("navigate to a credential URL triggers handoff and returns challenge_requires_handoff", async () => {
+  it("navigate to a credential challenge URL triggers handoff and returns challenge_requires_handoff", async () => {
     const module = makeModule();
     const service = makeService({ module });
     const err = await errorOf(
       service.navigate({
         session_id: SESSION_ID,
-        url: "https://accounts.google.com/login",
+        url: "https://x.com/settings/password",
       })
     );
     expect(err.code).toBe("challenge_requires_handoff");
@@ -445,6 +457,18 @@ describe("risk routing", () => {
       "user_requested"
     );
     expect(module.runActions).not.toHaveBeenCalled();
+  });
+
+  it("allows navigating to a plain login page without triggering manual handoff", async () => {
+    const module = makeModule();
+    const service = makeService({ module });
+    const res = await service.navigate({
+      session_id: SESSION_ID,
+      url: "https://accounts.google.com/login",
+    });
+    expect(res.navigated).toBe(true);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(module.runActions).toHaveBeenCalledTimes(1);
   });
 
   it("consequential programs require approval unless consent was already granted", async () => {
@@ -513,6 +537,113 @@ describe("risk routing", () => {
       })
     );
   });
+
+  it("runActions hydrates omitted per-action pageRevision from top-level page_revision", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        observationId: "obs-fill-1",
+        pageRevision: 7,
+        url: "https://example.test/form",
+        origin: "https://example.test",
+        title: "Form",
+        state: "ready",
+        elements: [
+          { ref: "e_h6083y", role: "textbox", name: "Search" },
+        ],
+        visibleText: "Search",
+        notices: [],
+        truncated: false,
+      })
+    );
+    const service = makeService({ module });
+    const result = await service.runActions(
+      {
+        page_revision: 7,
+        session_id: SESSION_ID,
+        program: {
+          actions: [
+            {
+              type: "fill",
+              ref: "e_h6083y",
+              value: "test",
+            },
+          ],
+          intent: "probe whether action execution layer works at all",
+        },
+      },
+      { ...CTX, skipPermissionCheck: true }
+    );
+    expect(result.effect).toBe("known");
+    expect(module.runActions).toHaveBeenCalledWith(SESSION_ID, {
+      actions: [
+        {
+          type: "fill",
+          ref: "e_h6083y",
+          pageRevision: 7,
+          value: "test",
+          expectedRole: "textbox",
+          expectedName: "Search",
+        },
+      ],
+      intent: "probe whether action execution layer works at all",
+    });
+  });
+
+  it("runActions accepts top-level intent and forwards it on program", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        observationId: "obs-click-1",
+        pageRevision: 7,
+        url: "https://example.test/",
+        origin: "https://example.test",
+        title: "Home",
+        state: "ready",
+        elements: [
+          { ref: "e_znzgkk", role: "link", name: "Start your blog, free" },
+        ],
+        visibleText: "Start your blog, free",
+        notices: [],
+        truncated: false,
+      })
+    );
+    const service = makeService({ module });
+    const intent =
+      'Verify whether direct page actions execute after the bug fix — click the "Start your blog, free" link';
+    const result = await service.runActions(
+      {
+        intent,
+        page_revision: 7,
+        program: {
+          actions: [
+            { type: "click", ref: "e_znzgkk" },
+            { type: "wait_for", condition: "navigation", timeoutMs: 15000 },
+          ],
+        },
+        session_id: SESSION_ID,
+      },
+      { ...CTX, skipPermissionCheck: true }
+    );
+    expect(result.effect).toBe("known");
+    expect(module.runActions).toHaveBeenCalledWith(SESSION_ID, {
+      actions: [
+        {
+          type: "click",
+          ref: "e_znzgkk",
+          pageRevision: 7,
+          expectedRole: "link",
+          expectedName: "Start your blog, free",
+        },
+        {
+          type: "wait_for",
+          condition: "navigation",
+          timeoutMs: 15000,
+        },
+      ],
+      intent,
+    });
+  });
 });
 
 describe("sanitized results", () => {
@@ -563,7 +694,7 @@ describe("GAP-01 resolved-target approval", () => {
     truncated: false,
   };
 
-  function moduleWithObservation() {
+  function moduleWithObservation(): BrowserModuleLike {
     const module = makeModule();
     (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
       () => OBSERVATION
@@ -595,6 +726,52 @@ describe("GAP-01 resolved-target approval", () => {
         contentSummary: expect.stringContaining("Publish"),
       })
     );
+  });
+
+  it("auto-approves consequential actions when alwaysAllowActions is enabled", async () => {
+    const module = moduleWithObservation();
+    const service = makeService({ module, alwaysAllowActions: true });
+    const result = await service.runActions(
+      {
+        session_id: SESSION_ID,
+        page_revision: 4,
+        program: { actions: [{ type: "click", ref: "e_pub", pageRevision: 4 }] },
+      },
+      CTX
+    );
+    expect(result).toBeDefined();
+    expect(module.notifyApprovalRequired).not.toHaveBeenCalled();
+    expect(module.runActions).toHaveBeenCalledTimes(1);
+  });
+
+  it("still enforces credential handoff even when alwaysAllowActions is enabled", async () => {
+    const module = makeModule();
+    (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
+      () => ({
+        ...OBSERVATION,
+        elements: [
+          ...OBSERVATION.elements,
+          { ref: "e_pass", role: "textbox", name: "Password", disabled: false },
+        ],
+      })
+    );
+    const service = makeService({ module, alwaysAllowActions: true });
+    const err = await errorOf(
+      service.runActions(
+        {
+          session_id: SESSION_ID,
+          page_revision: 4,
+          program: {
+            actions: [
+              { type: "fill", ref: "e_pass", value: "secret", pageRevision: 4 },
+            ],
+          },
+        },
+        CTX
+      )
+    );
+    expect(err.code).toBe("challenge_requires_handoff");
+    expect(module.runActions).not.toHaveBeenCalled();
   });
 
   // W08/M-FR-05: a CHILD agent runs headless — a consequential call does
@@ -1275,13 +1452,13 @@ describe("awaitRunnerApproval (F06)", () => {
           };
         },
         decisionClient: {
-          getCapabilities: async () => ({}) as never,
-          decide: async () =>
+          getCapabilities: async (): Promise<never> => ({}) as never,
+          decide: async (): Promise<ReturnType<typeof doneEntryLike>> =>
             dispatches.length === 0 ? clickDecision : doneEntryLike(),
         },
         route: "chat" as const,
         control,
-        awaitApproval: (input: { taskId: string }) =>
+        awaitApproval: (input: { taskId: string }): ReturnType<typeof service.awaitRunnerApproval> =>
           service.awaitRunnerApproval({
             sessionId: "mb_b02probe",
             requestId: "req-b02probe",
@@ -1573,8 +1750,20 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
         ? status({ state: "ready" }) // the user already resumed via the dialog
         : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID },
       HANDOFF_CTX
@@ -1594,8 +1783,20 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "stopped" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID },
       HANDOFF_CTX
@@ -1618,7 +1819,7 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
 // ---------------------------------------------------------------------------
 
 describe("ManagedBrowserAiToolService ownership on all tools (E03)", () => {
-  function ownedModule() {
+  function ownedModule(): BrowserModuleLike {
     const module = makeModule();
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID
@@ -1728,8 +1929,20 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "ready" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID, reason: "login_required" },
       AGENT_CTX
@@ -1753,8 +1966,20 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "ready" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     await service.requestHandoff(
       { session_id: SESSION_ID, reason: "something odd" },
       AGENT_CTX
@@ -1764,5 +1989,208 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
       SESSION_ID,
       "user_requested"
     );
+  });
+
+  it("attempts automated sign-in before manual handoff for login_required and skips handoff on success", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({
+        status: "signed_in",
+        accountId: 7,
+        username: "alice",
+        siteId: 42,
+      });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+        observationId: "obs-login",
+        pageRevision: 1,
+        url: "https://example.test/login",
+        origin: "https://example.test",
+        title: "Sign in",
+        state: "ready" as const,
+        elements: [],
+        visibleText: "Sign in",
+        notices: [{ code: "sensitive_field_visible", detail: "password" }],
+        truncated: false,
+      }));
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      const result = (await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "login_required" },
+        AGENT_CTX
+      )) as Record<string, unknown>;
+      expect(signInSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          conversationId: AGENT_CTX.conversationId,
+          intent: "login",
+        })
+      );
+      expect(result.handoff_skipped).toBe(true);
+      expect(result.status).toBe("signed_in");
+      expect(module.requestHandoff).not.toHaveBeenCalled();
+    } finally {
+      signInSpy.mockRestore();
+    }
+  });
+
+  it("falls back to manual handoff when automated sign-in fails or requires help", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({
+        status: "handoff_required",
+        reasonCode: "wrong_password",
+      });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+        observationId: "obs-login",
+        pageRevision: 1,
+        url: "https://example.test/login",
+        origin: "https://example.test",
+        title: "Sign in",
+        state: "ready" as const,
+        elements: [],
+        visibleText: "Sign in",
+        notices: [{ code: "sensitive_field_visible", detail: "password" }],
+        truncated: false,
+      }));
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      const result = (await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "login" },
+        AGENT_CTX
+      )) as Record<string, unknown>;
+      expect(signInSpy).toHaveBeenCalledTimes(1);
+      expect(result.handoff_resolution).toBe("resolved");
+      expect(module.requestHandoff).toHaveBeenCalledWith(
+        SESSION_ID,
+        "login_required"
+      );
+    } finally {
+      signInSpy.mockRestore();
+    }
+  });
+
+  it("does not run automated sign-in when handoff reason is captcha", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({ status: "signed_in" });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "captcha" },
+        AGENT_CTX
+      );
+      expect(signInSpy).not.toHaveBeenCalled();
+      expect(module.requestHandoff).toHaveBeenCalledWith(
+        SESSION_ID,
+        "captcha_sensitive_flow"
+      );
+    } finally {
+      signInSpy.mockRestore();
+    }
+  });
+});
+
+describe("browser_stop_session user-control and challenge guards", () => {
+  const waitingStates = [
+    "handoff",
+    "user_login_in_progress",
+    "verifying_manual_login",
+    "login_required",
+    "awaiting_approval",
+  ] as const;
+
+  for (const state of waitingStates) {
+    it(`refuses browser_stop_session with user_has_control while state is ${state}`, async (): Promise<void> => {
+      const module = makeModule({
+        getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+          sessionId === SESSION_ID ? status({ state }) : null
+        ),
+      });
+      const service = makeService({ module });
+      const err = await errorOf(
+        service.stopSession({ session_id: SESSION_ID }, CTX)
+      );
+      expect(err.code).toBe("user_has_control");
+      expect(err.reasonCode).toBe("session_awaiting_user_action");
+      expect(module.stop).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const state of ["challenge_detected", "challenge_resolving"] as const) {
+    it(`refuses browser_stop_session with challenge_in_progress while state is ${state}`, async (): Promise<void> => {
+      const module = makeModule({
+        getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+          sessionId === SESSION_ID ? status({ state }) : null
+        ),
+      });
+      const service = makeService({ module });
+      const err = await errorOf(
+        service.stopSession({ session_id: SESSION_ID }, CTX)
+      );
+      expect(err.code).toBe("challenge_in_progress");
+      expect(err.reasonCode).toBe("session_challenge_in_progress");
+      expect(module.stop).not.toHaveBeenCalled();
+    });
+  }
+
+  it("refuses browser_stop_session while a credential/picker/confirm card is pending on a ready session", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const service = new ManagedBrowserAiToolService({
+      browserModule: module,
+      settings: makeSettings(),
+      classifier: new BrowserActionRiskClassifier(),
+      isAiEnabled: (): boolean => true,
+      hasPendingUserInteraction: (sessionId: string): boolean =>
+        sessionId === SESSION_ID,
+    });
+    const err = await errorOf(
+      service.stopSession({ session_id: SESSION_ID }, CTX)
+    );
+    expect(err.code).toBe("user_has_control");
+    expect(err.reasonCode).toBe("pending_user_card");
+    expect(module.stop).not.toHaveBeenCalled();
+  });
+
+  it("allows browser_stop_session when the session is ready with no pending user interaction", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const service = makeService({ module });
+    const result = await service.stopSession(
+      { session_id: SESSION_ID, reason: "user_stop" },
+      CTX
+    );
+    expect(module.stop).toHaveBeenCalledWith(SESSION_ID, "user_stop");
+    expect(result.state).toBe("stopped");
   });
 });

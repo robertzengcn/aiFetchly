@@ -71,6 +71,8 @@ export const MANAGED_BROWSER_TIMEOUTS = {
   manualLoginHandoffMaxMs: 60 * 60_000,
   /** Minimum spacing between debounced REFRESHED_COOKIES sends (§13.3). */
   cookieRefreshDebounceMs: 30_000,
+  /** Auto-close idle ready sessions after extended inactivity when forgotten. */
+  idleSessionMs: 30 * 60_000,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -246,6 +248,7 @@ export const MANAGED_BROWSER_SETTING_KEYS = {
   proxySwitchEnabled: "managed-browser-proxy-switch-enabled",
   parallelAgentsEnabled: "managed-browser-parallel-agents-enabled",
   browserDecisionEnabled: "managed-browser-decision-enabled",
+  alwaysAllowActions: "managed-browser-always-allow-actions",
   // N01/design 5.3: the versioned browser DECISION route settings.
   decisionRoute: "managed-browser-decision-route",
 } as const;

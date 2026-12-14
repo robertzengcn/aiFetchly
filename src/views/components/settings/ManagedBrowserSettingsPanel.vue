@@ -108,6 +108,16 @@
       data-testid="mb-toggle-browser-decision"
       @update:model-value="onToggleFeature('browserDecisionEnabled', $event)"
     />
+    <v-switch
+      v-model="alwaysAllowActions"
+      color="primary"
+      hide-details
+      density="compact"
+      :label="t('managedBrowser.settings.always_allow_actions') || 'Always allow browser actions without asking'"
+      :loading="loading"
+      data-testid="mb-toggle-always-allow-actions"
+      @update:model-value="onToggleFeature('alwaysAllowActions', $event)"
+    />
 
     <!-- N09/design 5.3: the decision route. "Use my chat provider" is the
          default; a native profile is INERT until every field is configured
@@ -518,6 +528,7 @@ const siteUpsertEnabled = ref(true);
 const proxySwitchEnabled = ref(true);
 const parallelAgentsEnabled = ref(true);
 const browserDecisionEnabled = ref(true);
+const alwaysAllowActions = ref(false);
 // N09/design 5.3: the decision route (follow_chat default; inert native).
 const decisionRouteMode = ref<"follow_chat" | "native_profile">("follow_chat");
 // R01/PRD §7: the decision-capability probe (three separate verdicts).
@@ -628,6 +639,7 @@ async function reload(): Promise<void> {
     proxySwitchEnabled.value = effective.proxySwitchEnabled;
     parallelAgentsEnabled.value = effective.parallelAgentsEnabled;
     browserDecisionEnabled.value = effective.browserDecisionEnabled;
+    alwaysAllowActions.value = effective.alwaysAllowActions ?? false;
     // N09/design 5.3: load the decision route.
     decisionRouteMode.value = effective.decisionRoute.mode;
     chatDecisionModel.value = effective.decisionRoute.chatDecisionModel ?? "";
@@ -697,6 +709,7 @@ async function persist(patch: {
   cacheEnabled?: boolean;
   clearCacheOnExit?: boolean;
   maxConcurrentSessions?: number;
+  alwaysAllowActions?: boolean;
   decisionRoute?: {
     mode?: "follow_chat" | "native_profile";
     chatDecisionModel?: string | null;
@@ -820,7 +833,13 @@ async function onDisableDecision(
 
   /** T25/T29: generic per-feature switch handler. */
   function onToggleFeature(
-    feature: "signInEnabled" | "siteUpsertEnabled" | "proxySwitchEnabled" | "parallelAgentsEnabled" | "browserDecisionEnabled",
+    feature:
+      | "signInEnabled"
+      | "siteUpsertEnabled"
+      | "proxySwitchEnabled"
+      | "parallelAgentsEnabled"
+      | "browserDecisionEnabled"
+      | "alwaysAllowActions",
     value: boolean | null
   ): void {
     if (value !== null) {

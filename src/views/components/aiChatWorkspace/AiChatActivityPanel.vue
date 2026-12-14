@@ -25,6 +25,7 @@
         :key="group.key"
         :group="group"
         with-details
+        @open-tool-detail="openToolDetail"
       />
     </section>
 
@@ -125,6 +126,13 @@
         </li>
       </ul>
     </section>
+    <!-- Shared tool-call detail popup for the activity inspector. -->
+    <AiChatToolCallDetailDialog
+      v-if="toolDetailCallId !== null"
+      v-model="toolDetailOpen"
+      :conversation-id="props.conversationId ?? ''"
+      :tool-call-id="toolDetailCallId"
+    />
   </div>
 </template>
 
@@ -146,6 +154,7 @@ import { getActiveGoal } from "@/views/api/aiChatGoal";
 import type { AIChatGoalView } from "@/entityTypes/aiChatGoalTypes";
 import WorkspaceStatusIndicator from "./WorkspaceStatusIndicator.vue";
 import AiChatExecutionGroup from "./AiChatExecutionGroup.vue";
+import AiChatToolCallDetailDialog from "@/views/components/aiChatV2/AiChatToolCallDetailDialog.vue";
 import AiChatPlanActivityView from "./AiChatPlanActivityView.vue";
 import { selectPlanPresentation } from "./planPresentationProjection";
 import {
@@ -159,6 +168,16 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+
+// Shared tool-call detail popup (click a tool name in an execution row).
+const toolDetailOpen = ref(false);
+const toolDetailCallId = ref<string | null>(null);
+
+function openToolDetail(toolCallId: string): void {
+  if (!toolCallId) return;
+  toolDetailCallId.value = toolCallId;
+  toolDetailOpen.value = true;
+}
 
 const runs = ref<readonly WorkspaceActivityRun[]>([]);
 const loading = ref(false);

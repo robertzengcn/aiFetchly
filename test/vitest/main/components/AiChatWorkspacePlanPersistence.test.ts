@@ -140,7 +140,8 @@ vi.mock("@/views/utils/localAiRuntimeUi", () => ({
   isLocalAiRuntimeUsable: (state: unknown) => state === "installed",
 }));
 
-vi.mock("@/views/api/managedBrowser", () => ({
+vi.mock("@/views/api/managedBrowser", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/views/api/managedBrowser")>(),
   listEligibleAccounts: vi.fn().mockResolvedValue([]),
   listActiveSessions: vi.fn().mockResolvedValue([]),
   startManagedBrowser: vi.fn(),

@@ -158,6 +158,12 @@ export const settinggroupInit: Array<SystemSettingGroupdf> = [
         description: "managed-browser-decision-enabled-description",
       },
       {
+        type: "toggle",
+        key: MANAGED_BROWSER_SETTING_KEYS.alwaysAllowActions,
+        value: "0",
+        description: "managed-browser-always-allow-actions-description",
+      },
+      {
         // P01/E01: the decision-route row is SEEDED - a fresh install
         // must be able to persist the route (and the capability probe
         // flags) without a setting_row_missing failure.

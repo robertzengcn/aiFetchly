@@ -22,6 +22,11 @@ import {
   parseUrlIdentity,
   registrableDomainOf,
 } from "@/service/browserDecision/RegistrableDomain";
+import {
+  ManagedBrowserSessionIdleTracker,
+  isSessionIdleBlockedByRegistry,
+} from "@/modules/ManagedBrowserSessionIdleTracker";
+import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import type { WorkerLoginRecipe } from "@/schemas/worker/managedBrowser";
 import type { BrowserProxySelection } from "@/service/browserProxy/BrowserProxySelectionService";
 import {
@@ -45,9 +50,9 @@ import {
   type BrowserChatNoticeSink,
 } from "@/service/BrowserChatNoticePublisher";
 import {
+  classifyWorkerStartFailure,
   ManagedBrowserWorkerClient,
-  type WorkerClientDeps,
-  type WorkerRequestEnvelope,
+  type WorkerClientDeps, type WorkerRequestEnvelope,
 } from "@/service/ManagedBrowserWorkerClient";
 import type { OutboundEvent } from "@/service/ManagedBrowserWorkerClient";
 import {
@@ -193,6 +198,7 @@ interface ActiveSessionRecord {
   lastErrorCode: ManagedBrowserErrorCode | null;
   /** Latest sanitized observation (ref → role/name resolution, GAP-01). */
   lastObservation: BrowserObservation | null;
+  answeredCredentialPage: string | null;
   /** Challenge ids that consumed their single resolution attempt (§18.3). */
   readonly challengeAttempts: Set<string>;
   /**
@@ -272,6 +278,8 @@ export interface ManagedBrowserModuleDeps {
   readonly executableResolver?: { resolve(): ExecutableResolutionResult };
   readonly isAiEnabled?: () => boolean;
   readonly mkdtemp?: (prefix: string) => Promise<string>;
+  readonly idleTimeoutMs?: number;
+  readonly isSessionIdleBlocked?: (sessionId: string) => boolean;
   /** Injectable free-memory probe for tests (PRD M-FR-06 admission). */
   readonly freemem?: () => number;
   /** Cache coordinator (registry + policy). Defaults to the process singleton. */
@@ -391,6 +399,13 @@ export class ManagedBrowserModule {
   /** Wired by the IPC layer: forwards sanitized chat notices to the renderer. */
   private externalNoticeSink: ((notice: SafeBrowserChatNotice) => void) | null =
     null;
+  private passwordFieldCardOffer:
+    | ((input: {
+        readonly sessionId: string;
+        readonly conversationId: string;
+        readonly origin: string;
+      }) => void)
+    | null = null;
   /** Wired by the IPC layer: coarse action progress to the renderer. */
   private externalProgressSink:
     | ((
@@ -421,6 +436,8 @@ export class ManagedBrowserModule {
     | null = null;
   /** Handoff-window expiry timers per session (FR-P0-013 enforcement). */
   private readonly handoffTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly idleTracker: ManagedBrowserSessionIdleTracker;
+  private readonly isSessionIdleBlocked: (sessionId: string) => boolean;
   /** C04/M-FR-13: monotonic window-index source (never resets). */
   private nextWindowIndex = 0;
   /** C04/M-FR-13: the grid index each live window was laid out at. */
@@ -453,6 +470,10 @@ export class ManagedBrowserModule {
     this.cacheModule =
       deps.cacheModule ?? getDefaultManagedBrowserCacheModule();
     this.resolveCachePolicy = deps.resolveCachePolicy;
+    this.isSessionIdleBlocked = deps.isSessionIdleBlocked ?? ((): boolean => false);
+    this.idleTracker = new ManagedBrowserSessionIdleTracker(
+      deps.idleTimeoutMs ?? MANAGED_BROWSER_TIMEOUTS.idleSessionMs
+    );
   }
 
   /** Wired by the IPC layer: pushes every safe status to the renderer. */
@@ -463,6 +484,21 @@ export class ManagedBrowserModule {
   /** Wired by the IPC layer: forwards sanitized chat notices to the renderer. */
   public setNoticeSink(sink: (notice: SafeBrowserChatNotice) => void): void {
     this.externalNoticeSink = sink;
+  }
+
+  /**
+   * Wired by the IPC layer. A visible password field asks the chat for
+   * an account and password without waiting for the model to call
+   * browser_sign_in.
+   */
+  public setPasswordFieldCardOffer(
+    offer: (input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    }) => void
+  ): void {
+    this.passwordFieldCardOffer = offer;
   }
 
   /** Wired by the IPC layer: coarse action progress to the renderer. */
@@ -911,6 +947,7 @@ export class ManagedBrowserModule {
         proxyActive: false,
         lastErrorCode: null,
         lastObservation: null,
+        answeredCredentialPage: null,
         challengeAttempts: new Set<string>(),
       };
       const client = this.workerClientFactory({
@@ -948,12 +985,12 @@ export class ManagedBrowserModule {
       });
       registered = true;
 
-      await client.start().catch((error: Error) => {
-        throw new ManagedBrowserError(
-          "worker_start_timeout",
-          null,
-          error.message
+      await client.start().catch((error: unknown) => {
+        const classified = classifyWorkerStartFailure(error);
+        log.warn(
+          `[ManagedBrowserModule] worker start failed session=${sessionId} code=${classified.code} reason=${classified.reasonCode}: ${classified.message}`
         );
+        throw new ManagedBrowserError(classified.code, classified.reasonCode, classified.message);
       });
 
       // 10-11. Decrypt + domain re-filter, then START_SESSION.
@@ -1551,6 +1588,7 @@ export class ManagedBrowserModule {
         {},
         false
       );
+      this.notifyPasswordFieldCard(record, message.observation);
     }
     // Track the live origin for the sign-in site gate (A-FR-02) and the
     // approval fingerprint's site component (D-FR-27).
@@ -1566,9 +1604,25 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     // become a model or renderer field (it bypasses display URL
     // sanitization by design; it stays on the internal interface).
     const publicObservation = publicObservationOf(message.observation);
+    // A login_required flag from session start goes stale once the live
+    // page is a normal signed-in page. Clear it so the model does not ask
+    // the user to type a password or take over the browser to log in.
+    if (
+      record.state === "login_required" &&
+      !pageIsLoginWall({
+        url: publicObservation.url,
+        notices: publicObservation.notices,
+      })
+    ) {
+      record.state = "ready";
+      record.authenticated = true;
+      record.handoffReason = null;
+      this.clearHandoffWindow(record);
+      this.pushStatus(record);
+    }
     // Cache the sanitized observation so risk classification can resolve
     // element refs to their role/name descriptors (GAP-01).
-    record.lastObservation = publicObservation;
+    this.cacheObservation(record, publicObservation);
     return publicObservation;
   }
 
@@ -1615,7 +1669,7 @@ this.recordVisitedDomain(record, record.currentOrigin);
 // R03: POLICY reads the trusted URL (query preserved). B04/D-FR-12: it is
 // consumed into the session record only — never a model/renderer field.
 record.currentUrl = outbound.observation.policyUrl || outbound.observation.url || record.currentUrl;
-        record.lastObservation = publicObservationOf(outbound.observation);
+        this.cacheObservation(record, publicObservationOf(outbound.observation));
       }
       // B04/D-FR-12: the returned observation is ALWAYS the public
       // projection — stale or fresh, the trusted policy URL never leaves
@@ -1674,7 +1728,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     // TODO-MSB-009: scripts are revision-bound — a stale page reference
     // means the script was written for a different DOM. Fail closed.
     if (record.lastObservation && record.lastObservation.pageRevision !== input.pageRevision) {
-      throw new ManagedBrowserError("stale_page_reference");
+      throw new ManagedBrowserError("stale_page_reference", `page_revision_mismatch: expected ${record.lastObservation.pageRevision}, got ${input.pageRevision}`);
     }
     const message = await this.requestWorker(
       record,
@@ -1836,7 +1890,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       );
       this.publishNotice(record, "task_resuming", "verify-resume", {}, false);
       // PRD D-FR-15a: pending work ended with the successful verification.
-      this.unpinLastObservation(sessionId);
+      this.unpinLastObservation(sessionId); this.touchSessionIdleTimer(record);
     } else {
       const returned =
         message.type === "SESSION_STATE_CHANGED" ? message.state : priorState;
@@ -1882,7 +1936,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       record.pageRevision += 1;
       // PRD D-FR-15a: handoff ended; the pinned observation's TTL
       // restarts.
-      this.unpinLastObservation(sessionId);
+      this.unpinLastObservation(sessionId); this.touchSessionIdleTimer(record);
     } else {
       // R04: a HANDOFF_REQUIRED reply means the worker REFUSED the
       // resume (an action or dialog is still held) — the session stays
@@ -1996,7 +2050,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         if (event.state === "handoff") {
           this.enterHandoffWindow(record);
         } else {
-          this.clearHandoffWindow(record);
+          this.clearHandoffWindow(record); this.touchSessionIdleTimer(record);
         }
         if (event.reasonCode?.startsWith("browser_")) {
           // TODO-MSB-011: a browser-created state was handled (dialog
@@ -2014,7 +2068,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         record.authenticated =
           record.accountId !== 0 && event.assessment.state === "authenticated" ? true : null;
         record.pageRevision += 1;
-        this.clearHandoffWindow(record);
+        this.clearHandoffWindow(record); this.touchSessionIdleTimer(record);
         break;
       case "LOGIN_REQUIRED":
         // login_required is a NON-user-control state: the adapter says
@@ -2124,7 +2178,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     // Safety net: release any cache-scope claim even if CACHE_RELEASED was
     // never delivered (worker crash mid-session, §13.6).
     this.cacheModule.onSessionTerminal(sessionId);
-    this.clearHandoffTimer(sessionId);
+    this.clearHandoffTimer(sessionId); this.idleTracker.clear(sessionId);
     this.sessions.delete(sessionId);
     // C04/M-FR-13: the window index dies with the session record.
     this.sessionWindowIndexes.delete(sessionId);
@@ -2154,19 +2208,52 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     timeoutMs: number,
     accept: (message: ManagedBrowserOutboundMessage) => boolean
   ): Promise<ManagedBrowserOutboundMessage> {
+    this.idleTracker.clear(record.sessionId);
     try {
       return await record.client.request(message, timeoutMs, accept);
     } catch (error) {
       const code = error instanceof Error ? error.message : "internal_error";
-      if (isErrorCode(code)) {
-        throw new ManagedBrowserError(code);
-      }
+      if (isErrorCode(code)) { throw new ManagedBrowserError(code); }
       throw new ManagedBrowserError(
-        "internal_error",
-        null,
-        error instanceof Error ? error.message : String(error)
-      );
+        "internal_error", null, error instanceof Error ? error.message : String(error));
+    } finally {
+      if (this.sessions.get(record.sessionId) === record && record.state === "ready") {
+        this.touchSessionIdleTimer(record);
+      }
     }
+  }
+
+  /** Suppress another automatic card while the browser is on the answered page. */
+  public markCredentialCardAnswered(sessionId: string): void {
+    const record = this.sessions.get(sessionId);
+    if (record) {
+      record.answeredCredentialPage = record.lastObservation?.url ?? null;
+    }
+  }
+
+  private cacheObservation(
+    record: ActiveSessionRecord,
+    observation: BrowserObservation
+  ): void {
+    if (observation.url && observation.url !== record.answeredCredentialPage) {
+      record.answeredCredentialPage = null;
+    }
+    record.lastObservation = observation;
+  }
+
+  private notifyPasswordFieldCard(
+    record: ActiveSessionRecord,
+    observation: BrowserObservation
+  ): void {
+    const offer = this.passwordFieldCardOffer;
+    if (offer === null || record.answeredCredentialPage === observation.url) {
+      return;
+    }
+    offer({
+      sessionId: record.sessionId,
+      conversationId: record.rootConversationId ?? record.conversationId ?? "",
+      origin: observation.origin,
+    });
   }
 
   private publishNotice(
@@ -2639,6 +2726,8 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       recipe: WorkerLoginRecipe | null;
       username: string;
       password: string;
+      /** R-REG-01: the credential card's companion email (optional). */
+      email?: string;
     }
   ): Promise<{
     outcome: "success" | "wrong_credential" | "challenge" | "unknown";
@@ -2660,6 +2749,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         recipe: input.recipe,
         username: input.username,
         password: input.password,
+        ...(input.email !== undefined ? { email: input.email } : {}),
       },
       MANAGED_BROWSER_TIMEOUTS.initialVerificationMs,
       (m) => m.type === "LOGIN_FORM_RESULT" || m.type === "HANDOFF_REQUIRED"
@@ -3025,7 +3115,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
 
   /** Start (or restart) the handoff/manual-login window on a record. */
   private enterHandoffWindow(record: ActiveSessionRecord): void {
-    if (record.handoffBaseAtEpochMs === null) {
+    this.idleTracker.clear(record.sessionId); if (record.handoffBaseAtEpochMs === null) {
       record.handoffBaseAtEpochMs = this.now();
     }
     const cap =
@@ -3081,9 +3171,34 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
   }
 
   private clearHandoffWindow(record: ActiveSessionRecord): void {
-    record.handoffBaseAtEpochMs = null;
-    record.handoffExpiresAtEpochMs = null;
+    record.handoffBaseAtEpochMs = null; record.handoffExpiresAtEpochMs = null;
     this.clearHandoffTimer(record.sessionId);
+  }
+  private shouldDeferIdleAutoClose(record: ActiveSessionRecord): boolean {
+    return (
+      this.approvalPinnedObservations.has(record.sessionId) ||
+      this.runnerOwnedSessions.has(record.sessionId) ||
+      this.isSessionIdleBlocked(record.sessionId) ||
+      isSessionIdleBlockedByRegistry(record.sessionId)
+    );
+  }
+
+  private touchSessionIdleTimer(record: ActiveSessionRecord): void {
+    this.idleTracker.schedule(record.sessionId, () => {
+      const cur = this.sessions.get(record.sessionId);
+      if (
+        cur === record &&
+        cur.state === "ready" &&
+        !this.sessionInputDispatched.get(record.sessionId)
+      ) {
+        if (this.shouldDeferIdleAutoClose(cur)) {
+          this.touchSessionIdleTimer(cur);
+          return;
+        }
+        log.info(`[ManagedBrowserModule] auto-closing idle session ${record.sessionId}`);
+        void this.stop(record.sessionId, "user_stop").catch(() => undefined);
+      }
+    });
   }
 
   /**

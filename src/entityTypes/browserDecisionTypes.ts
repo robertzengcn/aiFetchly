@@ -1,10 +1,8 @@
 /**
  * Browser decision acceleration — shared domain types (technical design §8–§10).
  *
- * These types mirror the hosted decision contract v1 (server technical design
- * §5). The operation enum is the WIDENED set agreed in PRD D-FR-16; native
- * servers that do not accept every operation mark the affected task families
- * ineligible instead of silently dropping operations.
+ * The runner uses these types across providers. The hosted adapter translates
+ * the runner's broader action set to the AI server's decision contract v1.
  *
  * A decision is a PROPOSAL. The desktop owns execution authority (PRD D-01):
  * provider output can never become a selector, handle, coordinate, or script.
@@ -81,6 +79,10 @@ export interface BrowserDecisionInput {
   readonly completion_criteria?: readonly string[];
   readonly url: string;
   readonly title: string;
+  readonly language_hint?: string | null;
+  readonly captured_at?: string;
+  readonly visible_text?: string;
+  readonly observation_state?: "ready" | "loading" | "dialog" | "handoff";
   readonly candidates: readonly BrowserDecisionCandidate[];
   readonly recent_actions: readonly BrowserRecentAction[];
   /** Operations the caller permits for this decision round. */
@@ -91,6 +93,7 @@ export interface BrowserDecisionInput {
 /** One previously executed action, summarized for decision context. */
 export interface BrowserRecentAction {
   readonly operation: BrowserDecisionOperation;
+  readonly target_id?: string | null;
   readonly target_descriptor?: string | null;
   readonly outcome: "executed" | "failed" | "effect_unknown";
   readonly error_code?: string | null;

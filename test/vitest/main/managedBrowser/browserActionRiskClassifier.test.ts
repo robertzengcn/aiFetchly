@@ -38,21 +38,29 @@ describe("BrowserActionRiskClassifier matrix", () => {
     }
   });
 
-  it("classifies plain navigation as read and login URLs as handoff", () => {
+  it("allows navigating to plain sign-in/signup pages for automated browser_sign_in while keeping security challenge URLs as handoff", () => {
     expect(classify({ actionType: "navigate", url: "https://www.youtube.com/watch?v=1" }).routing).toBe("auto");
     expect(
-      classify({ actionType: "navigate", url: "https://accounts.google.com/login" })
+      classify({ actionType: "navigate", url: "https://accounts.google.com/login" }).routing
+    ).toBe("auto");
+    expect(
+      classify({ actionType: "navigate", url: "https://x.com/signin" }).routing
+    ).toBe("auto");
+    expect(
+      classify({ actionType: "navigate", url: "https://example.com/log-in" }).routing
+    ).toBe("auto");
+    expect(
+      classify({ actionType: "navigate", url: "https://x.com/settings/password" })
     ).toMatchObject({
       riskClass: "credential_or_security",
       routing: "handoff",
       requiresApproval: true,
     });
     expect(
-      classify({ actionType: "navigate", url: "https://x.com/signin" }).routing
+      classify({ actionType: "navigate", url: "https://example.com/2fa" }).routing
     ).toBe("handoff");
     expect(
-      classify({ actionType: "navigate", url: "https://x.com/settings/password" })
-        .routing
+      classify({ actionType: "navigate", url: "https://example.com/recover" }).routing
     ).toBe("handoff");
     expect(
       classify({ actionType: "navigate", url: "https://dev.to/signup" }).routing
@@ -88,6 +96,21 @@ describe("BrowserActionRiskClassifier matrix", () => {
       classify({ actionType: "select", targetName: "Language", targetRole: "combobox" })
         .routing
     ).toBe("auto");
+  });
+
+  it("uses the URL route and parameter names to identify credential navigation", (): void => {
+    expect(classify({
+      actionType: "navigate",
+      url: "https://links.example.test/ls/click?upn=fixture2FAvalue",
+    }).routing).toBe("auto");
+    expect(classify({
+      actionType: "navigate",
+      url: "https://example.test/continue?otp=fixture",
+    }).routing).toBe("handoff");
+    expect(classify({
+      actionType: "navigate",
+      url: "https://example.test/signup?next=%2Fsettings%2Freset-password",
+    }).routing).toBe("handoff");
   });
 
   it("classifies credential fields as handoff regardless of phrasing", () => {
@@ -155,11 +178,11 @@ describe("BrowserActionRiskClassifier matrix", () => {
       })
     ).toMatchObject({ riskClass: "consequential_write", routing: "approval" });
 
-    // Lower attempt on a credential URL — REFUSED.
+    // Lower attempt on a credential challenge URL — REFUSED.
     expect(
       classify({
         actionType: "navigate",
-        url: "https://accounts.google.com/login",
+        url: "https://x.com/settings/password",
         modelAssertedRiskClass: "read",
       })
     ).toMatchObject({ riskClass: "credential_or_security", routing: "handoff" });

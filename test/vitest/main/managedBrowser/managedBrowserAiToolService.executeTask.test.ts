@@ -20,6 +20,9 @@ const DEFAULT_DECISION_ROUTE = {
  */
 
 const scriptedDecisions: string[] = [];
+let providerMode = "chat";
+const hostedPlan = vi.fn();
+const hostedPost = vi.fn();
 /** E01/E02: per-test decision-route override (null = default follow_chat). */
 let EXECUTE_TASK_DECISION_ROUTE: import("@/entityTypes/managedBrowserTypes").EffectiveManagedBrowserSettings["decisionRoute"] | null = null;
 let observeUrl = "https://www.youtube.com/watch?v=abc";
@@ -34,15 +37,15 @@ vi.mock("@/service/browserDecision/BrowserAiAvailabilityService", () => ({
       return true;
     }
   },
-  getDefaultBrowserAiAvailabilityService: () => ({
-    evaluate: () => ({ available: true, reasonCode: null }),
+  getDefaultBrowserAiAvailabilityService: (): { evaluate: () => { available: boolean; reasonCode: null } } => ({
+    evaluate: (): { available: boolean; reasonCode: null } => ({ available: true, reasonCode: null }),
   }),
 }));
 
 vi.mock("@/service/aiProvider/AIProviderSettingsService", () => ({
   AIProviderSettingsService: class {
     public getMode(): string {
-      return "chat";
+      return providerMode;
     }
   },
 }));
@@ -51,9 +54,9 @@ vi.mock("@/service/aiProvider/AIProviderSettingsService", () => ({
 // that the live getter observes the change.
 const providerEpochState = vi.hoisted(() => ({ epoch: 0 }));
 vi.mock("@/service/aiProvider/AIProviderConfigVersion", () => ({
-  providerConfigKey: () => `provider-config:test:${providerEpochState.epoch}`,
-  currentProviderConfigVersion: () => providerEpochState.epoch,
-  bumpProviderConfigVersion: () => {
+  providerConfigKey: (): string => `provider-config:test:${providerEpochState.epoch}`,
+  currentProviderConfigVersion: (): number => providerEpochState.epoch,
+  bumpProviderConfigVersion: (): number => {
     providerEpochState.epoch += 1;
     return providerEpochState.epoch;
   },
@@ -61,6 +64,10 @@ vi.mock("@/service/aiProvider/AIProviderConfigVersion", () => ({
 
 vi.mock("@/api/aiChatApi", () => ({
   AiChatApi: class {
+    probeDecisionModels = async (): Promise<{ advertised: boolean }> => ({ advertised: providerMode === "hosted" });
+    openAIChatCompletionHostedPinned = hostedPlan;
+    postDecisionEnvelope = hostedPost;
+
     public async openAIChatCompletion(request: {
       messages: ReadonlyArray<{ role: string; content: string }>;
     }): Promise<unknown> {
@@ -296,7 +303,7 @@ function makeModule() {
   };
 }
 
-function makeService(browserModule: ReturnType<typeof makeModule>) {
+function makeService(browserModule: ReturnType<typeof makeModule>): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
     browserModule: browserModule as unknown as BrowserModuleLike,
     settings: {
@@ -370,6 +377,53 @@ describe("executeTask integration (P0-1 acceptance)", () => {
     // NOTE: journal capture is covered by the runner + module suites
     // (the BrowserTaskModule mock scope is import-site dependent under
     // vitest — the recordTerminal site reaches the real module).
+  });
+
+  it("uses the hosted decision API for page actions and chat once for the plan", async () => {
+    providerMode = "hosted";
+    hostedPlan.mockReset().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({
+        operation: "DONE",
+        text: JSON.stringify({ first_subgoal: "click search" }),
+      }) } }],
+    });
+    hostedPost.mockReset().mockImplementation(async (body: {
+      schema_version: number;
+      request_id: string;
+      task_id: string;
+      step_id: number;
+      observation: { id: string; page_revision: number; url: string };
+    }) => {
+      const done = body.observation.url.includes("/results");
+      return {
+        schema_version: body.schema_version,
+        request_id: body.request_id,
+        task_id: body.task_id,
+        step_id: body.step_id,
+        observation_id: body.observation.id,
+        page_revision: body.observation.page_revision,
+        status: "decided",
+        reason_code: "decision_selected",
+        decision: { operation: done ? "DONE" : "CLICK", target_id: done ? null : "e_bbb", option_id: null },
+      };
+    });
+    try {
+      const result = await makeService(makeModule()).executeTask({
+        session_id: SESSION_ID,
+        goal: "open the results page",
+        completion_criteria: [{ kind: "url_contains", value: "/results" }],
+      }, CTX);
+      expect(result.status).toBe("completed");
+      expect(hostedPlan).toHaveBeenCalledTimes(1);
+      expect(hostedPost).toHaveBeenCalledTimes(2);
+      expect(hostedPost.mock.calls[0]?.[0]).toMatchObject({
+        request_id: expect.stringMatching(/^[\da-f-]{36}$/i),
+        step_id: 1,
+        observation: { url: "https://www.youtube.com/watch?v=abc" },
+      });
+    } finally {
+      providerMode = "chat";
+    }
   });
 
   // B01/M-FR-07: every durable journal write keys the unique EXECUTION
@@ -1172,11 +1226,11 @@ describe("routine dispatch requires the batch grant (C02)", () => {
     const approveAt = Date.now() + 100;
     (module as unknown as {
       peekApprovalForProgram?: () => "approve" | null;
-    }).peekApprovalForProgram = () =>
+    }).peekApprovalForProgram = (): "approve" | null =>
       Date.now() >= approveAt && !consumed ? "approve" : null;
     (module as unknown as {
       consumeApprovalForProgram?: () => "approve" | null;
-    }).consumeApprovalForProgram = () => {
+    }).consumeApprovalForProgram = (): "approve" | null => {
       if (Date.now() >= approveAt && !consumed) {
         consumed = true;
         return "approve";
@@ -1247,13 +1301,11 @@ describe("executeTask live epoch getter (A01)", () => {
       "@/service/aiProvider/AIProviderConfigVersion"
     );
     const before = configVersion.currentProviderConfigVersion();
-    const scriptedChat = vi.fn(async (request: { model?: string }) => {
+    const scriptedChat = vi.fn(async (_request: { model?: string }) => {
       decisions++;
       if (decisions === 2) {
         configVersion.bumpProviderConfigVersion();
       }
-      const prompt = request.model ? "" : "";
-      void prompt;
       return {
         choices: [
           {
@@ -1308,7 +1360,7 @@ describe("executeTask live epoch getter (A01)", () => {
     }).runActions;
     (module as unknown as {
       runActions: (sessionId: string, program: { actions: Array<{ type: string }> }) => Promise<unknown>;
-    }).runActions = async (sessionId, program) => {
+    }).runActions = async (sessionId, program): Promise<unknown> => {
       for (const action of program.actions) {
         if (action.type === "click") clicks++;
       }

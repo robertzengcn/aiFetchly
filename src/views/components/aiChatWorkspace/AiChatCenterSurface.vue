@@ -61,10 +61,6 @@
       data-testid="workspace-browser-region"
     >
       <ManagedBrowserSessionCard />
-      <!-- Password / account cards for browser_sign_in. The session card
-           only shows the "a chat card will ask" notice; the card itself
-           is rendered here so the workspace chat can collect it. -->
-      <BrowserControlCards :conversation-id="conversationId" />
     </div>
 
     <div class="chat-center__messages">
@@ -226,6 +222,16 @@
       @cancel="onCancelPending"
       @resume="onResumePending"
     />
+
+    <!-- An open sign-in card stays above the composer. After submit it
+         joins the transcript and scrolls with the chat history. -->
+    <div
+      v-if="conversationId"
+      class="chat-center__browser-cards"
+      data-testid="workspace-browser-cards"
+    >
+      <BrowserControlCards :conversation-id="conversationId" completed-in-transcript />
+    </div>
 
     <AiChatV2Composer
       workspace-layout
@@ -4058,6 +4064,15 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 6px;
   padding: 0 12px 4px;
+}
+
+.chat-center__browser-cards {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 6;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0 12px 8px;
 }
 
 .center-state {

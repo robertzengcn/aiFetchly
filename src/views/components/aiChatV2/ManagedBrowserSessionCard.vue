@@ -1,15 +1,29 @@
 <template>
-  <div v-if="status" class="mb-session-card" data-testid="mb-session-card">
-    <div class="mb-session-card__header">
+  <div
+    v-if="status"
+    class="mb-session-card"
+    :class="{ 'mb-session-card--folded': !detailsOpen }"
+    data-testid="mb-session-card"
+    style="margin: 8px 0 12px"
+  >
+    <button
+      type="button"
+      class="mb-session-card__header"
+      data-testid="mb-session-fold"
+      :aria-expanded="detailsOpen"
+      :title="detailsOpen ? t('managedBrowser.fold') : t('managedBrowser.unfold')"
+      @click="toggleSessionDetails"
+    >
       <v-icon size="small" aria-hidden="true">mdi-monitor</v-icon>
       <span class="mb-session-card__account" data-testid="mb-session-account">
         {{ status.accountLabel }}
       </span>
-      <span class="mb-session-card__platform">{{
+      <span v-show="detailsOpen" class="mb-session-card__platform">{{
         status.platformLabel || t("managedBrowser.platform_fallback")
       }}</span>
       <span
         v-if="status.proxyActive"
+        v-show="detailsOpen"
         class="mb-session-card__proxy"
         data-testid="mb-session-proxy"
       >
@@ -24,6 +38,7 @@
       </span>
       <span
         v-if="!status.proxyActive"
+        v-show="detailsOpen"
         class="mb-session-card__proxy mb-session-card__proxy--direct"
         data-testid="mb-session-direct"
       >
@@ -38,6 +53,7 @@
         {{ t(`managedBrowser.states.${status.state}`) || status.state }}
       </span>
       <span
+        v-show="detailsOpen"
         class="mb-session-card__scope"
         data-testid="mb-session-scope"
         :title="t('managedBrowser.scope_global_hint') || ''"
@@ -47,13 +63,22 @@
       </span>
       <span
         v-if="elapsedLabel"
+        v-show="detailsOpen"
         class="mb-session-card__elapsed"
         data-testid="mb-session-header-elapsed"
       >
         {{ elapsedLabel }}
       </span>
-    </div>
+      <v-icon size="small" class="mb-session-card__fold" aria-hidden="true">
+        {{ detailsOpen ? "mdi-chevron-up" : "mdi-chevron-down" }}
+      </v-icon>
+    </button>
 
+    <div
+      class="mb-session-card__body"
+      data-testid="mb-session-details"
+      :hidden="!detailsOpen"
+    >
     <div v-if="status.currentOrigin" class="mb-session-card__origin">
       <v-icon size="x-small" aria-hidden="true">mdi-web</v-icon>
       <span data-testid="mb-session-origin">{{ status.currentOrigin }}</span>
@@ -208,10 +233,11 @@
         {{ t("managedBrowser.screenshot.capture") }}
       </v-btn>
     </div>
+    </div>
 
     <v-dialog
       :model-value="approvalRequest !== null"
-      max-width="440"
+      max-width="480"
       persistent
     >
       <v-card v-if="approvalRequest" data-testid="mb-approval-dialog">
@@ -226,14 +252,24 @@
             <strong>{{ approvalRequest.contentSummary }}</strong>
           </p>
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="flex-wrap ga-1">
           <v-btn
             data-testid="mb-approval-allow"
             color="primary"
+            variant="outlined"
             :disabled="busy"
             @click="onApprovalDecision('approve')"
           >
             {{ t("managedBrowser.approval.allow") }}
+          </v-btn>
+          <v-btn
+            data-testid="mb-approval-always-allow"
+            color="primary"
+            variant="flat"
+            :disabled="busy"
+            @click="onApprovalDecision('always_allow')"
+          >
+            {{ t("managedBrowser.approval.always_allow") || "Always allow" }}
           </v-btn>
           <v-spacer />
           <v-btn
@@ -303,7 +339,12 @@ const SENSITIVE_STATES = new Set([
 const { t } = useI18n();
 
 const status = ref<SafeManagedBrowserStatus | null>(null);
+const detailsOpen = ref(false);
 const busy = ref(false);
+
+function toggleSessionDetails(): void {
+  detailsOpen.value = !detailsOpen.value;
+}
 const handoffDialogOpen = ref(false);
 // R06/C-FR-10: ONE handoff dialog across ALL cards — the others badge.
 const {
@@ -384,6 +425,27 @@ function clearScreenshot(): void {
   screenshotUrl.value = null;
 }
 
+/** Decode a raw or data-URL base64 payload. Invalid input returns null. */
+function bytesFromBase64(value: string): Uint8Array | null {
+  const payload = value.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+  if (payload.length === 0 || payload.length % 4 !== 0) {
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) {
+    return null;
+  }
+  try {
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  } catch (_error: unknown) {
+    return null;
+  }
+}
+
 async function onCaptureScreenshot(): Promise<void> {
   const current = status.value;
   if (!current) {
@@ -396,17 +458,21 @@ async function onCaptureScreenshot(): Promise<void> {
     const shot = await captureSessionScreenshot({
       session_id: current.sessionId,
     });
+    const bytes = bytesFromBase64(shot.base64);
+    if (bytes === null) {
+      clearScreenshot();
+      screenshotDenied.value = true;
+      return;
+    }
     clearScreenshot();
-    const blob = new Blob(
-      [Uint8Array.from(atob(shot.base64), (c) => c.charCodeAt(0))],
-      { type: shot.mimeType }
-    );
+    const blob = new Blob([bytes], { type: shot.mimeType });
     screenshotObjectUrl = URL.createObjectURL(blob);
     screenshotUrl.value = screenshotObjectUrl;
     screenshotDenied.value = false;
   }).catch(() => {
     // Sensitive states (handoff/login/challenge) deny capture — hide the
-    // control until the session leaves them.
+    // control until the session leaves them. run() already swallowed the
+    // error, so this only covers a rejection from run itself.
     screenshotDenied.value = true;
   });
 }
@@ -453,72 +519,78 @@ const stateIcon = computed(() => {
   }
 });
 
-function applyStatus(next: SafeManagedBrowserStatus | null): void {
-  if (!next || TERMINAL_STATES.has(next.state)) {
-    if (next?.sessionId) {
-      stoppedSessionIds.add(next.sessionId);
-      // R06/C-FR-10: the terminal status releases the handoff dialog slot
-      // (a dismissed-but-still-claimed session must not block the next
-      // task's dialog).
-      if (claimedSessionId.value === next.sessionId) {
-        releaseHandoffDialog(next.sessionId);
-        claimedSessionId.value = null;
-      }
-      // C04/C-FR-10: a sibling session's terminal event must NOT clear
-      // THIS card's displayed session — only a terminal status for the
-      // DISPLAYED session (or a null reset) tears the card down.
-      if (
-        status.value !== null &&
-        status.value.sessionId !== next.sessionId
-      ) {
-        return;
-      }
+function releaseClaimedHandoff(sessionId: string): void {
+  if (claimedSessionId.value !== sessionId) {
+    return;
+  }
+  releaseHandoffDialog(sessionId);
+  claimedSessionId.value = null;
+}
+
+function clearDisplayedSession(): void {
+  status.value = null;
+  handoffDialogOpen.value = false;
+  handoffDismissed.value = false;
+  approvalRequest.value = null;
+  progressLine.value = null;
+  firstSeenAt.value = null;
+  clearScreenshot();
+}
+
+function retireDisplayedSession(next: SafeManagedBrowserStatus | null): void {
+  if (next?.sessionId) {
+    stoppedSessionIds.add(next.sessionId);
+    // A terminal status releases the handoff dialog slot so the next
+    // task's dialog is not blocked by a dismissed claim.
+    releaseClaimedHandoff(next.sessionId);
+    // A sibling session's terminal event must not clear this card.
+    if (
+      status.value !== null &&
+      status.value.sessionId !== next.sessionId
+    ) {
+      return;
     }
-    status.value = null;
-    handoffDialogOpen.value = false;
-    handoffDismissed.value = false;
-    approvalRequest.value = null;
-    progressLine.value = null;
-    firstSeenAt.value = null;
-    clearScreenshot();
-    return;
   }
-  // R8 P2-6: ignore events that are not about the card's current session
-  // (this includes any session that was already stopped), and drop results
-  // for a session other than the one displayed when one is up.
+  clearDisplayedSession();
+}
+
+function isEventForDisplayedSession(next: SafeManagedBrowserStatus): boolean {
   if (stoppedSessionIds.has(next.sessionId)) {
-    return;
+    return false;
   }
-  if (status.value && status.value.sessionId !== next.sessionId) {
-    return;
-  }
-  status.value = next;
-  // The handoff dialog auto-opens in handoff/login states (FR-P0-013) unless
-  // the user already dismissed it for this handoff (sticky dismiss, reset
-  // once the session leaves the handoff states).
+  return status.value === null || status.value.sessionId === next.sessionId;
+}
+
+function syncHandoffDialog(next: SafeManagedBrowserStatus): void {
   if (!stateIsHandoffLike.value) {
     handoffDismissed.value = false;
     handoffDialogOpen.value = false;
-    // R06: the slot frees for the next waiting session.
     if (claimedSessionId.value !== null) {
-      releaseHandoffDialog(claimedSessionId.value);
-      claimedSessionId.value = null;
+      releaseClaimedHandoff(claimedSessionId.value);
     }
-  } else {
-    // R06/C-FR-10: only ONE dialog app-wide — a card that cannot claim
-    // the slot keeps its receipt controls and shows the waiting badge.
-    const canOpen =
-      !handoffDismissed.value && claimHandoffDialog(next.sessionId);
-    claimedSessionId.value = canOpen ? next.sessionId : claimedSessionId.value;
-    handoffDialogOpen.value = canOpen;
-    // Nothing identifiable stays visible while the user handles a login
-    // or challenge — the thumbnail is cleared entering sensitive states.
-    clearScreenshot();
-    screenshotDenied.value = true;
+    return;
   }
+  // Only one dialog app-wide. A card that cannot claim the slot keeps
+  // its receipt controls and shows the waiting badge.
+  const canOpen =
+    !handoffDismissed.value && claimHandoffDialog(next.sessionId);
+  claimedSessionId.value = canOpen ? next.sessionId : claimedSessionId.value;
+  handoffDialogOpen.value = canOpen;
+  clearScreenshot();
+  screenshotDenied.value = true;
+}
+
+function applyStatus(next: SafeManagedBrowserStatus | null): void {
+  if (!next || TERMINAL_STATES.has(next.state)) {
+    retireDisplayedSession(next);
+    return;
+  }
+  if (!isEventForDisplayedSession(next)) {
+    return;
+  }
+  status.value = next;
+  syncHandoffDialog(next);
   if (!SENSITIVE_STATES.has(next.state)) {
-    // Review fix: re-arm the capture control once the session returns to a
-    // safe state (screenshotDenied was never reset before).
     screenshotDenied.value = false;
   }
 }
@@ -673,7 +745,7 @@ const elapsedLabel = computed(() => {
 });
 
 async function onApprovalDecision(
-  decision: "approve" | "deny"
+  decision: "approve" | "always_allow" | "deny"
 ): Promise<void> {
   const request = approvalRequest.value;
   if (!request || !status.value) {
@@ -810,11 +882,29 @@ onBeforeUnmount(() => {
   max-width: 100%;
 }
 
+.mb-session-card--folded {
+  padding: 2px 8px;
+  gap: 0;
+}
+
 .mb-session-card__header {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-session-card__fold {
+  flex: none;
 }
 
 .mb-session-card__account {

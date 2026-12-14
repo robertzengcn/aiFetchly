@@ -8,7 +8,7 @@ rounded class="elevation-0" density="compact" variant="solo" label="Search"
             </div>
             <!-- <v-btn class="btn" variant="flat" prepend-icon="mdi-filter-variant"><span> More</span></v-btn> -->
             <v-btn class="btn" variant="flat" prepend-icon="mdi-plus" color="#5865f2" @click="createAccount()">
-                {{ t('socialaccount.create_account') }}
+                {{ t('socialaccount.create_account') || 'Add secure store' }}
             </v-btn>
         </div>
         <div>

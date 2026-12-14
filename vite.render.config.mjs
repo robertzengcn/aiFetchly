@@ -27,6 +27,8 @@ const mdiFontFontsDir = (() => {
 
 export default defineConfig({
   build: {
+    // Do not wipe dist/childprocess/* workers when running standalone `yarn build`.
+    emptyOutDir: false,
     sourcemap: true,
     rollupOptions: {
       external: [

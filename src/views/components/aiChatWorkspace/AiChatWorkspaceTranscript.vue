@@ -61,6 +61,7 @@
           :group="item.group"
           @reopen-artifact="emit('reopen-artifact', $event)"
           @use-generated-image="(ref) => emit('use-generated-image', ref)"
+          @open-tool-detail="openToolDetail"
         />
 
         <!-- Legacy unpaired tool rows: compact receipts. -->
@@ -165,7 +166,16 @@
           :submit-error="props.planSubmitError"
           @submit="onPlanAnswer"
         />
+        <BrowserSignInHistoryCards
+          v-if="signInAnchor(item) !== null"
+          :conversation-id="signInAnchor(item)?.conversationId ?? ''"
+          :after-message-id="signInAnchor(item)?.messageId ?? ''"
+        />
       </template>
+      <BrowserSignInHistoryCards
+        trailing
+        :conversation-id="transcriptConversationId"
+      />
       <div
         v-if="isWorking"
         class="workspace-transcript__working"
@@ -204,21 +214,31 @@
     >
       <v-icon>mdi-chevron-down</v-icon>
     </v-btn>
+    <!-- Shared tool-call detail popup: one instance for the whole
+         transcript; opened by clicking a tool name in an execution row. -->
+    <AiChatToolCallDetailDialog
+      v-if="toolDetailCallId !== null"
+      v-model="toolDetailOpen"
+      :conversation-id="transcriptConversationId"
+      :tool-call-id="toolDetailCallId"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   ChatV2GeneratedImageReference,
   ChatV2MessageView,
 } from "@/entityTypes/aiChatV2Types";
 import AiChatV2Message from "@/views/components/aiChatV2/AiChatV2Message.vue";
+import BrowserSignInHistoryCards from "@/views/components/aiChatV2/BrowserSignInHistoryCards.vue";
 import AiChatV2StreamStatus from "@/views/components/aiChatV2/AiChatV2StreamStatus.vue";
 import AiChatExecutionGroup from "@/views/components/aiChatWorkspace/AiChatExecutionGroup.vue";
 import AiChatOutboundBatchReviewCard from "@/views/components/aiChatWorkspace/AiChatOutboundBatchReviewCard.vue";
 import AiChatExecutionRow from "@/views/components/aiChatWorkspace/AiChatExecutionRow.vue";
+import AiChatToolCallDetailDialog from "@/views/components/aiChatV2/AiChatToolCallDetailDialog.vue";
 import AiChatPlanDecisionCard from "@/views/components/aiChatWorkspace/AiChatPlanDecisionCard.vue";
 import AiChatPlanReceipt from "@/views/components/aiChatWorkspace/AiChatPlanReceipt.vue";
 import AiChatPlanQuestionFlow from "@/views/components/aiChatWorkspace/AiChatPlanQuestionFlow.vue";
@@ -248,6 +268,7 @@ import { isOutboundBatchResultMessage } from "@/views/components/outboundEmail/o
 import EmailOrganizationOperationCard from "@/views/components/emailOrganization/EmailOrganizationOperationCard.vue";
 import type { ReportableOutputDescriptor } from "@/views/components/aiContentReport/reportableOutput";
 import { localizeWorkspaceError } from "@/views/utils/workspaceErrorLocalization";
+import { resolveToolDisplaySummary } from "@/utils/toolResultFormatting";
 
 /** R12: extracts an organization operation id from a tool-result message. */
 function organizationOperationIdFromMessage(message: ChatV2MessageView): string | null {
@@ -614,7 +635,13 @@ const projectedItems = computed<ProjectedItem[]>(() => {
               outputKind: "summary",
               isError: msg.metadata?.toolResultStatus === "error",
               isLegacyUnpaired: true,
-              summary: msg.metadata?.toolResultSummary ?? msg.content,
+              summary:
+                resolveToolDisplaySummary(
+                  msg.metadata?.toolResultSummary,
+                  msg.metadata?.summary,
+                  msg.metadata?.toolResult,
+                  msg.content
+                ) ?? msg.content,
             },
           });
           i += 1;
@@ -716,6 +743,40 @@ function isPermissionPrompt(message: ChatV2MessageView): boolean {
   );
 }
 
+function signInAnchor(
+  item: ProjectedItem
+): { conversationId: string; messageId: string } | null {
+  if (!("message" in item)) {
+    return null;
+  }
+  if (item.message.id.length === 0) {
+    return null;
+  }
+  return { conversationId: item.message.conversationId, messageId: item.message.id };
+}
+
+const transcriptConversationId = computed((): string => {
+  for (const message of props.messages) {
+    if (message.conversationId.length > 0) {
+      return message.conversationId;
+    }
+  }
+  return "";
+});
+
+// ---------------------------------------------------------------------------
+// Shared tool-call detail popup (click a tool name in an execution row).
+// One dialog instance per transcript; the row only forwards the call id.
+// ---------------------------------------------------------------------------
+const toolDetailOpen = ref(false);
+const toolDetailCallId = ref<string | null>(null);
+
+function openToolDetail(toolCallId: string): void {
+  if (!toolCallId) return;
+  toolDetailCallId.value = toolCallId;
+  toolDetailOpen.value = true;
+}
+
 function onPlanApprove(): void {
   emit("approve-plan");
 }
@@ -772,6 +833,8 @@ function assistantBubbleShowsNotice(
 }
 
 const scroller = ref<HTMLDivElement | null>(null);
+let pinnedToBottom = true;
+let scrollRafId: number | null = null;
 const showScrollButton = ref(false);
 
 /** True when the scroller viewport sits within a few px of the bottom. */
@@ -781,23 +844,70 @@ function isNearBottom(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
 
-function onScroll(): void {
-  showScrollButton.value = !isNearBottom();
-}
-
-/** Jump to the latest row and re-hide the affordance (shared implementation). */
-async function jumpToBottom(): Promise<void> {
-  await nextTick();
+function applyScrollToBottom(): void {
   const el = scroller.value;
-  if (!el) return;
+  if (!el || !pinnedToBottom) return;
   el.scrollTop = el.scrollHeight;
   showScrollButton.value = false;
 }
 
-/** Button click: jump to the latest row and re-hide the affordance. */
+function onScroll(): void {
+  const atBottom = isNearBottom();
+  pinnedToBottom = atBottom;
+  showScrollButton.value = !atBottom;
+}
+
+/** Jump to the latest row and re-pin auto-scroll (shared implementation). */
+async function jumpToBottom(): Promise<void> {
+  pinnedToBottom = true;
+  await nextTick();
+  applyScrollToBottom();
+}
+
+/** Auto-scroll to the bottom when pinned; otherwise keep the button in sync. */
+async function scrollToBottomIfPinned(): Promise<void> {
+  await nextTick();
+  if (pinnedToBottom) {
+    applyScrollToBottom();
+  } else {
+    showScrollButton.value = !isNearBottom();
+  }
+}
+
+/** rAF-coalesced auto-scroll for high-frequency streamed token updates. */
+async function scheduleScrollToBottomIfPinned(): Promise<void> {
+  if (!pinnedToBottom) {
+    await nextTick();
+    showScrollButton.value = !isNearBottom();
+    return;
+  }
+  if (scrollRafId !== null) return;
+  await nextTick();
+  if (!pinnedToBottom) {
+    showScrollButton.value = !isNearBottom();
+    return;
+  }
+  if (typeof requestAnimationFrame === "function") {
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      applyScrollToBottom();
+    });
+  } else {
+    applyScrollToBottom();
+  }
+}
+
+/** Button click: jump to the latest row and re-pin auto-scroll. */
 async function onScrollButtonClick(): Promise<void> {
   await jumpToBottom();
 }
+
+onBeforeUnmount(() => {
+  if (scrollRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(scrollRafId);
+    scrollRafId = null;
+  }
+});
 
 // Permission (skill-approval) card visibility (FR-047, design §15.5): the
 // approval card parks a gated tool mid-execution and waits on the user's
@@ -832,18 +942,45 @@ watch(
   { immediate: true }
 );
 
-// Content growth (new rows, streamed tokens) changes scrollHeight without
-// firing a scroll event — re-evaluate the button after the DOM settles.
+// Auto-scroll to bottom on conversation switch, new messages, and streamed
+// content growth while pinned to the bottom. Sending a new user message
+// always re-pins and scrolls to the bottom.
+watch(transcriptConversationId, () => {
+  void jumpToBottom();
+});
+
+watch(
+  () => props.messages.length,
+  (nextLen, prevLen) => {
+    const last = props.messages[props.messages.length - 1];
+    if (nextLen > (prevLen ?? 0) && last?.role === "user") {
+      void jumpToBottom();
+      return;
+    }
+    void scrollToBottomIfPinned();
+  }
+);
+
+watch(
+  () => isWorking.value,
+  () => {
+    void scrollToBottomIfPinned();
+  }
+);
+
 watch(
   () => {
     const last = props.messages[props.messages.length - 1];
-    return `${props.messages.length}:${last ? last.content.length : 0}:${isWorking.value ? 1 : 0}`;
+    return last ? `${last.id}:${last.content.length}` : "";
   },
   () => {
-    void nextTick().then(onScroll);
+    void scheduleScrollToBottomIfPinned();
   }
 );
-onMounted(onScroll);
+
+onMounted(() => {
+  void jumpToBottom();
+});
 </script>
 
 <style scoped>

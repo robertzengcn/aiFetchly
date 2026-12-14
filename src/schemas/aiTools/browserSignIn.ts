@@ -11,8 +11,9 @@ import { lazySchema } from "@/utils/lazySchema";
 export const browserSignInToolSchema = lazySchema(() =>
   z.strictObject({
     session_id: z.string().min(1).max(64),
-    intent: z.enum(["login", "register"]).default("login"),
+    intent: z.enum(["login", "register", "update"]).default("login"),
     account_id: z.number().int().positive().optional(),
     username_hint: z.string().min(1).max(256).optional(),
+    reason: z.string().min(1).max(400).optional(),
   })
 );

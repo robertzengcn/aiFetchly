@@ -1,5 +1,17 @@
-import { expect, test } from "@playwright/test";
-import { fillLoginPageFunction } from "@/childprocess/managed-browser/LoginFormFiller";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  fillLoginPageFunction,
+  LoginFormFiller,
+  type LoginFillPageLike,
+} from "@/childprocess/managed-browser/LoginFormFiller";
+
+function workerPage(page: Page): LoginFillPageLike {
+  return {
+    url: (): string => page.url(),
+    evaluate: <T>(script: unknown, ...args: unknown[]): Promise<T> =>
+      page.evaluate(script as (input: unknown) => T, args[0]),
+  };
+}
 
 /**
  * T28 A-AC-02/03/04: deterministic sign-in E2E against a local fake site.
@@ -83,6 +95,155 @@ test.describe("browser sign-in E2E (deterministic fixture)", () => {
     // the password field value (transcript/log checks live in unit suites).
     const bodyText = await page.locator("body").innerText();
     expect(bodyText).not.toContain(SENTINEL);
+  });
+
+  // R-REG-01: a dev.to-SHAPED signup form (bare Username field BEFORE an
+  // Email field with autocomplete="email"; two password fields) must place
+  // the username value in the USERNAME field and the companion email in
+  // the EMAIL field — the old autocomplete-first ranking typed the
+  // username into the email box, and the site rejected the form (which
+  // surfaced as a wrong-password handoff asking the user to sign in
+  // manually right after they had just typed their credentials).
+  test("places the username and email in their own signup fields", async ({
+    page,
+  }) => {
+    await page.goto(`${BASE}/signup`);
+
+    const fillResult = (await page.evaluate(fillLoginPageFunction, {
+      mode: "register" as const,
+      allowedDomainSuffixes: ["localhost"],
+      username: "aifetchly",
+      password: SENTINEL,
+      email: "david@aiagentlnc.com",
+      submitVia: "form" as const,
+    })) as { ok: boolean; stamps?: string[] };
+    expect(fillResult.ok).toBe(true);
+    expect(fillResult.stamps).toEqual([
+      "user[username]",
+      "user[email]",
+      "user[password]",
+      "user[password_confirmation]",
+    ]);
+
+    await expect(page.locator('input[name="user[username]"]')).toHaveValue(
+      "aifetchly"
+    );
+    await expect(page.locator('input[name="user[email]"]')).toHaveValue(
+      "david@aiagentlnc.com"
+    );
+    await expect(page.locator('input[name="user[password]"]')).toHaveValue(
+      SENTINEL
+    );
+    await expect(
+      page.locator('input[name="user[password_confirmation]"]')
+    ).toHaveValue(SENTINEL);
+    await expect(page.locator('input[name="user[name]"]')).toHaveValue("");
+
+    // The submitted request carries the SEPARATE values (never merged).
+    const submitted = await page.request.get(`${BASE}/__e2e__/last-submit`);
+    expect(await submitted.json()).toMatchObject({
+      username: "aifetchly",
+      email: "david@aiagentlnc.com",
+      password: SENTINEL,
+      passwordConfirmation: SENTINEL,
+    });
+  });
+
+  test("prefills the signup form and leaves human verification to the user", async ({ page }) => {
+    await page.goto(`${BASE}/signup`);
+    const { count: countBefore } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
+    // Inject a Turnstile-shaped widget with an EMPTY response token into
+    // the login form (the same markup the production pages ship).
+    await page.evaluate(() => {
+      const form = document.getElementById("new_user") as HTMLFormElement;
+      const widget = document.createElement("div");
+      widget.className = "cf-turnstile";
+      const token = document.createElement("input");
+      token.type = "hidden";
+      token.name = "cf-turnstile-response";
+      widget.appendChild(token);
+      form.prepend(widget);
+    });
+
+    const fillResult = await new LoginFormFiller().fill(workerPage(page), {
+      mode: "register" as const,
+      allowedDomainSuffixes: ["localhost"],
+      username: "e2e-user",
+      email: "e2e-user@example.test",
+      password: SENTINEL,
+      recipeStep: null,
+    });
+    expect(fillResult.outcome).toBe("unknown");
+    expect(fillResult.reasonCode).toBe("captcha_in_form");
+
+    await expect(page.locator('input[name="user[username]"]')).toHaveValue("e2e-user");
+    await expect(page.locator('input[name="user[email]"]')).toHaveValue("e2e-user@example.test");
+    const password = page.locator('input[name="user[password]"]');
+    await expect(password).toHaveValue(SENTINEL);
+    await expect(password).toHaveAttribute("data-mb-cred", "1");
+    await expect(page.locator('input[name="user[password_confirmation]"]')).toHaveValue(SENTINEL);
+    await expect(page.locator('input[name="cf-turnstile-response"]')).toHaveValue("");
+    const { count: countAfter } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
+    expect(countAfter).toBe(countBefore);
+  });
+
+  test("submits once when the site completes automatic verification shortly after sign-in starts", async ({ page }): Promise<void> => {
+    await page.goto(`${BASE}/login`);
+    const { count: countBefore } = (await (
+      await page.request.get(`${BASE}/__e2e__/submit-count`)
+    ).json()) as { count: number };
+    await page.evaluate((): void => {
+      const form = document.querySelector<HTMLFormElement>("#login")!;
+      const widget = document.createElement("div");
+      widget.className = "cf-turnstile";
+      const response = document.createElement("input");
+      response.type = "hidden";
+      response.name = "cf-turnstile-response";
+      widget.appendChild(response);
+      form.prepend(widget);
+      // Simulate a response issued asynchronously by this local test site.
+      window.setTimeout(() => { response.value = "fixture-issued"; }, 600);
+      form.addEventListener("submit", () => {
+        form.remove();
+        history.replaceState(null, "", "/welcome");
+      });
+    });
+
+    const fillResult = await new LoginFormFiller().fill(workerPage(page), {
+      mode: "login",
+      allowedDomainSuffixes: ["localhost"],
+      recipeStep: null,
+      username: "e2e-user@example.test",
+      password: SENTINEL,
+    });
+
+    expect(fillResult.outcome).toBe("success");
+    await expect.poll(async (): Promise<number> => {
+      const result = await page.request.get(`${BASE}/__e2e__/submit-count`);
+      const { count } = (await result.json()) as { count: number };
+      return count;
+    }).toBe(countBefore + 1);
+  });
+
+  test("signs in with the account email when registration leads to a login form", async ({ page }): Promise<void> => {
+    const loginEmail = "new-account@example.test";
+    await page.goto(`${BASE}/register-then-login`);
+
+    const result = await new LoginFormFiller().fill(workerPage(page), {
+      mode: "register",
+      allowedDomainSuffixes: ["localhost"],
+      recipeStep: null,
+      username: "new-account",
+      email: loginEmail,
+      password: SENTINEL,
+    });
+
+    expect(result.outcome).toBe("success");
+    await expect(page).toHaveURL(`${BASE}/dashboard`);
   });
 
   // F23 (documented boundary): the cooldown is enforced by

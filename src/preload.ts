@@ -312,6 +312,9 @@ import {
   AI_TOOL_RESULT_READ,
   AI_TOOL_RESULT_SEARCH,
   AI_TOOL_RESULT_EXPORT,
+  // Tool-call detail popup (click a tool name in the transcript to inspect
+  // the full persisted request parameters and result).
+  AI_CHAT_V2_TOOL_CALL_DETAIL,
   AI_CHAT_V2_GOAL_LOOP_START,
   AI_CHAT_V2_GOAL_LOOP_STOP,
   // AI Task Completion Policy — recovery actions (PRD FR-14)
@@ -607,6 +610,7 @@ import {
   MANAGED_BROWSER_APPROVE,
   MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
   MANAGED_BROWSER_CREDENTIAL_REQUEST,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
   MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
   MANAGED_BROWSER_SUBMIT_ACCOUNT_PICKER,
   MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
@@ -839,8 +843,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Subscription entitlement snapshot broadcast (main -> renderer)
       USER_INFO_UPDATED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)
@@ -943,8 +954,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)
       OUTBOUND_EMAIL_BATCH_PROGRESS,
       // Application lifecycle events (main -> renderer, design §10)
@@ -1000,8 +1018,15 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_PROGRESS_EVENT,
       MANAGED_BROWSER_APPROVAL_EVENT,
       MANAGED_BROWSER_CHAT_NOTICE_EVENT,
-  MANAGED_BROWSER_BATCH_EVENT,
+      MANAGED_BROWSER_BATCH_EVENT,
       MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
+      // Credential and confirm cards are main→renderer pushes. A channel
+      // missing here never reaches Vue, so the chat card stays empty.
+      MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
+      MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_REQUEST,
+      MANAGED_BROWSER_BATCH_CONFIRM_CANCELLED,
       // Subscription entitlement snapshot broadcast (main -> renderer)
       USER_INFO_UPDATED,
       // Intent-Aware Outbound Email Delivery — per-recipient worker progress (§17)
@@ -1294,6 +1319,8 @@ contextBridge.exposeInMainWorld("api", {
       AI_TOOL_RESULT_READ,
       AI_TOOL_RESULT_SEARCH,
       AI_TOOL_RESULT_EXPORT,
+      // Tool-call detail popup (click a tool name in the transcript).
+      AI_CHAT_V2_TOOL_CALL_DETAIL,
       AI_CHAT_V2_GOAL_LOOP_START,
       AI_CHAT_V2_GOAL_LOOP_STOP,
       // AI Task Completion Policy — recovery actions (PRD FR-14)
@@ -1606,6 +1633,7 @@ contextBridge.exposeInMainWorld("api", {
       MANAGED_BROWSER_APPROVE,
       MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
       MANAGED_BROWSER_CREDENTIAL_REQUEST,
+      MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
       MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
       MANAGED_BROWSER_SUBMIT_ACCOUNT_PICKER,
       MANAGED_BROWSER_SITE_CONFIRM_REQUEST,

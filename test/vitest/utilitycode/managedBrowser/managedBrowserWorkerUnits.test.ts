@@ -363,6 +363,40 @@ describe("buildObservation", () => {
     );
   });
 
+  it("does not report a login wall for a hidden or off-screen password field", async () => {
+    const page = new FakePage();
+    page.collectedRecords = [
+      visibleRecord({ tag: "button", role: "button", name: "Account", obsId: "0" }),
+      visibleRecord({
+        obsId: "1",
+        tag: "input",
+        role: "textbox",
+        name: "Password",
+        inputType: "password",
+        visible: false,
+      }),
+      visibleRecord({
+        obsId: "2",
+        tag: "input",
+        role: "textbox",
+        name: "Password bait",
+        inputType: "password",
+        visible: true,
+        inViewport: false,
+      }),
+    ];
+    page.handles = [new FakeHandle(), new FakeHandle(), new FakeHandle()];
+    const observation = await buildObservation({
+      page,
+      sessionId: "mb_observe002",
+      registry: new PageReferenceRegistry<FakeHandle>(1),
+      state: "ready",
+    });
+    expect(observation.notices.map((notice) => notice.code)).not.toContain(
+      "sensitive_field_visible"
+    );
+  });
+
   it("renders the compact tool form with the untrusted-content note", () => {
     const registry = new PageReferenceRegistry<FakeHandle>(1);
     const text = renderObservationCompact({

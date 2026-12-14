@@ -19,6 +19,7 @@ import {
   MANAGED_BROWSER_UPDATE_SETTINGS,
   MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
   MANAGED_BROWSER_CREDENTIAL_REQUEST,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
   MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST,
   MANAGED_BROWSER_SUBMIT_ACCOUNT_PICKER,
   MANAGED_BROWSER_SITE_CONFIRM_REQUEST,
@@ -45,14 +46,18 @@ import {
 } from "@/main-process/communication/_shared/registerValidatedHandler";
 import {
   browserCredentialSubmitSchema,
+  listPendingBrowserCredentialsSchema,
   accountPickerSubmitSchema,
   siteConfirmSubmitSchema,
   batchConfirmSubmitSchema,
+  type BrowserCredentialRequestEvent,
 } from "@/schemas/ipc/browserCredential";
 import {
   getCredentialCardWaitRegistry,
   getAccountPickerWaitRegistry,
   getSiteConfirmWaitRegistry,
+  getDefaultBrowserCredentialLoginService,
+  type PendingCredentialRequest,
 } from "@/service/browserLogin/BrowserCredentialLoginService";
 import { getBatchConfirmWaitRegistry } from "@/service/agentTools/runBrowserTasksTool";
 import {
@@ -113,17 +118,48 @@ import type { SafeBrowserChatNotice } from "@/entityTypes/managedBrowserTypes";
  */
 
 /** Safe webContents.send: a destroyed window must never crash the module. */
+function cardSendHint(payload: unknown): string {
+  if (typeof payload !== "object" || payload === null) {
+    return "";
+  }
+  const record = payload as Record<string, unknown>;
+  const requestId = typeof record.requestId === "string" ? record.requestId : "";
+  const conversationId =
+    typeof record.conversationId === "string" ? record.conversationId : "";
+  const siteDomain = typeof record.siteDomain === "string" ? record.siteDomain : "";
+  return `requestId=${requestId} conversation=${conversationId} domain=${siteDomain}`;
+}
+
 function sendToRenderer(
   win: BrowserWindow,
   channel: string,
   payload: unknown
 ): void {
+  const cardChannel =
+    channel === MANAGED_BROWSER_CREDENTIAL_REQUEST ||
+    channel === MANAGED_BROWSER_ACCOUNT_PICKER_REQUEST;
   try {
-    if (!win.isDestroyed()) {
-      win.webContents.send(channel, payload);
+    if (win.isDestroyed()) {
+      if (cardChannel) {
+        console.log(
+          `[browser-sign-in-card] send skipped destroyed channel=${channel} ${cardSendHint(payload)}`
+        );
+      }
+      return;
     }
-  } catch {
-    // Window teardown races are expected — drop the event.
+    if (cardChannel) {
+      console.log(
+        `[browser-sign-in-card] send channel=${channel} ${cardSendHint(payload)}`
+      );
+    }
+    win.webContents.send(channel, payload);
+  } catch (error: unknown) {
+    if (cardChannel) {
+      const message = error instanceof Error ? error.message : "send failed";
+      console.log(
+        `[browser-sign-in-card] send failed channel=${channel} error=${message}`
+      );
+    }
   }
 }
 
@@ -133,7 +169,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
   // C-FR-14: the CONTROL records follow the task-row sweep — any
   // non-terminal record is interrupted at startup (no automatic resume).
   getDefaultAgentTaskControlService().sweepNonTerminalToInterrupted();
-  void (async () => {
+  void (async (): Promise<void> => {
     try {
       const { getDefaultBrowserTaskModule } = await import(
         "@/modules/BrowserTaskModule"
@@ -153,23 +189,35 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
     return ownerTaskId ? (getAgentTaskLabel(ownerTaskId) ?? null) : null;
   };
 
-  // PRD A-FR-05: credential-card requests reach the parent conversation as
-  // an event; the card submits through the single-use validated channel.
-  getCredentialCardWaitRegistry().setSink((request) =>
-    sendToRenderer(win, MANAGED_BROWSER_CREDENTIAL_REQUEST, {
-      requestId: request.requestId,
-      // B01: the card must submit the owner conversation or the submit
-      // schema (min(1)) rejects it before `consume` — the wait never
-      // resolves and the job dies at the card TTL.
-      conversationId: request.conversationId,
-      sessionId: request.sessionId,
-      createdAt: request.createdAt,
-      siteDomain: request.siteDomain,
-      mode: request.mode,
-      prefillUsername: request.prefillUsername,
-      passwordOnly: request.passwordOnly,
-      taskLabel: taskLabelForSession(request.sessionId),
-    })
+  const credentialCardPayload = (
+    request: PendingCredentialRequest
+  ): BrowserCredentialRequestEvent => ({
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    createdAt: request.createdAt,
+    siteDomain: request.siteDomain,
+    mode: request.mode,
+    prefillUsername: request.prefillUsername, ...(request.reason ? { reason: request.reason } : {}),
+    passwordOnly: request.passwordOnly,
+    taskLabel: taskLabelForSession(request.sessionId),
+  });
+  const credentialCards = getCredentialCardWaitRegistry();
+  credentialCards.setSink((request) =>
+    sendToRenderer(win, MANAGED_BROWSER_CREDENTIAL_REQUEST, credentialCardPayload(request))
+  );
+  registerValidatedHandler(
+    MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
+    listPendingBrowserCredentialsSchema,
+    async ({ conversationId }) => {
+      const pending = credentialCards
+        .listForConversation(conversationId)
+        .map(credentialCardPayload);
+      console.log(
+        `[browser-sign-in-card] list pending conversation=${conversationId} count=${pending.length}`
+      );
+      return pending;
+    }
   );
 
   // B02/A-FR-03: account-picker requests stream to the owning conversation
@@ -227,6 +275,9 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
   const forwardNotice = (notice: SafeBrowserChatNotice): void =>
     sendToRenderer(win, MANAGED_BROWSER_CHAT_NOTICE_EVENT, notice);
   browserModule.setNoticeSink(forwardNotice);
+  browserModule.setPasswordFieldCardOffer((input) => {
+    getDefaultBrowserCredentialLoginService().offerPasswordCard(input);
+  });
   cacheModule.setNoticeSink(forwardNotice);
   // F21: live browser-batch events stream to the batch control card.
   void import("@/service/agentTools/runBrowserTasksTool").then(
@@ -526,8 +577,10 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
       if (!entry) {
         return { accepted: false };
       }
+      getDefaultManagedBrowserModule().markCredentialCardAnswered(entry.sessionId);
       entry.resolve({
         username: input.username,
+        email: input.email,
         password: input.password,
         save: input.save,
         cancelled: input.cancelled,
@@ -678,10 +731,15 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
     MANAGED_BROWSER_APPROVE,
     managedBrowserApproveInputSchema,
     async (input) => {
+      if (input.decision === "always_allow") {
+        await new ManagedBrowserSettingsModule().updatePreferences({
+          alwaysAllowActions: true,
+        });
+      }
       browserModule.recordApproval({
         sessionId: input.sessionId,
         requestId: input.requestId,
-        decision: input.decision,
+        decision: input.decision === "deny" ? "deny" : "approve",
         ...(input.programDigest
           ? { programDigest: input.programDigest }
           : {}),
@@ -925,7 +983,7 @@ export function registerManagedBrowserIpcHandlers(win: BrowserWindow): void {
 // (startSession + executeTask against the loopback fixture) through the
 // same code paths the accelerated task uses in production.
 // ---------------------------------------------------------------------------
-void (async () => {
+void (async (): Promise<void> => {
   if (process.env.AIFETCHLY_E2E_APP_HOOKS !== "1") {
     return;
   }

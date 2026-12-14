@@ -20,6 +20,104 @@ import * as path from "node:path";
 import https from "node:https";
 
 /** F23: handle to the running loopback fixture. */
+
+const LOGIN_PAGE_HTML = `<!doctype html>
+<html><head><title>Example Login</title></head>
+<body>
+  <form role="search" action="/search" method="get">
+    <input type="text" name="search" placeholder="Search (decoy)" autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+  <form id="login" action="/__e2e__/submit" method="post">
+    <input type="text" name="username" autocomplete="username">
+    <input type="password" name="password" autocomplete="current-password">
+    <button type="button" id="show-pw">Show</button>
+    <button type="submit">Sign in</button>
+  </form>
+  <script>
+    document.getElementById("show-pw").addEventListener("click", () => {
+      const pw = document.querySelector('input[name="password"]');
+      pw.type = pw.type === "password" ? "text" : "password";
+    });
+    document.getElementById("login").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const payload = {
+        username: document.querySelector('input[name="username"]').value,
+        password: document.querySelector('input[name="password"]').value,
+      };
+      fetch("/__e2e__/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    });
+  </script>
+</body></html>`;
+
+// R-REG-01: a DEV.TO-SHAPED signup page — the registration form has a bare
+// Username field (NO autocomplete) BEFORE an Email field (type="email" +
+// autocomplete="email") and TWO password fields. With the old field
+// ranking (autocomplete first) the USERNAME value was typed into the
+// EMAIL field, corrupting both values.
+const SIGNUP_PAGE_HTML = `<!doctype html>
+<html><head><title>Example Signup</title></head>
+<body>
+  <form role="search" action="/search" method="get">
+    <input type="text" name="q" placeholder="Search (decoy)" autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+  <form id="new_user" action="/__e2e__/submit" method="post">
+    <input type="text" name="user[name]" id="user_name" aria-label="Name">
+    <input type="text" name="user[username]" id="user_username" aria-label="Username">
+    <input type="email" name="user[email]" id="user_email" autocomplete="email" aria-label="Email">
+    <input type="password" name="user[password]" id="user_password" autocomplete="current-password">
+    <input type="password" name="user[password_confirmation]" id="user_password_confirmation" autocomplete="current-password">
+    <button type="submit">Sign up</button>
+  </form>
+  <script>
+    document.getElementById("new_user").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const value = (name) =>
+        document.querySelector('input[name="' + name + '"]').value;
+      const payload = {
+        username: value("user[username]"),
+        name: value("user[name]"),
+        email: value("user[email]"),
+        password: value("user[password]"),
+        passwordConfirmation: value("user[password_confirmation]"),
+      };
+      fetch("/__e2e__/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    });
+  </script>
+</body></html>`;
+
+const SEARCH_PAGE_HTML = (q) => `<!doctype html><html><head><title>Search</title></head>
+<body><h1>Results for ${q}</h1><ul><li>Result one</li><li>Result two</li></ul>
+<input type="text" name="search" value="${q}"></body></html>`;
+
+const STATIC_PAGE_BUILDERS = new Map([
+  ["/login", () => LOGIN_PAGE_HTML],
+  ["/signup", () => SIGNUP_PAGE_HTML],
+  ["/search", (q) => SEARCH_PAGE_HTML(q)],
+  ["/register-then-login", () => `
+    <form method="post">
+      <label>Username <input name="username" type="text"></label>
+      <label>Email <input name="email" type="email"></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+      <button>Register</button>
+    </form>`],
+  ["/users/sign_in", () => `
+    <form method="post">
+      <label>Email <input name="email" type="email"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <button>Sign in</button>
+    </form>`],
+  ["/dashboard", () => "<h1>Signed in</h1>"],
+]);
 /**
  * @param {number} [requestedPort]
  * @returns {Promise<{ port: number, close: () => Promise<void> }>}
@@ -34,6 +132,28 @@ export function startFakeLoginSite(
   // F23: the seed the specs injected (account + site) — the app-hook layer
   // reads it back with GET /__e2e__/seed.
   let lastSeed = null;
+  let registeredEmail = null;
+  let registeredPassword = null;
+  const formRedirects = new Map([
+    ["/register-then-login", (form) => {
+      registeredEmail = form.get("email");
+      registeredPassword = form.get("password");
+      return "/users/sign_in";
+    }],
+    ["/users/sign_in", (form) => {
+      return registeredEmail && registeredPassword &&
+        form.get("email") === registeredEmail && form.get("password") === registeredPassword
+        ? "/dashboard"
+        : "/users/sign_in";
+    }],
+  ]);
+  // F23: the read-only state endpoints, as a lookup — the request handler
+  // stays flat as endpoints are added.
+  const stateReads = new Map([
+    ["/__e2e__/last-submit", () => lastSubmit ?? {}],
+    ["/__e2e__/submit-count", () => ({ count: submitCount })],
+    ["/__e2e__/seed", () => lastSeed ?? {}],
+  ]);
 
   // F23: a locally generated self-signed pair via openssl (present in
   // the project's Git Bash environment) — the fixture is loopback only
@@ -71,37 +191,46 @@ export function startFakeLoginSite(
         res.writeHead(code, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
       };
-
-      if (req.method === "POST" && url.pathname === "/__e2e__/mode") {
+      const readBody = (onBody) => {
         let raw = "";
         req.on("data", (chunk) => {
           raw += String(chunk);
         });
-        req.on("end", () => {
+        req.on("end", () => onBody(raw));
+      };
+      const readJsonBody = (fallback, onBody) => {
+        readBody((raw) => {
+          let parsed = null;
           try {
-            const parsed = JSON.parse(raw || "{}");
-            rejectLogins = parsed.reject === true;
+            parsed = JSON.parse(raw || fallback);
           } catch {
-            /* keep previous mode */
+            parsed = null;
           }
+          onBody(parsed);
+        });
+      };
+
+      const formRedirect = formRedirects.get(url.pathname);
+      if (req.method === "POST" && formRedirect) {
+        readBody((raw) => {
+          res.writeHead(303, { location: formRedirect(new URLSearchParams(raw)) });
+          res.end();
+        });
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/__e2e__/mode") {
+        readJsonBody("{}", (parsed) => {
+          rejectLogins = parsed?.reject === true;
           sendJson(200, { reject: rejectLogins });
         });
         return;
       }
 
       if (req.method === "POST" && url.pathname === "/__e2e__/submit") {
-        let raw = "";
-        req.on("data", (chunk) => {
-          raw += String(chunk);
-        });
-        req.on("end", () => {
+        readJsonBody("{}", (parsed) => {
           submitCount++;
-          try {
-            const parsed = JSON.parse(raw || "{}");
-            lastSubmit = parsed;
-          } catch {
-            lastSubmit = null;
-          }
+          lastSubmit = parsed;
           // The fixture never stores real credentials beyond the sentinel
           // echo the specs assert on.
           sendJson(200, { ok: !rejectLogins });
@@ -109,82 +238,25 @@ export function startFakeLoginSite(
         return;
       }
 
-      if (req.method === "GET" && url.pathname === "/__e2e__/last-submit") {
-        sendJson(200, lastSubmit ?? {});
-        return;
-      }
-
-      if (req.method === "GET" && url.pathname === "/__e2e__/submit-count") {
-        sendJson(200, { count: submitCount });
+      if (req.method === "GET" && stateReads.has(url.pathname)) {
+        sendJson(200, stateReads.get(url.pathname)());
         return;
       }
 
       if (req.method === "POST" && url.pathname === "/__e2e__/seed") {
         // The harness records the seed; the app-side hook consumes it.
-        let raw = "";
-        req.on("data", (chunk) => {
-          raw += String(chunk);
-        });
-        req.on("end", () => {
-          try {
-            lastSeed = JSON.parse(raw || "null");
-          } catch {
-            lastSeed = null;
-          }
+        readJsonBody("null", (parsed) => {
+          lastSeed = parsed;
           sendJson(200, { seeded: lastSeed !== null });
         });
         return;
       }
 
-      if (req.method === "GET" && url.pathname === "/__e2e__/seed") {
-        sendJson(200, lastSeed ?? {});
-        return;
-      }
-
-      if (url.pathname === "/login") {
-        const html = `<!doctype html>
-<html><head><title>Example Login</title></head>
-<body>
-  <form role="search" action="/search" method="get">
-    <input type="text" name="search" placeholder="Search (decoy)" autocomplete="off">
-    <button type="submit">Search</button>
-  </form>
-  <form id="login" action="/__e2e__/submit" method="post">
-    <input type="text" name="username" autocomplete="username">
-    <input type="password" name="password" autocomplete="current-password">
-    <button type="button" id="show-pw">Show</button>
-    <button type="submit">Sign in</button>
-  </form>
-  <script>
-    document.getElementById("show-pw").addEventListener("click", () => {
-      const pw = document.querySelector('input[name="password"]');
-      pw.type = pw.type === "password" ? "text" : "password";
-    });
-    document.getElementById("login").addEventListener("submit", (event) => {
-      event.preventDefault();
-      const payload = {
-        username: document.querySelector('input[name="username"]').value,
-        password: document.querySelector('input[name="password"]').value,
-      };
-      fetch("/__e2e__/submit", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    });
-  </script>
-</body></html>`;
+      // Static/derived pages: a lookup keeps the request handler flat.
+      const staticPage = STATIC_PAGE_BUILDERS.get(url.pathname);
+      if (staticPage) {
         res.writeHead(200, { "content-type": "text/html" });
-        res.end(html);
-        return;
-      }
-
-      if (url.pathname === "/search") {
-        const q = url.searchParams.get("q") ?? "";
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end(`<!doctype html><html><head><title>Search</title></head>
-<body><h1>Results for ${q}</h1><ul><li>Result one</li><li>Result two</li></ul>
-<input type="text" name="search" value="${q}"></body></html>`);
+        res.end(staticPage(url.searchParams.get("q") ?? ""));
         return;
       }
 

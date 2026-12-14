@@ -422,6 +422,45 @@ export interface ChatV2MessageView {
   metadata?: ChatV2MessageMetadata;
 }
 
+/**
+ * Full persisted detail of ONE tool call, fetched on demand by the renderer's
+ * tool-call detail popup (AI_CHAT_V2_TOOL_CALL_DETAIL). The transcript card
+ * only shows bounded summary/preview data; this view is the backend query
+ * result for the click-the-tool-name popup and carries the UNABRIDGED request
+ * arguments plus whatever result data was persisted for the call.
+ */
+export interface ChatV2ToolCallDetailView {
+  toolCallId: string;
+  toolName: string;
+  /** Full request arguments as persisted on the tool_call row (no truncation). */
+  arguments: Record<string, unknown> | null;
+  /** ISO timestamp of the tool_call row, or null when unparsable. */
+  callTimestamp: string | null;
+  /**
+   * Persisted result for the call, or null when no result row exists yet
+   * (still running, or the result row failed to persist).
+   */
+  result: {
+    status: "success" | "error";
+    success: boolean;
+    executionTimeMs: number | null;
+    summary: string | null;
+    error: string | null;
+    /** Full inline result payload when the result was not externalized. */
+    toolResult: Record<string, unknown> | null;
+    /** Receipt/projection text stored as the result row content. */
+    resultContent: string | null;
+    /** Bounded preview of an externalized output. */
+    toolOutputPreview: string | null;
+    /** Reference to the preserved full output, when one was captured. */
+    outputId: string | null;
+    capturedBytes: number | null;
+    toolOutputPreservation: "complete" | "partial" | "unavailable" | null;
+    /** ISO timestamp of the tool_result row, or null when absent. */
+    resultTimestamp: string | null;
+  } | null;
+}
+
 export interface ChatV2HistoryResponse {
   conversationId: string;
   messages: ChatV2MessageView[];

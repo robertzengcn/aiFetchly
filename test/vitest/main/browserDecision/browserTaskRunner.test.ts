@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BrowserDecisionClient } from "@/entityTypes/browserDecisionTypes";
 import { BrowserTaskRunner } from "@/service/browserDecision/BrowserTaskRunner";
 import type {
   RunnerAction,
@@ -110,6 +111,8 @@ describe("BrowserTaskRunner (D-FR-05..25)", () => {
     expect(clicks[0]).toMatchObject({ type: "fill", value: "supplier prices" });
     // D-FR-10b: compact final observation for follow-up turns.
     expect(result.finalObservation?.url).toBe("https://example.test/search");
+    expect(result.finalObservation?.pageRevision).toBeTypeOf("number");
+    expect(result.finalObservation?.pageRevision).toBeGreaterThan(0);
   });
 
   it("never trusts a DONE without independent verification (D-AC-09)", async () => {
@@ -129,6 +132,28 @@ describe("BrowserTaskRunner (D-FR-05..25)", () => {
     const result = await runner.run();
     expect(result.status).toBe("partial");
     expect(result.reason).toBe("verification_failed_budget_exhausted");
+  });
+
+  it("uses the field helper for a hosted decision that selects only a fill target", async () => {
+    const actions: RunnerAction[] = [];
+    const deps = makeRunnerDeps([
+      {
+        status: "decided",
+        action: { operation: "FILL", target_id: "e_aaa", option_id: null, key: null, url: null, text: null },
+        uncertainty: { source: "native_distribution", confidence: 0.9 },
+      },
+      doneEntry(),
+    ], {}, (action) => actions.push(action));
+    const resolveFieldText = vi.fn(async () => "supplier prices");
+    const result = await new BrowserTaskRunner({
+      sessionId: "mb_hosted_fill",
+      conversationId: "conv-1",
+      goal: "Search for supplier prices",
+      completionCriteria: [{ kind: "url_contains", value: "/search" }],
+    }, { ...deps, route: "hosted", resolveFieldText }).run();
+    expect(result.status).toBe("completed");
+    expect(resolveFieldText).toHaveBeenCalledTimes(1);
+    expect(actions).toEqual([expect.objectContaining({ type: "fill", ref: "e_aaa", value: "supplier prices" })]);
   });
 
   it("excludes password-like controls from candidates (D-AC-04)", () => {
@@ -2597,6 +2622,29 @@ describe("BrowserTaskRunner B16 escalate/empty-criteria handling", () => {
     uncertainty: { source: "unavailable" as const, confidence: null },
   });
 
+  it("requests registration credentials for a visible password form without a model SIGN_IN", async () => {
+    const deps = makeRunnerDeps([doneEntry()]);
+    const signIn = vi.fn(async () => ({ status: "signed_in" as const }));
+    deps.observe = async (): Promise<RunnerObservation> =>
+      observation({ passwordFieldVisible: true, state: "ready" });
+    const result = await new BrowserTaskRunner(
+      {
+        sessionId: "mb_register",
+        conversationId: "child-chat",
+        rootConversationId: "parent-chat",
+        goal: "Create an account",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      { ...deps, signIn, route: "hosted" },
+    ).run();
+
+    expect(signIn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      conversationId: "parent-chat",
+      intent: "register",
+    }));
+    expect(result.status).toBe("completed");
+  });
+
   function captureDecides(deps: ReturnType<typeof makeRunnerDeps>): Array<Record<string, unknown>> {
     const calls: Array<Record<string, unknown>> = [];
     const originalDecide = deps.decisionClient.decide;
@@ -2824,6 +2872,8 @@ describe("BrowserTaskRunner B13 resume instructions", () => {
   });
 });
 
+const loginWallObservation = { passwordFieldVisible: true };
+
 describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   const signInEntry = (): BrowserDecisionResultWireLike => ({
     status: "decided",
@@ -2837,7 +2887,7 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   });
 
   it("routes the login wall to the credential service and continues", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     const signInCalls: Array<Record<string, unknown>> = [];
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
@@ -2860,8 +2910,32 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("a handoff resolution from the card ends the task honestly", async () => {
+  it("does not ask for credentials when the page is already signed in", async () => {
     const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const signInCalls: string[] = [];
+    (deps as unknown as {
+      signIn: () => Promise<{ status: string }>;
+    }).signIn = async (): Promise<{ status: string }> => {
+      signInCalls.push("called");
+      return { status: "signed_in" };
+    };
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_signin-signed-in",
+        conversationId: "conv-1",
+        goal: "check the logged-in feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(signInCalls).toEqual([]);
+    expect(result.evidence).toContain("sign_in_skipped:already_signed_in");
+    expect(result.status).toBe("completed");
+  });
+
+  it("a handoff resolution from the card ends the task honestly", async () => {
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -2880,12 +2954,15 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
   });
 
   it("the credential attempts are bounded at two", async () => {
-    const deps = makeRunnerDeps([
-      signInEntry(),
-      signInEntry(),
-      signInEntry(),
-      doneEntry(),
-    ]);
+    const deps = makeRunnerDeps(
+      [
+        signInEntry(),
+        signInEntry(),
+        signInEntry(),
+        doneEntry(),
+      ],
+      loginWallObservation
+    );
     let calls = 0;
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
@@ -3051,7 +3128,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("waits in-job and resumes with a fresh observation when the user resolves", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: (input: Record<string, unknown>) => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -3073,7 +3150,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("expiry interrupts the task (handoff_expired)", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: () => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -3095,7 +3172,7 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
   });
 
   it("a bare fake without awaitHandoff still terminates sign_in_handoff", async () => {
-    const deps = makeRunnerDeps([signInEntry(), doneEntry()]);
+    const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     (deps as unknown as {
       signIn: () => Promise<{ status: string }>;
     }).signIn = async () => ({ status: "handoff_required" });
@@ -3111,6 +3188,112 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     const result = await runner.run();
     expect(result.status).toBe("partial");
     expect(result.reason).toBe("sign_in_handoff");
+  });
+
+  it("tries automated signIn before awaitHandoff when execution stops on a credential_field", async () => {
+    const fillEntry: BrowserDecisionResultWireLike = {
+      status: "decided",
+      action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([fillEntry, doneEntry()], {
+      ...loginWallObservation,
+      elements: [
+        {
+          ref: "e1",
+          role: "textbox",
+          name: "Account input",
+          valueSummary: "",
+          disabled: false,
+        },
+      ],
+    });
+    let runCalls = 0;
+    deps.runActions = async (): Promise<RunnerExecutionResult> => {
+      runCalls += 1;
+      return {
+        effect: "known",
+        pageRevision: 1,
+        results: [],
+        stopCode: "handoff_required",
+        reasonCode: "credential_field",
+      };
+    };
+    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "signed_in" }));
+    const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
+    (deps as unknown as {
+      signIn: typeof signInMock;
+      awaitHandoff: typeof awaitHandoffMock;
+    }).signIn = signInMock;
+    (deps as unknown as {
+      awaitHandoff: typeof awaitHandoffMock;
+    }).awaitHandoff = awaitHandoffMock;
+
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_v02d",
+        conversationId: "conv-1",
+        goal: "check feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(runCalls).toBe(1);
+    expect(signInMock).toHaveBeenCalledTimes(1);
+    expect(awaitHandoffMock).not.toHaveBeenCalled();
+    expect(result.evidence).toContain("sign_in:signed_in");
+    expect(result.status).toBe("completed");
+  });
+
+  it("falls back to awaitHandoff(login_required) when automated signIn after credential_field fails", async () => {
+    const fillEntry: BrowserDecisionResultWireLike = {
+      status: "decided",
+      action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([fillEntry, doneEntry()], {
+      ...loginWallObservation,
+      elements: [
+        {
+          ref: "e1",
+          role: "textbox",
+          name: "Account input",
+          valueSummary: "",
+          disabled: false,
+        },
+      ],
+    });
+    deps.runActions = async (): Promise<RunnerExecutionResult> => ({
+      effect: "known",
+      pageRevision: 1,
+      results: [],
+      stopCode: "handoff_required",
+      reasonCode: "credential_field",
+    });
+    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "handoff_required" }));
+    const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
+    (deps as unknown as {
+      signIn: typeof signInMock;
+      awaitHandoff: typeof awaitHandoffMock;
+    }).signIn = signInMock;
+    (deps as unknown as {
+      awaitHandoff: typeof awaitHandoffMock;
+    }).awaitHandoff = awaitHandoffMock;
+
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_v02e",
+        conversationId: "conv-1",
+        goal: "check feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(signInMock).toHaveBeenCalledTimes(1);
+    expect(awaitHandoffMock).toHaveBeenCalledWith("login_required", expect.any(String));
+    expect(result.status).toBe("completed");
   });
 });
 
@@ -3782,5 +3965,55 @@ describe("signInIntentForGoal", () => {
     expect(signInIntentForGoal("sign up on dev.to")).toBe("register");
     expect(signInIntentForGoal("log in and publish the draft")).toBe("login");
     expect(signInIntentForGoal("create a post")).toBe("login");
+  });
+});
+
+describe("BrowserTaskRunner hosted recovery timeout", () => {
+  it("uses LLM recovery timeout instead of hosted decision timeout when recoveryClient is provided", async () => {
+    let recoveryDeadlineMs = 0;
+    const baseDeps = makeRunnerDeps([
+      { status: "llm_required", reason_code: "unqualified_workload" },
+    ]);
+    const recoveryClient: BrowserDecisionClient = {
+      getCapabilities: async () => ({
+        advertised: true,
+        operationsReported: true,
+        operations: ["CLICK", "DONE", "ESCALATE"],
+        supportsStructuredJsonSchema: false,
+        supportsForcedToolDecision: false,
+        supportsJsonObject: true,
+        nativeDecision: false,
+        maxCandidates: 120,
+        deadlineDefaultMs: 10_000,
+        deadlineHardMs: 30_000,
+        cacheable: false,
+      }),
+      decide: async (input, signal) => {
+        recoveryDeadlineMs = input.deadline_ms;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        if (signal.aborted) {
+          return { status: "provider_error", reason_code: "request_aborted" };
+        }
+        return doneEntry();
+      },
+    };
+    const deps = {
+      ...baseDeps,
+      route: "hosted" as const,
+      recoveryClient,
+    };
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_recovery_timeout",
+        conversationId: "conv-1",
+        goal: "Check heading",
+        completionCriteria: [{ kind: "url_contains", value: "example.test" }],
+        budget: { requestTimeoutMs: 30 },
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(recoveryDeadlineMs).toBeGreaterThanOrEqual(10_000);
+    expect(result.status).toBe("completed");
   });
 });

@@ -24,6 +24,10 @@ vi.mock("@/service/AiFeatureGate", () => ({
 const browserModuleSpies = {
   setStatusSink: vi.fn(),
   setNoticeSink: vi.fn(),
+  // B6d6a997a: the password-field card offer hook (a visible password
+  // field offers the sign-in card outside browser_sign_in).
+  setPasswordFieldCardOffer: vi.fn(),
+  markCredentialCardAnswered: vi.fn(),
   setProgressSink: vi.fn(),
   setApprovalSink: vi.fn(),
   listEligibleAccounts: vi.fn(async () => [
@@ -32,6 +36,7 @@ const browserModuleSpies = {
   listActiveSessions: vi.fn(async () => []),
   start: vi.fn(async () => ({ sessionId: "mb_test000000001", state: "ready" })),
   getStatus: vi.fn(() => null),
+  getSessionOwnerAgentTaskId: vi.fn(() => null),
   requestHandoff: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
   verifyManualLogin: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
   resumeAfterHandoff: vi.fn(async () => ({ sessionId: "mb_test000000001" })),
@@ -83,6 +88,32 @@ const cacheModuleSpies = {
     reasonCode: null,
   })),
 };
+const settingsModuleSpies = vi.hoisted(() => ({
+  updatePreferences: vi.fn(async (patch: unknown) => ({
+    browserEnabled: true,
+    cacheEnabled: true,
+    cacheMaxBytes: 500 * 1024 * 1024,
+    clearCacheOnExit: false,
+    disabledReasonCode: null,
+    alwaysAllowActions:
+      (patch as { alwaysAllowActions?: boolean })?.alwaysAllowActions ?? false,
+  })),
+  getEffectiveSettings: vi.fn(async () => ({
+    browserEnabled: true,
+    cacheEnabled: true,
+    cacheMaxBytes: 500 * 1024 * 1024,
+    clearCacheOnExit: false,
+    disabledReasonCode: null,
+    alwaysAllowActions: false,
+  })),
+}));
+vi.mock("@/modules/ManagedBrowserSettingsModule", () => ({
+  ManagedBrowserSettingsModule: class {
+    public updatePreferences = settingsModuleSpies.updatePreferences;
+    public getEffectiveSettings = settingsModuleSpies.getEffectiveSettings;
+  },
+}));
+
 vi.mock("@/modules/ManagedBrowserCacheModule", () => ({
   getDefaultManagedBrowserCacheModule: (): typeof cacheModuleSpies => cacheModuleSpies,
   ManagedBrowserCacheError: FakeCacheError,
@@ -90,6 +121,7 @@ vi.mock("@/modules/ManagedBrowserCacheModule", () => ({
 
 // Import AFTER mocks are registered.
 import { registerManagedBrowserIpcHandlers } from "@/main-process/communication/managed-browser-ipc";
+import { getCredentialCardWaitRegistry } from "@/service/browserLogin/BrowserCredentialLoginService";
 import {
   MANAGED_BROWSER_LIST_ELIGIBLE_ACCOUNTS,
   MANAGED_BROWSER_LIST_ACTIVE,
@@ -107,6 +139,8 @@ import {
   MANAGED_BROWSER_CLEAR_CACHE,
   MANAGED_BROWSER_STATUS_EVENT,
   MANAGED_BROWSER_CHAT_NOTICE_EVENT,
+  MANAGED_BROWSER_LIST_PENDING_CREDENTIALS,
+  MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL,
   MANAGED_BROWSER_CACHE_PROGRESS_EVENT,
 } from "@/config/channellist";
 
@@ -148,6 +182,78 @@ describe("managed-browser-ipc", () => {
     registerManagedBrowserIpcHandlers(fakeWin as never);
   });
 
+  it("returns pending credential card metadata only to the owning conversation", async () => {
+    const registry = getCredentialCardWaitRegistry();
+    const conversationId = "owning-chat";
+    const { request } = registry.create({
+      conversationId,
+      sessionId: "mb_test000000001",
+      siteId: 1,
+      siteDomain: "example.test",
+      mode: "register",
+      prefillUsername: null,
+    });
+    try {
+      expect(await invoke(MANAGED_BROWSER_LIST_PENDING_CREDENTIALS, { conversationId })).toEqual({
+        status: true,
+        msg: expect.any(String),
+        data: [{
+          requestId: request.requestId,
+          conversationId,
+          sessionId: request.sessionId,
+          createdAt: request.createdAt,
+          siteDomain: "example.test",
+          mode: "register",
+          prefillUsername: null,
+          passwordOnly: false,
+          taskLabel: null,
+        }],
+      });
+      expect(await invoke(MANAGED_BROWSER_LIST_PENDING_CREDENTIALS, { conversationId: "other-chat" })).toMatchObject({
+        status: true,
+        data: [],
+      });
+    } finally {
+      registry.consume(request)?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
+    }
+  });
+
+  it("marks the browser page answered only after accepting the credential request", async (): Promise<void> => {
+    const registry = getCredentialCardWaitRegistry();
+    const { request } = registry.create({
+      conversationId: "credential-submit-chat",
+      sessionId: "mb_credential_submit",
+      siteId: null,
+      siteDomain: "example.test",
+      mode: "login",
+      prefillUsername: null,
+    });
+    const input = {
+      requestId: request.requestId,
+      conversationId: request.conversationId,
+      username: "fixture-user",
+      email: "fixture@example.test",
+      password: "fixture-password",
+      save: false,
+      cancelled: false,
+    };
+    try {
+      expect(await invoke(MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL, {
+        ...input,
+        conversationId: "other-chat",
+      })).toMatchObject({ status: true, data: { accepted: false } });
+      expect(browserModuleSpies.markCredentialCardAnswered).not.toHaveBeenCalled();
+
+      expect(await invoke(MANAGED_BROWSER_SUBMIT_LOGIN_CREDENTIAL, input))
+        .toMatchObject({ status: true, data: { accepted: true } });
+      expect(browserModuleSpies.markCredentialCardAnswered)
+        .toHaveBeenCalledExactlyOnceWith(request.sessionId);
+      expect(registry.listForConversation(request.conversationId)).toEqual([]);
+    } finally {
+      registry.consume(request)?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
+    }
+  });
+
   it("registers all 14 channels", () => {
     for (const channel of [
       MANAGED_BROWSER_LIST_ELIGIBLE_ACCOUNTS,
@@ -172,6 +278,8 @@ describe("managed-browser-ipc", () => {
   it("wires the renderer event bridge from the singletons", () => {
     expect(browserModuleSpies.setStatusSink).toHaveBeenCalledTimes(1);
     expect(browserModuleSpies.setNoticeSink).toHaveBeenCalledTimes(1);
+    // The password-field card offer routes through the credential service.
+    expect(browserModuleSpies.setPasswordFieldCardOffer).toHaveBeenCalledTimes(1);
     expect(cacheModuleSpies.setNoticeSink).toHaveBeenCalledTimes(1);
     expect(cacheModuleSpies.setProgressSink).toHaveBeenCalledTimes(1);
 
@@ -334,6 +442,24 @@ describe("managed-browser-ipc", () => {
       sessionId: "mb_test000000001",
       requestId: "req-1",
       decision: "approve",
+    });
+
+    await invoke(MANAGED_BROWSER_APPROVE, {
+      sessionId: "mb_test000000001",
+      requestId: "req-2",
+      decision: "always_allow",
+      programDigest: "a".repeat(64),
+      pageRevision: 3,
+    });
+    expect(settingsModuleSpies.updatePreferences).toHaveBeenCalledWith({
+      alwaysAllowActions: true,
+    });
+    expect(browserModuleSpies.recordApproval).toHaveBeenCalledWith({
+      sessionId: "mb_test000000001",
+      requestId: "req-2",
+      decision: "approve",
+      programDigest: "a".repeat(64),
+      pageRevision: 3,
     });
 
     await invoke(MANAGED_BROWSER_EXTEND_HANDOFF, {

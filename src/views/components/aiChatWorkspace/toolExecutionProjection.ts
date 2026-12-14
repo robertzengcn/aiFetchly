@@ -3,6 +3,7 @@ import type { ChatV2GeneratedImage, ChatV2MessageView } from "@/entityTypes/aiCh
 import type { ChatRunDetailEvent } from "@/entityTypes/aiChatWorkspaceTypes";
 import { isEnterPlanModeToolName } from "@/service/EnterPlanModeTool";
 import { isPlanToolName } from "@/service/PlanModeToolPolicy";
+import { resolveToolDisplaySummary } from "@/utils/toolResultFormatting";
 
 /**
  * Pure tool-execution projection for the redesigned workspace
@@ -320,8 +321,12 @@ function classifyOutput(message: ChatV2MessageView): {
       images: metadata.generatedImages,
     };
   }
-  const summary =
-    metadata?.toolResultSummary ?? metadata?.summary ?? message.content;
+  const summary = resolveToolDisplaySummary(
+    metadata?.toolResultSummary,
+    metadata?.summary,
+    metadata?.toolResult,
+    message.content
+  );
   const trimmed =
     typeof summary === "string" ? summary.replace(/\s+/g, " ").trim() : "";
   if (trimmed) {
@@ -598,10 +603,31 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   read_emails: "Reading emails",
   install_system_dependency: "Installing dependency",
   run_command: "Running command",
+  browser_start_session: "Starting browser session",
+  browser_observe: "Inspecting browser page",
+  browser_navigate: "Navigating in browser",
+  browser_run_actions: "Performing browser actions",
+  browser_screenshot: "Capturing page screenshot",
+  browser_evaluate_script: "Running page script",
+  browser_request_handoff: "Requesting manual control",
+  browser_stop_session: "Stopping browser session",
+  browser_clear_cache: "Clearing browser cache",
+  browser_set_proxy: "Updating browser proxy",
+  browser_execute_task: "Running browser task",
+  run_browser_tasks: "Running browser tasks",
+  browser_sign_in: "Signing in via browser",
+  browser_site_upsert: "Saving browser site automation",
 };
 
 export function actionLabelFor(toolName: string): string {
   return TOOL_ACTION_LABELS[toolName] ?? "";
+}
+
+/** Locale key for a known tool's human-readable action label. */
+export function actionLabelKeyFor(toolName: string): string | undefined {
+  return toolName in TOOL_ACTION_LABELS
+    ? `workspaceChat.execution.toolActions.${toolName}`
+    : undefined;
 }
 
 /** Unknown-tool fallback pattern key (renderer localizes `Running {tool}`). */

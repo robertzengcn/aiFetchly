@@ -946,6 +946,7 @@ import {
 } from "@/views/components/aiContentReport/conversationReportSnapshot";
 import { useReportCapabilities } from "@/views/utils/reportCapabilities";
 import type { ReportableOutputDescriptor } from "@/views/components/aiContentReport/reportableOutput";
+import { extractToolResultSummary } from "@/utils/toolResultFormatting";
 
 /**
  * Rough chars→tokens ratio used to drive a live-updating estimate while
@@ -4635,15 +4636,13 @@ const upsertToolResultMessage = (
     toolResult,
     toolResultStatus:
       toolResult.success === false ? ("error" as const) : ("success" as const),
-    toolResultSummary:
-      typeof toolResult.summary === "string" ? toolResult.summary : undefined,
+    toolResultSummary: extractToolResultSummary(toolResult),
     success: toolResult.success !== false,
     executionTimeMs:
       typeof toolResult.executionTimeMs === "number"
         ? toolResult.executionTimeMs
         : undefined,
-    summary:
-      typeof toolResult.summary === "string" ? toolResult.summary : undefined,
+    summary: extractToolResultSummary(toolResult),
     error: typeof toolResult.error === "string" ? toolResult.error : undefined,
     artifact: extractArtifactMetadata(toolResult),
     // Preserved-output descriptors (recoverable large tool results): the
@@ -5232,6 +5231,46 @@ function runGeneratedImagePreflight(
   return effective;
 }
 
+/** Dispatch `/loop` variants before generic slash/message handling. */
+const handleLoopSlashCommand = async (
+  loopCmd: ReturnType<typeof parseAiLoopCommand>,
+  rawCommand: string,
+  onAccepted?: () => void
+): Promise<boolean> => {
+  if (loopCmd.type === "goal_loop") {
+    if (await runLoopCommand(loopCmd.maxIterations)) {
+      onAccepted?.();
+    }
+    return true;
+  }
+  if (loopCmd.type === "scheduled_loop") {
+    // Stage the parsed loop and ask the user to approve any read-only tools
+    // before persisting (FR-16). Unattended execution cannot prompt at run
+    // time, so approval happens once, up front. R11 + R11-1: staging is NOT
+    // acceptance — the draft survives until the approval persists the loop
+    // (a cancelled dialog must leave the command retryable), and the stashed
+    // acceptance fires exactly once on durable creation.
+    pendingScheduledLoop.value = { action: loopCmd, rawCommand };
+    stagedScheduledLoopAccept = onAccepted ?? null;
+    showScheduledLoopApproval.value = true;
+    return true;
+  }
+  if (loopCmd.type === "scheduled_loop_control") {
+    if (loopCmd.operation === "status") {
+      await refreshScheduledLoopStatus();
+      onAccepted?.();
+    } else if (await runScheduledLoopControl(loopCmd.operation)) {
+      onAccepted?.();
+    }
+    return true;
+  }
+  if (loopCmd.type === "invalid_loop") {
+    streamError.value = scheduledLoopErrorMessage(loopCmd.code);
+    return true;
+  }
+  return false;
+};
+
 const onSend = async (
   text: string,
   files?: File[],
@@ -5290,35 +5329,7 @@ const onSend = async (
 
   // /goal and /loop need stateful handling before the generic slash dispatcher.
   // The unified /loop parser classifies goal-loop vs scheduled-loop vs control.
-  if (loopCmd.type === "goal_loop") {
-    if (await runLoopCommand(loopCmd.maxIterations)) {
-      options?.onAccepted?.();
-    }
-    return;
-  }
-  if (loopCmd.type === "scheduled_loop") {
-    // Stage the parsed loop and ask the user to approve any read-only tools
-    // before persisting (FR-16). Unattended execution cannot prompt at run
-    // time, so approval happens once, up front. R11 + R11-1: staging is NOT
-    // acceptance — the draft survives until the approval persists the loop
-    // (a cancelled dialog must leave the command retryable), and the stashed
-    // acceptance fires exactly once on durable creation.
-    pendingScheduledLoop.value = { action: loopCmd, rawCommand: text };
-    stagedScheduledLoopAccept = options?.onAccepted ?? null;
-    showScheduledLoopApproval.value = true;
-    return;
-  }
-  if (loopCmd.type === "scheduled_loop_control") {
-    if (loopCmd.operation === "status") {
-      await refreshScheduledLoopStatus();
-      options?.onAccepted?.();
-    } else if (await runScheduledLoopControl(loopCmd.operation)) {
-      options?.onAccepted?.();
-    }
-    return;
-  }
-  if (loopCmd.type === "invalid_loop") {
-    streamError.value = scheduledLoopErrorMessage(loopCmd.code);
+  if (await handleLoopSlashCommand(loopCmd, text, options?.onAccepted)) {
     return;
   }
 

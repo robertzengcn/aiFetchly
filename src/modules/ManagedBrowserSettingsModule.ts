@@ -27,7 +27,76 @@ import type { EffectiveManagedBrowserSettings } from "@/entityTypes/managedBrows
  * value is a version-1 JSON object; unparseable/foreign-version input
  * falls back to `follow_chat` with no profile (never a broken route).
  */
-function parseDecisionRouteRaw(raw: string | null): EffectiveManagedBrowserSettings["decisionRoute"] {
+function parseBoundedString(value: unknown, maxLen: number): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && value.length <= maxLen ? trimmed : null;
+}
+
+function parseNativeProfile(
+  mode: "follow_chat" | "native_profile",
+  rawProfile: unknown
+): EffectiveManagedBrowserSettings["decisionRoute"]["nativeProfile"] {
+  if (
+    mode !== "native_profile" ||
+    typeof rawProfile !== "object" ||
+    rawProfile === null
+  ) {
+    return null;
+  }
+  const profile = rawProfile as Record<string, unknown>;
+  const displayName =
+    typeof profile.displayName === "string" &&
+    profile.displayName.trim().length > 0
+      ? profile.displayName.trim().slice(0, 100)
+      : null;
+  const baseUrl =
+    typeof profile.baseUrl === "string" &&
+    /^https:\/\//.test(profile.baseUrl.trim()) &&
+    profile.baseUrl.trim().length <= 500
+      ? profile.baseUrl.trim()
+      : null;
+  const model =
+    typeof profile.model === "string" && profile.model.trim().length > 0
+      ? profile.model.trim().slice(0, 200)
+      : null;
+  const apiKeyRef =
+    profile.apiKeyRef === "chat" || profile.apiKeyRef === "none"
+      ? profile.apiKeyRef
+      : null;
+  return displayName && baseUrl && model && apiKeyRef
+    ? { displayName, baseUrl, model, apiKeyRef }
+    : null;
+}
+
+function parseChatCapabilities(
+  rawCaps: unknown
+): EffectiveManagedBrowserSettings["decisionRoute"]["chatCapabilities"] {
+  if (typeof rawCaps !== "object" || rawCaps === null) {
+    return null;
+  }
+  const caps = rawCaps as Record<string, unknown>;
+  if (
+    typeof caps.structuredJsonSchema !== "boolean" ||
+    typeof caps.forcedToolDecision !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    structuredJsonSchema: caps.structuredJsonSchema,
+    forcedToolDecision: caps.forcedToolDecision,
+    providerRevision:
+      typeof caps.providerRevision === "string"
+        ? caps.providerRevision.slice(0, 128)
+        : null,
+  };
+}
+
+function parseDecisionRouteRaw(
+  raw: string | null
+): EffectiveManagedBrowserSettings["decisionRoute"] {
   const fallback: EffectiveManagedBrowserSettings["decisionRoute"] = {
     version: 1,
     mode: "follow_chat",
@@ -51,93 +120,20 @@ function parseDecisionRouteRaw(raw: string | null): EffectiveManagedBrowserSetti
     }
     const mode =
       record.mode === "native_profile" ? "native_profile" : "follow_chat";
-    const chatDecisionModel =
-      typeof record.chatDecisionModel === "string" &&
-      record.chatDecisionModel.trim().length > 0 &&
-      record.chatDecisionModel.length <= 200
-        ? record.chatDecisionModel.trim()
-        : null;
-    // R04/M-FR-12: the sub-agent model for batch lanes (a custom provider
-    // must own this model; null runs the definition's default).
-    const batchSubAgentModel =
-      typeof record.batchSubAgentModel === "string" &&
-      record.batchSubAgentModel.trim().length > 0 &&
-      record.batchSubAgentModel.length <= 200
-        ? record.batchSubAgentModel.trim()
-        : null;
-    // The native profile is honored ONLY in native mode with a complete,
-    // explicitly-configured record — native support is never inferred.
-    let nativeProfile: EffectiveManagedBrowserSettings["decisionRoute"]["nativeProfile"] = null;
-    const rawProfile = record.nativeProfile;
-    if (
-      mode === "native_profile" &&
-      typeof rawProfile === "object" &&
-      rawProfile !== null
-    ) {
-      const profile = rawProfile as Record<string, unknown>;
-      const displayName =
-        typeof profile.displayName === "string" &&
-        profile.displayName.trim().length > 0
-          ? profile.displayName.trim().slice(0, 100)
-          : null;
-      const baseUrl =
-        typeof profile.baseUrl === "string" &&
-        /^https:\/\//.test(profile.baseUrl.trim()) &&
-        profile.baseUrl.trim().length <= 500
-          ? profile.baseUrl.trim()
-          : null;
-      const model =
-        typeof profile.model === "string" && profile.model.trim().length > 0
-          ? profile.model.trim().slice(0, 200)
-          : null;
-      const apiKeyRef =
-        profile.apiKeyRef === "chat" || profile.apiKeyRef === "none"
-          ? profile.apiKeyRef
-          : null;
-      if (displayName && baseUrl && model && apiKeyRef) {
-        nativeProfile = { displayName, baseUrl, model, apiKeyRef };
-      }
-    }
     const requestTimeoutMs =
       typeof record.requestTimeoutMs === "number" &&
       Number.isFinite(record.requestTimeoutMs) &&
       record.requestTimeoutMs > 0
         ? Math.min(Math.floor(record.requestTimeoutMs), 10_000)
         : null;
-    // R01/D-FR-18: the probed chat OUTPUT capabilities — booleans only
-    // when BOTH flags are valid booleans; anything else is unprobed.
-    let chatCapabilities:
-      | {
-          structuredJsonSchema: boolean;
-          forcedToolDecision: boolean;
-          providerRevision: string | null;
-        }
-      | null = null;
-    const rawCaps = record.chatCapabilities;
-    if (typeof rawCaps === "object" && rawCaps !== null) {
-      const caps = rawCaps as Record<string, unknown>;
-      if (
-        typeof caps.structuredJsonSchema === "boolean" &&
-        typeof caps.forcedToolDecision === "boolean"
-      ) {
-        chatCapabilities = {
-          structuredJsonSchema: caps.structuredJsonSchema,
-          forcedToolDecision: caps.forcedToolDecision,
-          providerRevision:
-            typeof caps.providerRevision === "string"
-              ? caps.providerRevision.slice(0, 128)
-              : null,
-        };
-      }
-    }
     return {
       version: 1,
       mode,
-      chatDecisionModel,
-      batchSubAgentModel,
-      nativeProfile: mode === "native_profile" ? nativeProfile : null,
+      chatDecisionModel: parseBoundedString(record.chatDecisionModel, 200),
+      batchSubAgentModel: parseBoundedString(record.batchSubAgentModel, 200),
+      nativeProfile: parseNativeProfile(mode, record.nativeProfile),
       requestTimeoutMs,
-      chatCapabilities,
+      chatCapabilities: parseChatCapabilities(record.chatCapabilities),
     };
   } catch {
     return fallback;
@@ -193,6 +189,7 @@ export interface ManagedBrowserPreferencePatch {
   readonly proxySwitchEnabled?: boolean;
   readonly parallelAgentsEnabled?: boolean;
   readonly browserDecisionEnabled?: boolean;
+  readonly alwaysAllowActions?: boolean;
   /**
    * N01/design 5.3: the decision-route patch. Merged into the stored
    * versioned JSON; fields the caller omits keep their stored values.
@@ -250,6 +247,7 @@ export class ManagedBrowserSettingsModule {
       proxySwitchRaw,
       parallelRaw,
       decisionRaw,
+      alwaysAllowRaw,
     ] =
       await Promise.all([
         this.reader.getSettingValue(
@@ -282,6 +280,9 @@ export class ManagedBrowserSettingsModule {
         ),
         this.reader.getSettingValue(
           MANAGED_BROWSER_SETTING_KEYS.browserDecisionEnabled
+        ),
+        this.reader.getSettingValue(
+          MANAGED_BROWSER_SETTING_KEYS.alwaysAllowActions
         ),
       ]);
 
@@ -317,6 +318,7 @@ export class ManagedBrowserSettingsModule {
       proxySwitchEnabled: parseStoredToggle(proxySwitchRaw, true),
       parallelAgentsEnabled: parseStoredToggle(parallelRaw, true),
       browserDecisionEnabled: parseStoredToggle(decisionRaw, true),
+      alwaysAllowActions: parseStoredToggle(alwaysAllowRaw, false),
       // N01/design 5.3: the versioned decision-route settings (validated;
       // anything unparseable falls back to follow_chat with no profile).
       decisionRoute: parseDecisionRouteRaw(
@@ -357,6 +359,90 @@ export class ManagedBrowserSettingsModule {
     return await run;
   }
 
+  private mergeModelOverride(
+    patchValue: string | null | undefined,
+    currentValue: string | null
+  ): string | null {
+    if (patchValue === undefined) {
+      return currentValue;
+    }
+    if (patchValue === null) {
+      return null;
+    }
+    return patchValue.trim().slice(0, 200) || null;
+  }
+
+  private mergeDecisionRoute(
+    current: EffectiveManagedBrowserSettings["decisionRoute"],
+    patchRoute: NonNullable<ManagedBrowserPreferencePatch["decisionRoute"]>
+  ): EffectiveManagedBrowserSettings["decisionRoute"] {
+    const nativeProfile =
+      patchRoute.nativeProfile !== undefined
+        ? patchRoute.nativeProfile
+        : current.nativeProfile;
+    return {
+      version: 1,
+      mode: patchRoute.mode ?? current.mode,
+      chatDecisionModel: this.mergeModelOverride(
+        patchRoute.chatDecisionModel,
+        current.chatDecisionModel
+      ),
+      batchSubAgentModel: this.mergeModelOverride(
+        patchRoute.batchSubAgentModel,
+        current.batchSubAgentModel
+      ),
+      nativeProfile:
+        nativeProfile === null
+          ? null
+          : {
+              displayName: nativeProfile.displayName.trim().slice(0, 100),
+              baseUrl: nativeProfile.baseUrl.trim(),
+              model: nativeProfile.model.trim().slice(0, 200),
+              apiKeyRef: nativeProfile.apiKeyRef,
+            },
+      requestTimeoutMs:
+        patchRoute.requestTimeoutMs === undefined
+          ? current.requestTimeoutMs
+          : patchRoute.requestTimeoutMs === null
+            ? null
+            : Math.min(Math.floor(patchRoute.requestTimeoutMs), 10_000),
+      chatCapabilities:
+        patchRoute.chatCapabilities === undefined
+          ? current.chatCapabilities
+          : patchRoute.chatCapabilities === null
+            ? null
+            : {
+                structuredJsonSchema:
+                  patchRoute.chatCapabilities.structuredJsonSchema,
+                forcedToolDecision:
+                  patchRoute.chatCapabilities.forcedToolDecision,
+                providerRevision:
+                  patchRoute.chatCapabilities.providerRevision ?? null,
+              },
+    };
+  }
+
+  private isDecisionRelevantChange(
+    patch: ManagedBrowserPreferencePatch
+  ): boolean {
+    const route = patch.decisionRoute;
+    const routeChangesBehavior =
+      route !== undefined &&
+      (route.mode !== undefined ||
+        route.chatDecisionModel !== undefined ||
+        route.batchSubAgentModel !== undefined ||
+        route.nativeProfile !== undefined ||
+        route.requestTimeoutMs !== undefined);
+    return (
+      routeChangesBehavior ||
+      patch.browserDecisionEnabled !== undefined ||
+      patch.parallelAgentsEnabled !== undefined ||
+      patch.maxConcurrentSessions !== undefined ||
+      patch.maxSessionsPerSite !== undefined ||
+      patch.signInEnabled !== undefined
+    );
+  }
+
   private async updatePreferencesLocked(
     patch: ManagedBrowserPreferencePatch
   ): Promise<EffectiveManagedBrowserSettings> {
@@ -364,16 +450,10 @@ export class ManagedBrowserSettingsModule {
       throw new Error("setting_writer_unavailable");
     }
     const writes: Array<Promise<unknown>> = [];
-    if (patch.browserEnabled !== undefined) {
-      writes.push(
-        this.writeStoredValue(
-          MANAGED_BROWSER_SETTING_KEYS.browserEnabled,
-          patch.browserEnabled ? "1" : "0"
-        )
-      );
-    }
-    // M-FR-06 caps + T25/T29 switches.
-    for (const [key, value] of [
+    const scalarEntries: ReadonlyArray<
+      readonly [string, boolean | number | undefined]
+    > = [
+      [MANAGED_BROWSER_SETTING_KEYS.browserEnabled, patch.browserEnabled],
       [MANAGED_BROWSER_SETTING_KEYS.maxConcurrentSessions, patch.maxConcurrentSessions],
       [MANAGED_BROWSER_SETTING_KEYS.maxSessionsPerSite, patch.maxSessionsPerSite],
       [MANAGED_BROWSER_SETTING_KEYS.signInEnabled, patch.signInEnabled],
@@ -381,7 +461,11 @@ export class ManagedBrowserSettingsModule {
       [MANAGED_BROWSER_SETTING_KEYS.proxySwitchEnabled, patch.proxySwitchEnabled],
       [MANAGED_BROWSER_SETTING_KEYS.parallelAgentsEnabled, patch.parallelAgentsEnabled],
       [MANAGED_BROWSER_SETTING_KEYS.browserDecisionEnabled, patch.browserDecisionEnabled],
-    ] as const) {
+      [MANAGED_BROWSER_SETTING_KEYS.alwaysAllowActions, patch.alwaysAllowActions],
+      [MANAGED_BROWSER_SETTING_KEYS.cacheEnabled, patch.cacheEnabled],
+      [MANAGED_BROWSER_SETTING_KEYS.cacheClearOnExit, patch.clearCacheOnExit],
+    ];
+    for (const [key, value] of scalarEntries) {
       if (value !== undefined) {
         writes.push(
           this.writeStoredValue(
@@ -391,112 +475,16 @@ export class ManagedBrowserSettingsModule {
         );
       }
     }
-    if (patch.cacheEnabled !== undefined) {
-      writes.push(
-        this.writeStoredValue(
-          MANAGED_BROWSER_SETTING_KEYS.cacheEnabled,
-          patch.cacheEnabled ? "1" : "0"
-        )
-      );
-    }
-    if (patch.clearCacheOnExit !== undefined) {
-      writes.push(
-        this.writeStoredValue(
-          MANAGED_BROWSER_SETTING_KEYS.cacheClearOnExit,
-          patch.clearCacheOnExit ? "1" : "0"
-        )
-      );
-    }
-    // B06/D-FR-01–04: decision-relevant settings are part of the route
-    // bundle the runner freezes — a change MUST bump the provider epoch
-    // so in-flight tasks see provider_config_changed and re-admit under
-    // the new configuration.
-    // N04: a decisionRoute patch that carries ONLY the probed chat
-    // capabilities does NOT bump the epoch — the model/endpoint/key are
-    // unchanged, and bumping would make the just-stored revision stale on
-    // arrival (the probe could never validate its own result). Any other
-    // route change (mode, model, profile) still bumps.
-    const routePatchChangesBehavior =
-      patch.decisionRoute !== undefined &&
-      (patch.decisionRoute.mode !== undefined ||
-        patch.decisionRoute.chatDecisionModel !== undefined ||
-        // C02/M-FR-12: the batch sub-agent model is provider-bound — a
-        // change re-probes like a decision-model change.
-        patch.decisionRoute.batchSubAgentModel !== undefined ||
-        patch.decisionRoute.nativeProfile !== undefined ||
-        patch.decisionRoute.requestTimeoutMs !== undefined);
-    const decisionRelevantChange =
-      routePatchChangesBehavior ||
-      patch.browserDecisionEnabled !== undefined ||
-      patch.parallelAgentsEnabled !== undefined ||
-      patch.maxConcurrentSessions !== undefined ||
-      patch.maxSessionsPerSite !== undefined ||
-      patch.signInEnabled !== undefined;
-    // N01/design 5.3: merge the decision-route patch into the stored
-    // versioned JSON and persist.
     if (patch.decisionRoute !== undefined) {
       const current = parseDecisionRouteRaw(
         await this.reader.getSettingValue(
           MANAGED_BROWSER_SETTING_KEYS.decisionRoute
         )
       );
-      const patchRoute = patch.decisionRoute;
-      const nativeProfile =
-        patchRoute.nativeProfile !== undefined
-          ? patchRoute.nativeProfile
-          : current.nativeProfile;
-      const merged = {
-        version: 1 as const,
-        mode: patchRoute.mode ?? current.mode,
-        chatDecisionModel:
-          patchRoute.chatDecisionModel !== undefined
-            ? patchRoute.chatDecisionModel === null
-              ? null
-              : patchRoute.chatDecisionModel.trim().slice(0, 200) || null
-            : current.chatDecisionModel,
-        // C02/M-FR-12: the batch sub-agent model merges like the decision
-        // model — omitting it here dropped the key on every save (the
-        // panel sends it, the reader parses it, the merge reset it).
-        batchSubAgentModel:
-          patchRoute.batchSubAgentModel !== undefined
-            ? patchRoute.batchSubAgentModel === null
-              ? null
-              : patchRoute.batchSubAgentModel.trim().slice(0, 200) || null
-            : current.batchSubAgentModel,
-        nativeProfile:
-          nativeProfile === null
-            ? null
-            : {
-                displayName: nativeProfile.displayName.trim().slice(0, 100),
-                baseUrl: nativeProfile.baseUrl.trim(),
-                model: nativeProfile.model.trim().slice(0, 200),
-                apiKeyRef: nativeProfile.apiKeyRef,
-              },
-        requestTimeoutMs:
-          patchRoute.requestTimeoutMs !== undefined
-            ? patchRoute.requestTimeoutMs === null
-              ? null
-              : Math.min(Math.floor(patchRoute.requestTimeoutMs), 10_000)
-            : current.requestTimeoutMs,
-        // R01/D-FR-18: probed chat output capabilities ride the patch.
-        chatCapabilities:
-          patchRoute.chatCapabilities === undefined
-            ? current.chatCapabilities
-            : patchRoute.chatCapabilities === null
-              ? null
-              : {
-                  structuredJsonSchema:
-                    patchRoute.chatCapabilities.structuredJsonSchema,
-                  forcedToolDecision:
-                    patchRoute.chatCapabilities.forcedToolDecision,
-                  providerRevision:
-                    patchRoute.chatCapabilities.providerRevision ?? null,
-                },
-      };
       writes.push(
         this.writeStoredValue(
           MANAGED_BROWSER_SETTING_KEYS.decisionRoute,
-          JSON.stringify(merged)
+          JSON.stringify(this.mergeDecisionRoute(current, patch.decisionRoute))
         )
       );
     }
@@ -508,16 +496,10 @@ export class ManagedBrowserSettingsModule {
         )
       );
     }
-    if (decisionRelevantChange) {
-      // B06: bump the epoch. N05: the bump runs AFTER ALL writes have
-      // COMMITTED — a task capturing the new epoch between two incomplete
-      // writes would otherwise read partially-committed settings under a
-      // fresh epoch.
-      await Promise.all(writes);
-      bumpProviderConfigVersion();
-      return this.getEffectiveSettings();
-    }
     await Promise.all(writes);
+    if (this.isDecisionRelevantChange(patch)) {
+      bumpProviderConfigVersion();
+    }
     return this.getEffectiveSettings();
   }
 

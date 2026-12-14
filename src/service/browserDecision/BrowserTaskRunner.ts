@@ -31,6 +31,10 @@ import {
 import { getDefaultAgentTaskControlService } from "@/service/browserAgents/AgentTaskControlService";
 import { fieldIsForbiddenToFill } from "@/service/browserDecision/FieldValueService";
 import { registrableDomainOf } from "@/service/browserDecision/RegistrableDomain";
+import {
+  ALREADY_SIGNED_IN_GUIDANCE,
+  pageIsLoginWall,
+} from "@/service/browserLogin/loginWall";
 
 export interface CompletionCriterion {
   readonly kind: "url_contains" | "element_present" | "extract_nonempty" | "text_contains";
@@ -78,7 +82,7 @@ export interface BrowserTaskResult {
   readonly evidence: readonly string[];
   readonly extracted: readonly unknown[];
   readonly finalObservation: {
-    readonly url: string | null;
+    readonly pageRevision: number; readonly url: string | null;
     readonly title: string | null;
     readonly elements: ReadonlyArray<{ ref: string; role: string; name: string }>;
     readonly visibleText: string;
@@ -128,6 +132,7 @@ export interface RunnerDeps {
     program: { actions: RunnerAction[] },
   ) => Promise<RunnerExecutionResult>;
   readonly decisionClient: BrowserDecisionClient;
+  readonly recoveryClient?: BrowserDecisionClient;
   readonly route: BrowserDecisionRouteKind;
   readonly signal?: AbortSignal;
   /**
@@ -279,10 +284,13 @@ export interface RunnerObservation {
   readonly pageRevision: number;
   readonly url: string;
   readonly title: string;
+  readonly language?: string;
+  readonly state?: BrowserDecisionInput["observation_state"];
+  readonly capturedAt?: string;
+  readonly passwordFieldVisible?: boolean;
   /**
    * R01/C-FR-07: the session's authenticated flag at observation time —
-   * the resume recheck records a signed-out page (the runner never types
-   * credentials; SIGN_IN routes to the credential service).
+   * the resume recheck records a signed-out page (never types credentials).
    */
   readonly authenticated?: boolean | null;
   readonly elements: ReadonlyArray<{
@@ -332,6 +340,8 @@ export interface RunnerExecutionResult {
   }>;
   /** Policy stop from the authorized seam (never bypassed, never retried). */
   readonly stopCode?: "approval_required" | "handoff_required";
+  /** Optional reason code accompanying a policy stop. */
+  readonly reasonCode?: string;
   /** T18: extracted values (EXTRACT) for completion criteria. */
   readonly extracted?: readonly unknown[];
 }
@@ -339,6 +349,18 @@ export interface RunnerExecutionResult {
 
 
 /** Goal text that means "create an account", not "sign in to an existing one". */
+function resumeSignedOutNote(observation: RunnerObservation): string {
+  if (
+    pageIsLoginWall({
+      url: observation.url,
+      passwordFieldVisible: observation.passwordFieldVisible === true,
+    })
+  ) {
+    return "the session appears SIGNED OUT after the user's takeover — re-verify the login state (SIGN_IN) before acting";
+  }
+  return "the session flag is unsigned, but the current page is not a login form. The user is already signed in. Continue the task and do not choose SIGN_IN.";
+}
+
 export function signInIntentForGoal(goal: string): "login" | "register" {
   if (
     /\b(sign[\s-]*up|signup|register|create\s+(?:an?\s+)?accounts?|new\s+accounts?)\b/i.test(
@@ -443,6 +465,7 @@ export class BrowserTaskRunner {
   /** N02/E14/D-FR-25: REAL recent-action ring buffer for decision input. */
   private recentActions: Array<{
     operation: BrowserDecisionOperation;
+    target_id?: string;
     target_descriptor: string | null;
     outcome: "executed" | "failed" | "effect_unknown";
     error_code: string | null;
@@ -701,8 +724,7 @@ export class BrowserTaskRunner {
           // the credential service).
           if (typeof observation.authenticated === "boolean" && !observation.authenticated) {
             evidence.push("resume_identity_signed_out");
-            const authNote =
-              "the session appears SIGNED OUT after the user's takeover — re-verify the login state (SIGN_IN) before acting";
+            const authNote = resumeSignedOutNote(observation);
             this.pendingSubgoal = this.pendingSubgoal
               ? `${this.pendingSubgoal} ${authNote}`
               : authNote;
@@ -719,7 +741,15 @@ export class BrowserTaskRunner {
         // admitted under — rechecked at the mutation boundary.
         let epochAtDecide: string | null = null;
         let decisionFromRecovery = false;
-        if (this.pendingRecovery) {
+        const explicitSignIn = this.observedSignInIntent(observation);
+        if (explicitSignIn) {
+          epochAtDecide = this.deps.providerEpoch?.() ?? null;
+          decision = {
+            status: "decided",
+            action: { operation: "SIGN_IN", target_id: null, option_id: null, key: null, url: null, text: null },
+            uncertainty: { source: "unavailable", confidence: null },
+          };
+        } else if (this.pendingRecovery) {
           // T18 + A06/C-FR-06: consume the bounded recovery decision ONLY
           // if no Pause→Resume happened since it was produced — a stale
           // proposal is discarded and the loop re-observes.
@@ -1172,69 +1202,18 @@ export class BrowserTaskRunner {
           continue;
         }
         if (action.operation === "SIGN_IN") {
-          // A-FR-14/N02: the login wall routes to the credential service
-          // — never a typed password. Bounded: at most 2 attempts; the
-          // result re-observes so the next decision sees the wall state.
-          if (!this.deps.signIn) {
-            evidence.push("sign_in_unavailable");
-            continue;
+          const signInStep = await this.handleSignInDecision(
+            observation,
+            evidence,
+            extracted,
+            explicitSignIn,
+            epochAtDecide,
+            signal
+          );
+          if (signInStep.kind === "terminal") {
+            return signInStep.result;
           }
-          if (this.signInAttempts >= 2) {
-            evidence.push("sign_in_budget_exhausted");
-            continue;
-          }
-          this.signInAttempts++;
-          evidence.push(`sign_in:attempt_${this.signInAttempts}`);
-          // R01/D-FR-01: the credential dispatch is a MUTATION boundary —
-          // the epoch is rechecked after the awaited preparation exactly
-          // like an action dispatch; a changed provider never executes a
-          // decision admitted under the old configuration.
-          if (this.providerEpochMoved(epochAtDecide)) {
-            evidence.push("provider_changed_before_sign_in");
-            continue;
-          }
-          const signInResult = await this.deps.signIn({
-            sessionId: this.input.sessionId,
-            // W06/M-FR-08: the credential card is published on the ROOT
-            // conversation — the hidden agent conversation is never shown.
-            conversationId:
-              this.input.rootConversationId ?? this.input.conversationId,
-            signal,
-            intent: signInIntentForGoal(this.input.goal),
-            // B02/D-FR-10a: the credential wait freezes THIS lane's clock.
-            controlTaskId: this.taskId,
-          });
-          if (signal.aborted) {
-            return this.terminal("cancelled", "task_cancelled", evidence, extracted, observation);
-          }
-          if (signInResult.status === "handoff_required" && this.deps.awaitHandoff) {
-            // V02/D-FR-10a/C-FR-02: the credential card's cancel/handoff
-            // opens the dialog — the runner BLOCKS in-job like an action
-            // handoff, preserving task identity and budgets, and resumes
-            // with a fresh observation when the user resolves.
-            evidence.push("sign_in:handoff_awaited");
-            const resolution = await this.deps.awaitHandoff(
-              "login_required",
-              this.taskId
-            );
-            if (resolution === "resolved") {
-              observation = await this.observeTimed(this.input.sessionId);
-              continue;
-            }
-            return this.terminal(
-              "partial",
-              resolution === "expired" ? "handoff_expired" : "handoff_cancelled",
-              evidence,
-              extracted,
-              observation
-            );
-          }
-          if (signInResult.status === "handoff_required") {
-            // No awaitHandoff wired (bare fakes): the dialog is open and
-            // the runner must not decide against that page.
-            return this.terminal("partial", "sign_in_handoff", evidence, extracted, observation);
-          }
-          observation = await this.observeTimed(this.input.sessionId);
+          observation = signInStep.observation;
           continue;
         }
         if (action.operation === "ESCALATE") {
@@ -1559,7 +1538,9 @@ export class BrowserTaskRunner {
                 this.stepOutcomeOf(retryExecution)
               );
               return retryExecution;
-            }
+            },
+            0,
+            signal
           );
           if (processed.stop) {
             // R12/D-FR-25: EQUIVALENT-FAILURE PARITY — an untargeted
@@ -1633,7 +1614,14 @@ export class BrowserTaskRunner {
           continue;
         }
 
-        const violation = validateDecisionActionStructure(decision, decisionInputSchema.parse(decisionInput));
+        const target = candidates.find((candidate) => candidate.candidate_id === action.target_id);
+        const pendingHostedFill =
+          this.deps.route === "hosted" && action.operation === "FILL" && action.text === null;
+        const violation = validateDecisionActionStructure(
+          decision,
+          decisionInputSchema.parse(decisionInput),
+          { allowMissingFillText: pendingHostedFill }
+        );
         if (violation) {
           evidence.push(`invalid_decision:${violation}`);
           if (++this.consecutiveEquivalentFailures >= this.maxEquivalentFailures) {
@@ -1674,43 +1662,19 @@ export class BrowserTaskRunner {
         }
 
         // Targeted operations execute one model-selected leaf action.
-        const target = candidates.find((c) => c.candidate_id === action.target_id);
         if (!target) {
           evidence.push("target_not_in_observation");
           this.consecutiveEquivalentFailures++;
           continue;
         }
 
-        let programAction = this.toRunnerAction(action, target, observation);
+        const prepared = await this.prepareTargetedAction(action, target, pendingHostedFill, evidence);
+        if (!prepared) continue;
+        const programAction = this.toRunnerAction(prepared, target, observation);
         if (!programAction) {
           evidence.push(`unsupported_operation:${action.operation}`);
           continue;
         }
-        // E05/D-FR-20: a field whose NAME is secret-shaped (password,
-        // OTP, card, security code) is NEVER filled with the model's
-        // text — the step ends as a known no-effect refusal and the
-        // model must re-decide (SIGN_IN / ESCALATE). The credential
-        // service owns those fields.
-        if (
-          programAction.type === "fill" &&
-          fieldIsForbiddenToFill(target.name)
-        ) {
-          evidence.push(`fill_refused:secret_field:${target.role}`);
-          continue;
-        }
-        // N02/D-FR-20/21: FILL text resolution — trusted plan bindings
-        // first (unambiguous), then the bounded helper. The model's own
-        // text applies only when neither produced a trustworthy value.
-        if (programAction.type === "fill" && this.deps.resolveFieldText) {
-          const resolved = await this.deps.resolveFieldText({
-            fieldName: target.name,
-            goal: this.input.goal,
-          });
-          if (resolved !== null && resolved !== programAction.value) {
-            programAction = { ...programAction, value: resolved };
-          }
-        }
-
         this.leafSteps++;
         try {
           await this.deps.persistActionIntent?.(action.operation);
@@ -1774,6 +1738,7 @@ export class BrowserTaskRunner {
           const step = execution.results[execution.results.length - 1];
           this.recentActions.push({
             operation: action.operation,
+            target_id: target.candidate_id,
             target_descriptor: `${target.role} "${target.name}"`,
             outcome: execution.effect === "unknown" ? "effect_unknown" : step && !step.success ? "failed" : "executed",
             error_code: step?.errorCode ?? null,
@@ -1863,7 +1828,9 @@ export class BrowserTaskRunner {
               this.stepOutcomeOf(retryExecution)
             );
             return retryExecution;
-          }
+          },
+          0,
+          signal
         );
         if (execution.effect === "unknown" && action.operation === "FILL") {
           // D-FR-21: an unknown effect on the field invalidates cached
@@ -2005,6 +1972,128 @@ export class BrowserTaskRunner {
    * epoch the current decision was admitted under? A null snapshot
    * means no live getter (bare fakes) — no recheck.
    */
+  /**
+   * A-FR-14: the login wall routes to the credential service. A page that
+   * is not a sign-in form skips the card and the takeover.
+   */
+  private async handleSignInDecision(
+    observation: RunnerObservation,
+    evidence: string[],
+    extracted: readonly unknown[],
+    explicitSignIn: "login" | "register" | null,
+    epochAtDecide: string | null,
+    signal: AbortSignal
+  ): Promise<
+    | { readonly kind: "continue"; readonly observation: RunnerObservation | null }
+    | { readonly kind: "terminal"; readonly result: BrowserTaskResult }
+  > {
+    if (
+      !pageIsLoginWall({
+        url: observation.url,
+        passwordFieldVisible: observation.passwordFieldVisible === true,
+      })
+    ) {
+      evidence.push("sign_in_skipped:already_signed_in");
+      this.pendingSubgoal = ALREADY_SIGNED_IN_GUIDANCE;
+      return { kind: "continue", observation };
+    }
+    const signIn = this.readySignIn(evidence);
+    if (signIn === null) {
+      return { kind: "continue", observation };
+    }
+    this.signInAttempts++;
+    evidence.push(`sign_in:attempt_${this.signInAttempts}`);
+    if (this.providerEpochMoved(epochAtDecide)) {
+      evidence.push("provider_changed_before_sign_in");
+      return { kind: "continue", observation };
+    }
+    const signInResult = await signIn({
+      sessionId: this.input.sessionId,
+      conversationId: this.input.rootConversationId ?? this.input.conversationId,
+      signal,
+      intent: explicitSignIn ?? signInIntentForGoal(this.input.goal),
+      controlTaskId: this.taskId,
+    });
+    return this.finishSignInDecision(signInResult.status, observation, evidence, extracted, signal);
+  }
+
+  private readySignIn(
+    evidence: string[]
+  ): NonNullable<RunnerDeps["signIn"]> | null {
+    const signIn = this.deps.signIn;
+    if (!signIn) {
+      evidence.push("sign_in_unavailable");
+      return null;
+    }
+    if (this.signInAttempts >= 2) {
+      evidence.push("sign_in_budget_exhausted");
+      return null;
+    }
+    return signIn;
+  }
+
+  private async finishSignInDecision(
+    status: string,
+    observation: RunnerObservation,
+    evidence: string[],
+    extracted: readonly unknown[],
+    signal: AbortSignal
+  ): Promise<
+    | { readonly kind: "continue"; readonly observation: RunnerObservation | null }
+    | { readonly kind: "terminal"; readonly result: BrowserTaskResult }
+  > {
+    if (signal.aborted) {
+      return {
+        kind: "terminal",
+        result: this.terminal("cancelled", "task_cancelled", evidence, extracted, observation),
+      };
+    }
+    if (status === "already_signed_in") {
+      evidence.push("sign_in_skipped:already_signed_in");
+      this.pendingSubgoal = ALREADY_SIGNED_IN_GUIDANCE;
+      return {
+        kind: "continue",
+        observation: await this.observeTimed(this.input.sessionId),
+      };
+    }
+    if (status === "handoff_required") {
+      return this.finishSignInHandoff(observation, evidence, extracted);
+    }
+    return {
+      kind: "continue",
+      observation: await this.observeTimed(this.input.sessionId),
+    };
+  }
+
+  private async finishSignInHandoff(
+    observation: RunnerObservation,
+    evidence: string[],
+    extracted: readonly unknown[]
+  ): Promise<
+    | { readonly kind: "continue"; readonly observation: RunnerObservation | null }
+    | { readonly kind: "terminal"; readonly result: BrowserTaskResult }
+  > {
+    if (!this.deps.awaitHandoff) {
+      return {
+        kind: "terminal",
+        result: this.terminal("partial", "sign_in_handoff", evidence, extracted, observation),
+      };
+    }
+    evidence.push("sign_in:handoff_awaited");
+    const resolution = await this.deps.awaitHandoff("login_required", this.taskId);
+    if (resolution === "resolved") {
+      return {
+        kind: "continue",
+        observation: await this.observeTimed(this.input.sessionId),
+      };
+    }
+    const reason = resolution === "expired" ? "handoff_expired" : "handoff_cancelled";
+    return {
+      kind: "terminal",
+      result: this.terminal("partial", reason, evidence, extracted, observation),
+    };
+  }
+
   private providerEpochMoved(epochAtDecide: string | null): boolean {
     if (epochAtDecide === null) {
       return false;
@@ -2037,9 +2126,9 @@ export class BrowserTaskRunner {
     // receives the already-ranked list, so no further ranking here.
     return {
       schema_version: 1,
-      request_id: `req_${randomUUID().slice(0, 8)}`,
+      request_id: randomUUID(),
       task_id: this.taskId,
-      step_id: `step_${this.leafSteps}`,
+      step_id: `step_${this.deps.route === "hosted" ? this.decisionRequests : this.leafSteps}`,
       observation_id: observation.observationId,
       page_revision: observation.pageRevision,
       goal: this.input.goal.slice(0, 2000),
@@ -2060,7 +2149,12 @@ export class BrowserTaskRunner {
         .slice(0, 8)
         .map((criterion) => `${criterion.kind}:${criterion.value}`),
       url: observation.url,
-      title: observation.title.slice(0, 512),
+      title: observation.title.slice(0, 512), ...(observation.language ? { language_hint: observation.language.slice(0, 32) } : {}),
+      ...(this.deps.route === "hosted" ? {
+        captured_at: observation.capturedAt,
+        visible_text: observation.visibleText,
+        observation_state: observation.state,
+      } : {}),
       candidates: candidates as BrowserDecisionInput["candidates"],
       // E14/D-FR-25: the REAL executed-step history (bounded) — never an
       // empty list or a fabricated entry.
@@ -2110,7 +2204,7 @@ export class BrowserTaskRunner {
     const recoveryInput: BrowserDecisionInput = {
       ...decisionInput,
       step_id: `${decisionInput.step_id}_recovery${this.recoveryCalls}`,
-      subgoal: reason.slice(0, 1000),
+      subgoal: reason.slice(0, 1000), deadline_ms: computeRecoveryDeadlineMs(decisionInput.deadline_ms, Boolean(this.deps.recoveryClient)),
       recent_actions: [
         ...decisionInput.recent_actions,
         {
@@ -2173,7 +2267,8 @@ export class BrowserTaskRunner {
       try {
         result = await this.decideTimed(
           recoveryInput,
-          attemptController.signal
+          attemptController.signal,
+          this.deps.recoveryClient
         );
         proposalStored =
           result.status === "decided" &&
@@ -2305,6 +2400,91 @@ export class BrowserTaskRunner {
     return { status: "ok", observation };
   }
 
+  private static isCredentialEntryReason(reasonCode: string | undefined): boolean {
+    return (
+      reasonCode === "credential_field" ||
+      reasonCode === "credential_url" ||
+      reasonCode === "password_field"
+    );
+  }
+
+  private async tryAutomatedSignInOnHandoff(
+    reasonCode: string | undefined,
+    evidence: string[],
+    signal: AbortSignal
+  ): Promise<{
+    stop: { status: "partial" | "failed"; reason: string } | null;
+    resumedFromHandoff?: boolean;
+  } | null> {
+    if (
+      !BrowserTaskRunner.isCredentialEntryReason(reasonCode) ||
+      !this.deps.signIn ||
+      this.signInAttempts >= 2
+    ) {
+      return null;
+    }
+    this.signInAttempts++;
+    evidence.push(`sign_in:attempt_${this.signInAttempts}`);
+    const signInResult = await this.deps.signIn({
+      sessionId: this.input.sessionId,
+      conversationId: this.input.rootConversationId ?? this.input.conversationId,
+      signal,
+      intent: signInIntentForGoal(this.input.goal),
+      controlTaskId: this.taskId,
+    });
+    if (
+      signInResult.status === "signed_in" ||
+      signInResult.status === "already_signed_in"
+    ) {
+      evidence.push(`sign_in:${signInResult.status}`);
+      return { stop: null, resumedFromHandoff: true };
+    }
+    if (signal.aborted || signInResult.reasonCode === "cancelled") {
+      return {
+        stop: {
+          status: "partial",
+          reason: "handoff_cancelled",
+        },
+      };
+    }
+    return null;
+  }
+
+  private async handleHandoffStop(
+    label: string,
+    reasonCode: string | undefined,
+    evidence: string[],
+    signal: AbortSignal
+  ): Promise<{
+    stop: { status: "partial" | "failed"; reason: string } | null;
+    resumedFromHandoff?: boolean;
+  }> {
+    const signInHandled = await this.tryAutomatedSignInOnHandoff(
+      reasonCode,
+      evidence,
+      signal
+    );
+    if (signInHandled !== null) {
+      return signInHandled;
+    }
+    // T14/C-FR-02: block INSIDE the job for the user's dialog action.
+    evidence.push(`${label}:handoff_awaited`);
+    const handoffReason = BrowserTaskRunner.isCredentialEntryReason(reasonCode)
+      ? "login_required"
+      : "challenge_unresolved";
+    const resolution = await this.deps.awaitHandoff!(handoffReason, this.taskId);
+    if (resolution === "resolved") {
+      // C-FR-02: after resolution the agent MUST observe before acting.
+      return { stop: null, resumedFromHandoff: true };
+    }
+    return {
+      stop: {
+        status: "partial",
+        reason: resolution === "expired" ? "handoff_expired" : "handoff_cancelled",
+      },
+    };
+  }
+
   /**
    * T07: ONE post-execution path for every operation - policy stops
    * (approval/handoff) are terminal and never retried, unknown effects
@@ -2318,29 +2498,15 @@ export class BrowserTaskRunner {
     evidence: string[],
     /** F06: re-dispatches the SAME pending step after an approval. */
     redispatch?: () => Promise<RunnerExecutionResult>,
-    approvalDepth = 0
+    approvalDepth = 0,
+    signal: AbortSignal = new AbortController().signal
   ): Promise<{
     stop: { status: "partial" | "failed"; reason: string } | null;
     resumedFromHandoff?: boolean;
   }> {
     const label = target ? `${operation}:${target.name}` : operation;
     if (execution.stopCode === "handoff_required" && this.deps.awaitHandoff) {
-      // T14/C-FR-02: block INSIDE the job for the user's dialog action.
-      evidence.push(`${label}:handoff_awaited`);
-      const resolution = await this.deps.awaitHandoff(
-        "challenge_unresolved",
-        this.taskId
-      );
-      if (resolution === "resolved") {
-        // C-FR-02: after resolution the agent MUST observe before acting.
-        return { stop: null, resumedFromHandoff: true };
-      }
-      return {
-        stop: {
-          status: "partial",
-          reason: resolution === "expired" ? "handoff_expired" : "handoff_cancelled",
-        },
-      };
+      return this.handleHandoffStop(label, execution.reasonCode, evidence, signal);
     }
     if (execution.stopCode === "approval_required" && this.deps.awaitApproval) {
       // F06/D-AC-05: the pending step is preserved IN-JOB — block for
@@ -2360,7 +2526,8 @@ export class BrowserTaskRunner {
           retryExecution,
           evidence,
           redispatch,
-          approvalDepth + 1
+          approvalDepth + 1,
+          signal
         );
       }
       if (resolution === "denied" || resolution === "expired") {
@@ -2415,6 +2582,33 @@ export class BrowserTaskRunner {
       this.lastFailureKey = null;
     }
     return { stop: null };
+  }
+
+  private observedSignInIntent(observation: RunnerObservation): "login" | "register" | null {
+    if (!this.deps.signIn || this.signInAttempts !== 0 || !observation.passwordFieldVisible ||
+      observation.state === "handoff") return null;
+    const explicit = /^(?:please\s+)?((?:sign|log)[\s-]*in(?:to)?|sign[\s-]*up|create\s+(?:an?\s+)?account|register\s+(?:on|with|an?\s+account)|authenticate)\b/i
+      .exec(this.input.goal.trim())?.[1];
+    return explicit ? signInIntentForGoal(explicit) : null;
+  }
+
+  private async prepareTargetedAction(
+    action: BrowserProposedAction,
+    target: { readonly role: string; readonly name: string },
+    requiresFieldText: boolean,
+    evidence: string[],
+  ): Promise<BrowserProposedAction | null> {
+    if (action.operation !== "FILL") return action;
+    // The credential service exclusively owns password, OTP and card fields.
+    if (fieldIsForbiddenToFill(target.name)) {
+      evidence.push(`fill_refused:secret_field:${target.role}`);
+      return null;
+    }
+    const text = await this.deps.resolveFieldText?.({ fieldName: target.name, goal: this.input.goal });
+    if (text) return { ...action, text };
+    if (!requiresFieldText) return action;
+    this.pendingSubgoal = `No safe value was available for ${target.name}. Choose a different action or escalate.`;
+    return null;
   }
 
   private toRunnerAction(
@@ -2601,12 +2795,13 @@ export class BrowserTaskRunner {
 
   private decideTimed = async (
     input: import("@/entityTypes/browserDecisionTypes").BrowserDecisionInput,
-    signal: AbortSignal
+    signal: AbortSignal,
+    client: BrowserDecisionClient = this.deps.decisionClient,
   ): Promise<import("@/entityTypes/browserDecisionTypes").BrowserDecisionResult> => {
     const started = Date.now();
     this.phaseTimings.attempts += 1;
     try {
-      return await this.deps.decisionClient.decide(input, signal);
+      return await client.decide(input, signal);
     } finally {
       this.phaseTimings.decideMs += Date.now() - started;
     }
@@ -2667,6 +2862,7 @@ export class BrowserTaskRunner {
       extracted,
       finalObservation: observation
         ? {
+            pageRevision: observation.pageRevision,
             url: observation.url,
             title: observation.title,
             elements: observation.elements
@@ -2709,4 +2905,17 @@ function taskTermsOf(input: BrowserTaskInput): readonly string[] {
 
 function urlKeyOf(url: URL): string {
   return `${url.origin}${url.pathname}${url.search}${url.hash}`;
+}
+
+function computeRecoveryDeadlineMs(
+  baseDeadlineMs: number,
+  hasDedicatedRecoveryClient: boolean
+): number {
+  if (!hasDedicatedRecoveryClient) {
+    return baseDeadlineMs;
+  }
+  return Math.min(
+    60_000,
+    Math.max(baseDeadlineMs, limitsForRoute("chat").requestTimeoutHardMs)
+  );
 }

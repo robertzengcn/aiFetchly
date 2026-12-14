@@ -27,6 +27,7 @@ import { registerAiChatWorkspaceActionCountIpcHandlers } from "@/main-process/co
 import { registerAiChatAtMentionIpcHandlers } from "@/main-process/communication/ai-chat-at-mention-ipc";
 import { registerAiChatGoalIpcHandlers } from "@/main-process/communication/ai-chat-goal-ipc";
 import { registerToolResultIpcHandlers } from "@/main-process/communication/tool-result-ipc";
+import { registerAiChatV2ToolDetailIpcHandlers } from "@/main-process/communication/ai-chat-v2-tool-detail-ipc";
 import { registerAiChatScheduledLoopIpcHandlers } from "@/main-process/communication/ai-chat-scheduled-loop-ipc";
 import {
   registerSkillInstallationIpcHandlers,
@@ -165,6 +166,7 @@ export function registerCommunicationIpcHandlers(
     registerAiChatAtMentionIpcHandlers();
     registerAiChatGoalIpcHandlers();
     registerToolResultIpcHandlers();
+    registerAiChatV2ToolDetailIpcHandlers();
     registerAiChatScheduledLoopIpcHandlers();
     registerSkillInstallationIpcHandlers();
     registerSkillInstallationLifecycleIpcHandlers();

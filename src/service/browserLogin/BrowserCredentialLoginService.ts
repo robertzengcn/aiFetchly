@@ -16,6 +16,8 @@ import { createHash } from "node:crypto";
 import { getDefaultAgentTaskControlService } from "@/service/browserAgents/AgentTaskControlService";
 import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
 import { SocialAccountModule } from "@/modules/socialAccountModule";
+import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 
 export interface BrowserSignInInput {
   readonly sessionId: string;
@@ -39,9 +41,9 @@ export interface BrowserSignInInput {
   readonly jobId?: string;
   /** T16: Stop while the card is open resolves the wait as cancelled. */
   readonly signal?: AbortSignal;
-  readonly intent: "login" | "register";
+  readonly intent: "login" | "register" | "update";
   readonly accountId?: number;
-  readonly usernameHint?: string;
+  readonly usernameHint?: string; readonly reason?: string;
 }
 
 /**
@@ -97,6 +99,7 @@ export function displayConversationOf(
 export interface BrowserSignInResult {
   readonly status:
     | "signed_in"
+    | "already_signed_in"
     | "awaiting_user_credentials"
     | "handoff_required"
     | "failed";
@@ -113,15 +116,15 @@ export interface PendingCredentialRequest {
   readonly sessionId: string;
   readonly siteId: number | null;
   readonly siteDomain: string;
-  readonly mode: "login" | "register";
-  readonly prefillUsername: string | null;
+  readonly mode: "login" | "register" | "update";
+  readonly prefillUsername: string | null; readonly reason?: string | null;
   /**
    * A-FR-05/N03: TRUE for a saved username-only account — the card asks
    * for the PASSWORD only (the username is fixed by the account).
    */
   readonly passwordOnly: boolean;
   readonly resolve: (input: {
-    username: string;
+    username: string; email: string;
     password: string;
     save: boolean;
     cancelled: boolean;
@@ -131,8 +134,33 @@ export interface PendingCredentialRequest {
 
 const PENDING_TTL_MS = 10 * 60_000;
 
+type CredentialCardSubmission = {
+  username: string;
+  email: string;
+  password: string;
+  save: boolean;
+  cancelled: boolean;
+};
+
+/** Check whether any pending request in a wait registry belongs to `sessionId`. */
+function hasPendingSession(
+  pending: ReadonlyMap<string, { readonly sessionId: string }>,
+  sessionId: string
+): boolean {
+  for (const entry of pending.values()) {
+    if (entry.sessionId === sessionId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class CredentialCardWaitRegistry {
   private readonly pending = new Map<string, PendingCredentialRequest>();
+  /** The promise the first card created, so a later sign-in can wait on it. */
+  private readonly promises = new Map<string, Promise<CredentialCardSubmission>>();
+  /** Cards a sign-in tool took over. The password-field offer must not also fill. */
+  private readonly adopted = new Set<string>();
   private sink: ((request: PendingCredentialRequest) => void) | null = null;
 
   /** Main-process wiring: push card requests to the renderer. */
@@ -140,26 +168,51 @@ class CredentialCardWaitRegistry {
     this.sink = sink;
   }
 
+  /** True when browser_sign_in joined this card and will fill the page itself. */
+  public wasAdopted(requestId: string): boolean {
+    return this.adopted.has(requestId);
+  }
+
+  /**
+   * One card per browser session. A later sign-in waits on the card the
+   * user already sees instead of posting a second one.
+   */
+  private existingCard(sessionId: string, conversationId: string): {
+    request: PendingCredentialRequest;
+    promise: Promise<CredentialCardSubmission>;
+  } | null {
+    for (const entry of this.pending.values()) {
+      if (entry.sessionId !== sessionId || entry.conversationId !== conversationId) {
+        continue;
+      }
+      const promise = this.promises.get(entry.requestId);
+      if (!promise) return null;
+      this.adopted.add(entry.requestId);
+      console.log(
+        `[browser-sign-in-card] credential request reused id=${entry.requestId} session=${sessionId} mode=${entry.mode}`
+      );
+      return { request: entry, promise };
+    }
+    return null;
+  }
+
   public create(input: {
     readonly conversationId: string;
     readonly sessionId: string;
     readonly siteId: number | null;
     readonly siteDomain: string;
-    readonly mode: "login" | "register";
-    readonly prefillUsername: string | null;
+    readonly mode: "login" | "register" | "update";
+    readonly prefillUsername: string | null; readonly reason?: string | null;
     readonly passwordOnly?: boolean;
   }): {
     readonly request: PendingCredentialRequest;
-    readonly promise: Promise<{
-      username: string;
-      password: string;
-      save: boolean;
-      cancelled: boolean;
-    }>;
+    readonly promise: Promise<CredentialCardSubmission>;
   } {
+    const existing = this.existingCard(input.sessionId, displayConversationOf(input));
+    if (existing) return existing;
     let resolve!: PendingCredentialRequest["resolve"];
     const promise = new Promise<{
-      username: string;
+      username: string; email: string;
       password: string;
       save: boolean;
       cancelled: boolean;
@@ -174,18 +227,22 @@ class CredentialCardWaitRegistry {
       siteId: input.siteId,
       siteDomain: input.siteDomain,
       mode: input.mode,
-      prefillUsername: input.prefillUsername,
+      prefillUsername: input.prefillUsername, reason: input.reason ?? null,
       passwordOnly: input.passwordOnly ?? false,
       resolve,
       createdAt: Date.now(),
     };
     this.pending.set(requestId, request);
+    this.promises.set(requestId, promise);
+    console.log(
+      `[browser-sign-in-card] credential request created id=${requestId} conversation=${request.conversationId} domain=${request.siteDomain} mode=${request.mode} sink=${this.sink === null ? "missing" : "set"}`
+    );
     this.sink?.(request);
     setTimeout(() => {
       const entry = this.pending.get(requestId);
       if (entry) {
         this.pending.delete(requestId);
-        entry.resolve({ username: "", password: "", save: false, cancelled: true });
+        entry.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       }
     }, PENDING_TTL_MS).unref?.();
     return { request, promise };
@@ -211,6 +268,10 @@ class CredentialCardWaitRegistry {
     return [...this.pending.values()].filter(
       (entry) => entry.conversationId === conversationId
     );
+  }
+
+  public hasSession(sessionId: string): boolean {
+    return hasPendingSession(this.pending, sessionId);
   }
 }
 
@@ -243,6 +304,10 @@ class AccountPickerWaitRegistry {
     this.sink = sink;
   }
 
+  public hasSession(sessionId: string): boolean {
+    return hasPendingSession(this.pending, sessionId);
+  }
+
   public create(input: {
     readonly conversationId: string;
     readonly sessionId: string;
@@ -269,6 +334,9 @@ class AccountPickerWaitRegistry {
       createdAt: Date.now(),
     };
     this.pending.set(requestId, request);
+    console.log(
+      `[browser-sign-in-card] account picker created id=${requestId} conversation=${request.conversationId} domain=${request.siteDomain} accounts=${request.candidates.length} sink=${this.sink === null ? "missing" : "set"}`
+    );
     this.sink?.(request);
     setTimeout(() => {
       const entry = this.pending.get(requestId);
@@ -330,6 +398,10 @@ class SiteConfirmWaitRegistry {
 
   public setSink(sink: (request: PendingSiteConfirmRequest) => void): void {
     this.sink = sink;
+  }
+
+  public hasSession(sessionId: string): boolean {
+    return hasPendingSession(this.pending, sessionId);
   }
 
   public create(input: {
@@ -400,6 +472,17 @@ export function getSiteConfirmWaitRegistry(): SiteConfirmWaitRegistry {
   return siteConfirmRegistry;
 }
 
+/** True while any login credential, account-picker, or site-confirm card is waiting on the session. */
+export function hasPendingBrowserUserCard(sessionId: string): boolean {
+  return (
+    registry.hasSession(sessionId) ||
+    pickerRegistry.hasSession(sessionId) ||
+    siteConfirmRegistry.hasSession(sessionId)
+  );
+}
+
+registerIdleSessionBlocker(hasPendingBrowserUserCard);
+
 export class BrowserCredentialLoginService {
   /**
    * A-FR-10/F12: one automated attempt per account (and per session for
@@ -417,6 +500,70 @@ export class BrowserCredentialLoginService {
     return `session:${sessionId}`;
   }
 
+  private readonly passwordCardInFlight = new Set<string>();
+
+  /**
+   * A visible password field posts a chat card even when the model has
+   * not called browser_sign_in. Submitting the card saves the social
+   * account and fills the browser.
+   */
+  public async offerPasswordCard(input: {
+    readonly sessionId: string;
+    readonly conversationId: string;
+    readonly origin: string;
+  }): Promise<void> {
+    if (!input.conversationId || !input.origin.startsWith("https://")) {
+      console.log(
+        `[browser-sign-in-card] offer skipped session=${input.sessionId} conversation=${input.conversationId || "none"} https=${String(input.origin.startsWith("https://"))}`
+      );
+      return;
+    }
+    if (
+      this.passwordCardInFlight.has(input.sessionId) ||
+      registry.hasSession(input.sessionId)
+    ) {
+      console.log(
+        `[browser-sign-in-card] offer already pending session=${input.sessionId}`
+      );
+      return;
+    }
+    let domain = "";
+    try {
+      domain = new URL(input.origin).hostname;
+    } catch {
+      console.log(
+        `[browser-sign-in-card] offer skipped session=${input.sessionId} reason=bad_origin`
+      );
+      return;
+    }
+    this.passwordCardInFlight.add(input.sessionId);
+    if ((await hasSavedAccountsForOrigin(input.origin)) || registry.hasSession(input.sessionId)) {
+      this.passwordCardInFlight.delete(input.sessionId); return;
+    }
+    const created = registry.create({
+      conversationId: input.conversationId,
+      sessionId: input.sessionId,
+      siteId: null,
+      siteDomain: domain,
+      mode: "login",
+      prefillUsername: null,
+    });
+    void created.promise
+      .then((submitted) =>
+        this.finishOfferedCredential(input, created.request.requestId, submitted)
+      )
+      .catch((error: unknown): void => {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[browser-sign-in-card] offered credential completion failed session=${input.sessionId}: ${message}`
+        );
+      })
+      .finally(() => {
+        this.passwordCardInFlight.delete(input.sessionId);
+      });
+  }
+
   public async signIn(input: BrowserSignInInput): Promise<BrowserSignInResult> {
     const browserModule = getDefaultManagedBrowserModule();
     const status = browserModule.getStatus(input.sessionId);
@@ -429,23 +576,37 @@ export class BrowserCredentialLoginService {
     // A-FR-02: site identity comes from the LIVE page URL, never the LLM.
     // Refresh the observation first so the origin reflects the page NOW,
     // not a stale snapshot from before a redirect.
-    await browserModule.observe(input.sessionId).catch(() => undefined);
+    const observation = await browserModule.observe(input.sessionId).catch(() => undefined);
     const refreshed = browserModule.getStatus(input.sessionId);
     const origin = refreshed?.currentOrigin ?? status.currentOrigin;
-    if (!origin || !origin.startsWith("https://")) {
-      return { status: "failed", reasonCode: "insecure_page" };
+    const gated = gateSignInPage(input, origin, observation);
+    if (!gated.ok) {
+      return gated.result;
     }
-    const prepared = await this.prepareSignInSite(input, origin);
+    const hasVisibleCredentialField = observation?.notices.some(
+      (notice) => notice.code === "sensitive_field_visible"
+    ) ?? false;
+    const prepared = await this.prepareSignInSite(
+      input,
+      gated.origin,
+      hasVisibleCredentialField
+    );
     if ("result" in prepared) {
       return prepared.result;
     }
     const site = prepared.site;
 
+    console.log(
+      `[browser-sign-in-card] signIn conversation=${displayConversationOf(input)} session=${input.sessionId} domain=${site.registrableDomain} intent=${input.intent}`
+    );
     const accountModule = new SocialAccountModule();
     const candidates = await accountModule.getAccountsForSite(site.siteId, {
       requireAiOptIn: true,
       platformId: site.siteId,
     });
+    console.log(
+      `[browser-sign-in-card] accounts=${candidates.length} conversation=${displayConversationOf(input)} domain=${site.registrableDomain}`
+    );
 
     let chosen: { id: number; user: string } | null = null;
     if (input.accountId) {
@@ -454,8 +615,8 @@ export class BrowserCredentialLoginService {
         return { status: "failed", reasonCode: "account_not_eligible" };
       }
       chosen = found;
-    } else if (candidates.length === 1) {
-      chosen = candidates[0]!;
+    // When saved accounts exist for login without explicit accountId,
+    // show the account picker card so the user chooses which account to use.
     } else if (candidates.length === 0) {
       // A-FR-03/05: post a credential card and wait INSIDE the job.
       const { request, promise } = registry.create({
@@ -476,11 +637,11 @@ export class BrowserCredentialLoginService {
       beginCardUserWait(input, "credential_card");
       const onAbort = (): void => {
         registry.consume({ requestId: request.requestId, conversationId: displayConversationOf(input) })
-          ?.resolve({ username: "", password: "", save: false, cancelled: true });
+          ?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
       let submitted: {
-        username: string;
+        username: string; email: string;
         password: string;
         save: boolean;
         cancelled: boolean;
@@ -513,19 +674,21 @@ export class BrowserCredentialLoginService {
         return this.fillWithSessionReservation(input, site, {
           username: submitted.username,
           password: submitted.password,
+          email: submitted.email,
           accountId: null,
         });
       }
       const newAccountId = await accountModule.saveSubmittedCredential({
         siteId: site.siteId,
         platformId: site.siteId,
-        username: submitted.username,
+        username: submitted.username, email: submitted.email,
         password: submitted.password,
         save: true,
       });
       return this.fillWithSessionReservation(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: newAccountId,
       });
     } else {
@@ -645,11 +808,17 @@ export class BrowserCredentialLoginService {
    */
   private async prepareSignInSite(
     input: BrowserSignInInput,
-    origin: string
+    origin: string,
+    hasVisibleCredentialField: boolean
   ): Promise<{ site: SiteMatch } | { result: BrowserSignInResult }> {
+    // Registration starts at the credential form. Entry pages may only
+    // offer links to the site's sign-in methods.
+    if (input.intent === "register" && !hasVisibleCredentialField) {
+      return { result: { status: "failed", reasonCode: "form_not_found" } };
+    }
     const siteModule = getDefaultBrowserSiteModule();
     let site: SiteMatch | null = await siteModule.matchByUrl(origin);
-    if (!site && input.intent === "register") {
+    if (!site && (input.intent === "register" || input.intent === "update")) {
       const created = await this.upsertRegistrationSite(siteModule, input, origin);
       if ("result" in created) return created;
       site = created.site;
@@ -657,7 +826,7 @@ export class BrowserCredentialLoginService {
     if (!site) {
       return { result: { status: "failed", reasonCode: "origin_mismatch" } };
     }
-    if (input.intent === "register") {
+    if (input.intent === "register" || input.intent === "update") {
       return { result: await this.createAccountWithCard(input, site) };
     }
     return { site };
@@ -689,8 +858,8 @@ export class BrowserCredentialLoginService {
   private shouldRestoreCookies(
     credential: { readonly accountId: number | null },
     input: BrowserSignInInput
-  ): boolean {
-    return credential.accountId !== null && input.intent !== "register";
+  ): credential is { readonly accountId: number } {
+    return credential.accountId !== null && input.intent === "login";
   }
 
   private async resumeHandoffBeforeFill(sessionId: string): Promise<void> {
@@ -726,8 +895,8 @@ export class BrowserCredentialLoginService {
       sessionId: input.sessionId,
       siteId: site.siteId,
       siteDomain: site.registrableDomain,
-      mode: "register",
-      prefillUsername: input.usernameHint ?? null,
+      mode: input.intent === "update" ? "update" : "register",
+      prefillUsername: input.usernameHint ?? null, reason: input.reason ?? null,
     });
     void request;
     beginCardUserWait(input, "credential_card");
@@ -738,7 +907,7 @@ export class BrowserCredentialLoginService {
           conversationId: displayConversationOf(input),
         })
         ?.resolve({
-          username: "",
+          username: "", email: "",
           password: "",
           save: false,
           cancelled: true,
@@ -746,7 +915,7 @@ export class BrowserCredentialLoginService {
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
     let submitted: {
-      username: string;
+      username: string; email: string;
       password: string;
       save: boolean;
       cancelled: boolean;
@@ -777,21 +946,118 @@ export class BrowserCredentialLoginService {
       return this.fillWithSessionReservation(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: null,
       });
     }
     const newAccountId = await accountModule.saveSubmittedCredential({
       siteId: site.siteId,
       platformId: site.siteId,
-      username: submitted.username,
+      username: submitted.username, email: submitted.email,
       password: submitted.password,
       save: true,
     });
     return this.fillWithSessionReservation(input, site, {
       username: submitted.username,
       password: submitted.password,
+      email: submitted.email,
       accountId: newAccountId,
     });
+  }
+
+  /**
+   * The password-field card was submitted outside browser_sign_in.
+   * Save the social account, then fill the open browser.
+   */
+  private async applyOfferedCredential(
+    input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    },
+    submitted: {
+      readonly username: string;
+      readonly email: string;
+      readonly password: string;
+      readonly save: boolean;
+      readonly cancelled: boolean;
+    }
+  ): Promise<void> {
+    if (submitted.cancelled || submitted.username.trim().length === 0) {
+      console.log(
+        `[browser-sign-in-card] offer closed session=${input.sessionId} cancelled=${String(submitted.cancelled)}`
+      );
+      return;
+    }
+    const site = await this.siteForOffer(input.origin, input.conversationId);
+    if (!site) {
+      console.log(
+        `[browser-sign-in-card] offer has no site session=${input.sessionId}`
+      );
+      return;
+    }
+    let accountId: number | null = null;
+    if (submitted.save) {
+      try {
+        accountId = await new SocialAccountModule().saveSubmittedCredential({
+          siteId: site.siteId,
+          platformId: site.siteId,
+          username: submitted.username.trim(), email: submitted.email,
+          password: submitted.password,
+          save: true,
+        });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : "save_failed";
+        console.log(
+          `[browser-sign-in-card] offer save failed session=${input.sessionId} error=${message}`
+        );
+      }
+    }
+    const result = await this.fillAndAssess(
+      {
+        sessionId: input.sessionId,
+        conversationId: input.conversationId,
+        intent: "login",
+      },
+      site,
+      {
+        username: submitted.username.trim(),
+        password: submitted.password,
+        email: submitted.email,
+        accountId,
+        fromStoredCredential: accountId !== null,
+      }
+    );
+    console.log(
+      `[browser-sign-in-card] offer filled session=${input.sessionId} status=${result.status} reason=${result.reasonCode ?? ""}`
+    );
+  }
+
+  private async siteForOffer(
+    origin: string,
+    conversationId: string
+  ): Promise<SiteMatch | null> {
+    const siteModule = getDefaultBrowserSiteModule();
+    const matched = await siteModule.matchByUrl(origin);
+    if (matched) {
+      return matched;
+    }
+    try {
+      const hostname = new URL(origin).hostname;
+      await siteModule.upsertSite({
+        name: hostname,
+        url: origin,
+        source: "user",
+        createdInConversationId: conversationId,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "site_upsert_failed";
+      console.log(
+        `[browser-sign-in-card] offer site failed error=${message}`
+      );
+      return null;
+    }
+    return siteModule.matchByUrl(origin);
   }
 
   /**
@@ -805,6 +1071,7 @@ export class BrowserCredentialLoginService {
     credential: {
       readonly username: string;
       readonly password: string;
+      readonly email?: string;
       readonly accountId: number | null;
     }
   ): Promise<BrowserSignInResult> {
@@ -892,13 +1159,13 @@ export class BrowserCredentialLoginService {
       const onCardAbort = (): void => {
         registry
           .consume({ requestId: request.requestId, conversationId: displayConversationOf(input) })
-          ?.resolve({ username: "", password: "", save: false, cancelled: true });
+          ?.resolve({ username: "", email: "", password: "", save: false, cancelled: true });
       };
       input.signal?.addEventListener("abort", onCardAbort, { once: true });
       // B02: the wait freezes the lane clock + the parent poll.
       beginCardUserWait(input, "credential_card");
       let submitted: {
-        username: string;
+        username: string; email: string;
         password: string;
         save: boolean;
         cancelled: boolean;
@@ -934,6 +1201,7 @@ export class BrowserCredentialLoginService {
           return this.fillWithSessionReservation(input, site, {
             username: submitted.username,
             password: submitted.password,
+            email: submitted.email,
             accountId: null,
           });
         }
@@ -974,12 +1242,13 @@ export class BrowserCredentialLoginService {
             // R21: update the EXISTING account's password, not a new row.
             await accountModule.updatePasswordForAccount(
               chosen.id,
-              submitted.password
+              submitted.password, submitted.email
             );
           }
           return this.fillAndAssess(input, site, {
             username: submitted.username,
             password: submitted.password,
+            email: submitted.email,
             accountId: chosen.id,
             // R08: the card value was just SAVED as the stored credential
             // (updatePasswordForAccount above) — its rejection marks it.
@@ -996,12 +1265,13 @@ export class BrowserCredentialLoginService {
         // R21: update the EXISTING account's password, not a new row.
         await accountModule.updatePasswordForAccount(
           chosen.id,
-          submitted.password
+          submitted.password, submitted.email
         );
       }
       return this.fillAndAssess(input, site, {
         username: submitted.username,
         password: submitted.password,
+        email: submitted.email,
         accountId: chosen.id,
         // R08 + P03/A-FR-10: the card value counts as the STORED
         // credential ONLY when it was actually saved — a ONE-TIME
@@ -1013,11 +1283,79 @@ export class BrowserCredentialLoginService {
     }
     return this.fillAndAssess(input, site, {
       username: credentialResult.username,
+      email: credentialResult.email,
       password: credentialResult.password,
       accountId: chosen.id,
       // R08: the decrypted saved credential — rejections mark its ledger.
       fromStoredCredential: true,
     });
+  }
+
+  /**
+   * A-FR-10: which fill outcomes start the attempt cooldown. form_not_found
+   * (the site's layout defeated us, not the credential), the challenge
+   * handoff (2FA/CAPTCHA is not a credential failure), and an unsolved
+   * human-verification widget in the form (the credentials were filled
+   * and the form is still waiting for submission) never start one.
+   */
+  private static readonly SKIP_COOLDOWN_REASONS = new Set([
+    "form_not_found",
+    "ambiguous_password_field",
+    "captcha_in_form",
+  ]);
+
+  private fillOutcomeStartsCooldown(result: {
+    readonly outcome: string;
+    readonly reasonCode: string | null;
+  }): boolean {
+    const failureReason = result.reasonCode ?? result.outcome;
+    return (
+      result.outcome !== "challenge" &&
+      !BrowserCredentialLoginService.SKIP_COOLDOWN_REASONS.has(failureReason)
+    );
+  }
+
+  /**
+   * R08/A-FR-10: TRUE only when the REJECTED value is the account's
+   * STORED credential — a one-time (non-stored) value's rejection marks
+   * nothing (the stored credential is innocent).
+   */
+  private isRejectedSavedCredential(
+    credential: { readonly fromStoredCredential?: boolean },
+    result: { readonly outcome: string; readonly reasonCode: string | null }
+  ): boolean {
+    return (
+      credential.fromStoredCredential === true &&
+      (result.outcome === "wrong_credential" ||
+        result.reasonCode === "wrong_password")
+    );
+  }
+
+  /**
+   * A-FR-09/E18/R-CAPTCHA-01: the handoff dialog reason matches the
+   * failure — a rejected password is NOT a generic login wall; 2FA is
+   * NOT a CAPTCHA; an unsolved human-verification widget in the form
+   * needs the USER, and the dialog must say so (the old code surfaced
+   * the site's later rejection as "the saved password was rejected",
+   * which reads as if the typed credential were wrong).
+   */
+  private static handoffReasonForFill(result: {
+    readonly outcome: string;
+    readonly reasonCode: string | null;
+  }): "login_required" | "captcha_sensitive_flow" {
+    if (result.reasonCode === "captcha_in_form") {
+      return "captcha_sensitive_flow";
+    }
+    if (
+      result.outcome === "wrong_credential" ||
+      result.reasonCode === "wrong_password"
+    ) {
+      return "login_required";
+    }
+    if (result.reasonCode === "challenge_2fa" || result.reasonCode === "otp") {
+      return "login_required";
+    }
+    return "captcha_sensitive_flow";
   }
 
   /**
@@ -1066,6 +1404,7 @@ export class BrowserCredentialLoginService {
     credential: {
       readonly username: string;
       readonly password: string;
+      readonly email?: string;
       readonly accountId: number | null;
       /**
        * R08/A-FR-10: TRUE only when the typed password IS the account's
@@ -1116,12 +1455,20 @@ export class BrowserCredentialLoginService {
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
       await this.resumeHandoffBeforeFill(input.sessionId);
       const result = await browserModule.fillLoginForm(input.sessionId, {
-        mode: input.intent,
+        mode: fillModeOf(input.intent),
         allowedDomainSuffixes: [...site.allowedDomainSuffixes],
         recipe,
         username: credential.username,
         password: credential.password,
+        ...(credential.email && credential.email.trim().length > 0
+          ? { email: credential.email }
+          : {}),
       });
+      // R-VERIFY-01 (worker-side): the worker re-checks an unclassified
+      // outcome with the site adapter before reporting — see
+      // WorkerSession.fillLoginForm. A verified authentication arrives
+      // here as a normal success; a still-unknown result keeps the old
+      // failed + cooldown bookkeeping below.
       if (result.outcome === "success") {
         await getDefaultBrowserSiteModule().markVerified(site.siteId);
         // T21: save the learned login recipe (fingerprints only).
@@ -1195,15 +1542,12 @@ export class BrowserCredentialLoginService {
       }
       // A-FR-10: record the failure with a reason (cooldown + UI) — but
       // NOT for reasons that must never start a cooldown: form_not_found
-      // (the site's layout defeated us, not the credential) and the
-      // challenge handoff (2FA/CAPTCHA is not a credential failure).
-      const SKIP_COOLDOWN_REASONS = new Set([
-        "form_not_found",
-        "ambiguous_password_field",
-      ]);
+      // (the site's layout defeated us, not the credential), the
+      // challenge handoff (2FA/CAPTCHA is not a credential failure), and
+      // an unsolved human-verification widget in the form (the site has
+      // yet to receive and check the credentials).
       const failureReason = result.reasonCode ?? result.outcome;
-      const startsCooldown =
-        result.outcome !== "challenge" && !SKIP_COOLDOWN_REASONS.has(failureReason);
+      const startsCooldown = this.fillOutcomeStartsCooldown(result);
       if (credential.accountId !== null && startsCooldown) {
         // R08/A-FR-10: a REJECTED STORED credential records the dedicated
         // marker bound to the EXACT rejected value's digest — a later
@@ -1211,10 +1555,10 @@ export class BrowserCredentialLoginService {
         // and a credential replacement automatically unblocks (the
         // digest no longer matches). A one-time (non-stored) value's
         // rejection marks NOTHING: the stored credential is innocent.
-        const isRejectedSavedCredential =
-          credential.fromStoredCredential === true &&
-          (result.outcome === "wrong_credential" ||
-            result.reasonCode === "wrong_password");
+        const isRejectedSavedCredential = this.isRejectedSavedCredential(
+          credential,
+          result
+        );
         if (isRejectedSavedCredential) {
           // P03: the KEYED verifier (HMAC over the value with the
           // account encryption key) — never a bare unkeyed, truncated
@@ -1253,6 +1597,7 @@ export class BrowserCredentialLoginService {
         "unexpected_field_change",
         "challenge_2fa",
         "wrong_password",
+        "captcha_in_form",
       ]);
       if (
         result.outcome === "wrong_credential" ||
@@ -1261,16 +1606,10 @@ export class BrowserCredentialLoginService {
           SAFETY_FAILURE_REASONS.has(result.reasonCode))
       ) {
         // A-FR-09: hand off with a clear reason; never retry automatically.
-        // E18/A-FR-09: the dialog reason matches the failure — a rejected
-        // password is NOT a generic login wall; 2FA is NOT a CAPTCHA.
-        const handoffReason =
-          result.outcome === "wrong_credential" ||
-          result.reasonCode === "wrong_password"
-            ? ("login_required" as const)
-            : result.reasonCode === "challenge_2fa" ||
-                result.reasonCode === "otp"
-              ? ("login_required" as const)
-              : ("captcha_sensitive_flow" as const);
+        // E18/A-FR-09: the dialog reason matches the failure.
+        const handoffReason = BrowserCredentialLoginService.handoffReasonForFill(
+          result
+        );
         await browserModule
           .requestHandoff(input.sessionId, handoffReason)
           .catch(() => undefined);
@@ -1290,6 +1629,28 @@ export class BrowserCredentialLoginService {
       // The credential copy in this frame dies with the call; nothing is
       // captured, logged, or persisted along the way.
     }
+  }
+
+  /**
+   * Fill from the password-field card only when no sign-in tool joined it.
+   * The tool fills once, with its own intent (login or register).
+   */
+  private finishOfferedCredential(
+    input: {
+      readonly sessionId: string;
+      readonly conversationId: string;
+      readonly origin: string;
+    },
+    requestId: string,
+    submitted: CredentialCardSubmission
+  ): Promise<void> {
+    if (registry.wasAdopted(requestId)) {
+      console.log(
+        `[browser-sign-in-card] offer handed to sign-in session=${input.sessionId}`
+      );
+      return Promise.resolve();
+    }
+    return this.applyOfferedCredential(input, submitted);
   }
 }
 
@@ -1325,6 +1686,41 @@ function safeParseRecipe(raw: string): {
   }
 }
 
+type SignInPageGate =
+  | { readonly ok: false; readonly result: BrowserSignInResult }
+  | { readonly ok: true; readonly origin: string };
+
+/**
+ * Refuse sign-in before any card is posted. An insecure page fails closed.
+ * A page that is not a login or registration form is already signed in.
+ */
+function gateSignInPage(
+  input: BrowserSignInInput,
+  origin: string | null | undefined,
+  observation: {
+    readonly url?: string;
+    readonly notices?: ReadonlyArray<{ readonly code: string }>;
+  } | undefined
+): SignInPageGate {
+  if (!origin || !origin.startsWith("https://")) {
+    return { ok: false, result: { status: "failed", reasonCode: "insecure_page" } };
+  }
+  const pageUrl = observation?.url ?? origin;
+  if (
+    input.intent !== "register" &&
+    !pageIsLoginWall({ url: pageUrl, notices: observation?.notices })
+  ) {
+    console.log(
+      `[browser-sign-in-card] skipped already signed in session=${input.sessionId} url=${pageUrl}`
+    );
+    return {
+      ok: false,
+      result: { status: "already_signed_in", reasonCode: "already_signed_in" },
+    };
+  }
+  return { ok: true, origin };
+}
+
 let defaultService: BrowserCredentialLoginService | null = null;
 
 export function getDefaultBrowserCredentialLoginService(): BrowserCredentialLoginService {
@@ -1332,4 +1728,24 @@ export function getDefaultBrowserCredentialLoginService(): BrowserCredentialLogi
     defaultService = new BrowserCredentialLoginService();
   }
   return defaultService;
+}
+
+async function hasSavedAccountsForOrigin(origin: string): Promise<boolean> {
+  const matchedSite = await Promise.resolve(
+    getDefaultBrowserSiteModule().matchByUrl(origin)
+  ).catch(() => null);
+  if (!matchedSite) {
+    return false;
+  }
+  const accounts = await new SocialAccountModule()
+    .getAccountsForSite(matchedSite.siteId, {
+      requireAiOptIn: true,
+      platformId: matchedSite.siteId,
+    })
+    .catch(() => []);
+  return accounts.length > 0;
+}
+
+function fillModeOf(intent: BrowserSignInInput["intent"]): "login" | "register" {
+  return intent === "login" ? "login" : "register";
 }

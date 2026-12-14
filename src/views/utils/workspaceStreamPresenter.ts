@@ -7,6 +7,7 @@ import type {
   ConversationRuntimeStatus,
 } from "@/entityTypes/aiChatWorkspaceTypes";
 import { toolFailureReason } from "@/views/components/aiChatWorkspace/toolExecutionProjection";
+import { extractToolResultSummary } from "@/utils/toolResultFormatting";
 
 /**
  * Pure renderer-side presenter that reduces workspace detail events into the
@@ -587,14 +588,7 @@ export function createWorkspaceStreamPresenter(
           // Mirror the legacy dock's derivation so the transcript
           // projection can classify rows without re-reading toolResult.
           toolResultStatus: failed ? "error" : "success",
-          toolResultSummary:
-            typeof toolResult?.summary === "string"
-              ? toolResult.summary
-              : // Steering-skipped tools carry a stable reason code instead
-              // of a summary — surface it so the receipt explains the skip.
-              typeof toolResult?.reason === "string"
-              ? toolResult.reason
-              : failureReason,
+          toolResultSummary: extractToolResultSummary(toolResult) ?? failureReason,
           success: !failed,
           ...(failureReason ? { error: failureReason } : {}),
           ...(typeof toolResult?.executionTimeMs === "number"

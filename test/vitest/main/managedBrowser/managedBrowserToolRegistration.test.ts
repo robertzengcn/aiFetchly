@@ -81,6 +81,8 @@ describe("managed-browser tool registration", () => {
     expect(tool?.resolveTimeoutClass?.({ program: actions(8) })).toBe("async");
     expect(tool?.resolveAsync?.({ program: actions(8) })).toBe(true);
     expect(tool?.resolveAsync?.({ program: actions(3) })).toBe(false);
+    expect(tool?.resolveTimeoutClass?.(actions(8))).toBe("async");
+    expect(tool?.resolveAsync?.(actions(8))).toBe(true);
   });
 
   it("executors surface the safe ai_disabled code when AI is off", async () => {
@@ -105,4 +107,65 @@ it("advertises account-free browser startup to the model", () => {
   expect(tool?.description).toContain("omit account_id");
   expect(tool?.description).toContain("ANY website");
   expect(tool?.description).toContain("Never refuse browser use");
+});
+
+it("advertises browser_run_actions program action schema and pageRevision fallback", () => {
+  const tool = SkillRegistry.getSkill("browser_run_actions");
+  expect(tool).toBeDefined();
+  const params = tool?.parameters as {
+    required?: string[];
+    properties?: {
+      page_revision?: { description?: string };
+      intent?: { type?: string; description?: string };
+      program?: {
+        description?: string;
+        required?: string[];
+        properties?: {
+          actions?: {
+            type?: string;
+            items?: {
+              required?: string[];
+              properties?: Record<string, { enum?: string[]; description?: string }>;
+            };
+          };
+          intent?: { type?: string };
+        };
+      };
+    };
+  };
+  expect(params.required).toEqual(["session_id", "page_revision", "program"]);
+  expect(params.properties?.intent?.type).toBe("string");
+  const program = params.properties?.program;
+  expect(program?.required).toEqual(["actions"]);
+  const actionProps = program?.properties?.actions?.items?.properties;
+  expect(actionProps?.type?.enum).toEqual(
+    expect.arrayContaining([
+      "navigate",
+      "click",
+      "fill",
+      "select",
+      "press_key",
+      "scroll",
+      "wait_for",
+      "extract",
+      "hover",
+      "clear",
+      "go_back",
+      "go_forward",
+      "reload",
+      "screenshot",
+      "stop",
+      "request_handoff",
+      "if",
+      "repeat",
+    ])
+  );
+  expect(actionProps?.ref).toBeDefined();
+  expect(actionProps?.pageRevision).toBeDefined();
+  expect(actionProps?.value).toBeDefined();
+  expect(actionProps?.values).toBeDefined();
+  expect(actionProps?.timeoutMs).toBeDefined();
+  expect(actionProps?.maxIterations).toBeDefined();
+  expect(tool?.description).toContain("page_revision");
+  expect(actionProps?.pageRevision?.description).toContain("page_revision");
 });

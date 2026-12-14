@@ -44,7 +44,10 @@
           }}
           <strong>{{ countdownLabel }}</strong>
         </p>
-        <p class="text-caption text-grey-darken-1 mb-0">
+        <p
+          v-if="reason !== 'captcha_sensitive_flow'"
+          class="text-caption text-grey-darken-1 mb-0"
+        >
           {{
             t("managedBrowser.handoff.saved_login_hint") ||
             "Log in in the opened browser window. Your saved login session is kept — only the cache is affected by clearing."

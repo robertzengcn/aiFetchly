@@ -648,6 +648,8 @@ const fillLoginFormMessageSchema = z.strictObject({
   recipe: loginRecipeSchema.nullable(),
   username: z.string().min(1).max(256),
   password: z.string().min(1).max(1024),
+  /** R-REG-01: the card's companion email (never logged; wiped after use). */
+  email: z.string().max(256).optional(),
 });
 
 const evaluateScriptMessageSchema = z.strictObject({

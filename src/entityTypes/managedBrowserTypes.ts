@@ -330,6 +330,8 @@ export interface EffectiveManagedBrowserSettings {
   readonly proxySwitchEnabled: boolean;
   readonly parallelAgentsEnabled: boolean;
   readonly browserDecisionEnabled: boolean;
+  /** Persistent opt-in to auto-approve consequential browser actions (login/security handoffs remain enforced). */
+  readonly alwaysAllowActions?: boolean;
   /**
    * N01/design §5.3: the versioned browser DECISION route settings
    * (additive). `mode` is `follow_chat` by default; `native_profile` is
@@ -442,6 +444,7 @@ export interface BrowserObservation {
   readonly policyUrl?: string;
   readonly origin: string;
   readonly title: string;
+  readonly language?: string;
   readonly state: "ready" | "loading" | "dialog" | "handoff";
   readonly elements: readonly BrowserElementSummary[];
   readonly visibleText: string;

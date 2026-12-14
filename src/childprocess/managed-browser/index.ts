@@ -103,6 +103,35 @@ function sendWorkerError(
   );
 }
 
+/**
+ * R01/C-FR-10: EXPLICIT user-requested focus ("Open browser") — the
+ * sanctioned bringToFront path; launches never steal focus. N08: a
+ * headless/closed window is an HONEST failure — the worker replies with a
+ * typed error instead of success.
+ */
+async function dispatchFocusWindow(requestId: string): Promise<void> {
+  const focused = await session.focusWindow();
+  if (!focused) {
+    parentPort.postMessage(
+      JSON.stringify({
+        ...baseMessage(requestId),
+        type: "WORKER_ERROR",
+        code: "action_not_allowed",
+        message: "window not focusable (headless or closed)",
+      })
+    );
+    return;
+  }
+  parentPort.postMessage(
+    JSON.stringify({
+      ...baseMessage(requestId),
+      type: "SESSION_STATE_CHANGED",
+      state: session.state,
+      reasonCode: "window_focused",
+    })
+  );
+}
+
 // --- WORKER_READY (before any command; FR-RUNTIME-002) ---
 parentPort.postMessage(
   JSON.stringify({
@@ -231,33 +260,11 @@ parentPort.on("message", async (event: { data: unknown }) => {
           })
         );
         return;
-      case "FOCUS_WINDOW": {
+      case "FOCUS_WINDOW":
         // R01/C-FR-10: EXPLICIT user-requested focus ("Open browser") —
         // the sanctioned bringToFront path; launches never steal focus.
-        // N08: a headless/closed window is an HONEST failure — the
-        // worker replies with a typed error instead of success.
-        const focused = await session.focusWindow();
-        if (!focused) {
-          parentPort.postMessage(
-            JSON.stringify({
-              ...baseMessage(message.requestId),
-              type: "WORKER_ERROR",
-              code: "action_not_allowed",
-              message: "window not focusable (headless or closed)",
-            })
-          );
-          return;
-        }
-        parentPort.postMessage(
-          JSON.stringify({
-            ...baseMessage(message.requestId),
-            type: "SESSION_STATE_CHANGED",
-            state: session.state,
-            reasonCode: "window_focused",
-          })
-        );
+        await dispatchFocusWindow(message.requestId);
         return;
-      }
       case "RETITLE_WINDOW": {
         // C04/M-FR-13: the OS-window marker follows control — "ai" names
         // the AI controller; "user" marks a takeover. Only document.title
@@ -292,6 +299,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
           recipe: message.recipe,
           username: message.username,
           password: message.password,
+          ...(message.email !== undefined ? { email: message.email } : {}),
         });
         return;
       case "BIND_PLATFORM":

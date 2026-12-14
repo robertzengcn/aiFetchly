@@ -146,6 +146,7 @@ function mountCard() {
   });
 }
 
+
 /** Captures the status-event callback handed to the subscription helper. */
 function capturedStatusCallback(): (s: SafeManagedBrowserStatus) => void {
   const calls = apiMocks.onManagedBrowserStatusChanged.mock.calls;
@@ -527,6 +528,33 @@ describe("ManagedBrowserSessionCard", () => {
     expect(account.text()).toContain("A Very Long Channel Name That Keeps");
   });
 
+  it("starts folded and opens the browser details from the header", async (): Promise<void> => {
+    apiMocks.listActiveSessions.mockImplementation(async (): Promise<SafeManagedBrowserStatus[]> => [
+      status(),
+    ]);
+    const wrapper = mountCard();
+    await vi.waitFor((): void => {
+      expect(wrapper.find("[data-testid='mb-session-card']").exists()).toBe(true);
+    });
+    const details = wrapper.find("[data-testid='mb-session-details']");
+    expect(details.attributes("hidden")).toBe("");
+    expect(wrapper.find("[data-testid='mb-session-fold']").attributes("aria-expanded")).toBe(
+      "false"
+    );
+    expect(wrapper.find(".mb-session-card--folded").exists()).toBe(true);
+    expect(wrapper.get("[data-testid='mb-session-card']").attributes("style")).toContain(
+      "margin: 8px 0px 12px"
+    );
+
+    await wrapper.find("[data-testid='mb-session-fold']").trigger("click");
+    expect(details.attributes("hidden")).toBeUndefined();
+    expect(wrapper.find("[data-testid='mb-session-fold']").attributes("aria-expanded")).toBe(
+      "true"
+    );
+    expect(wrapper.find("[data-testid='mb-session-origin']").exists()).toBe(true);
+    expect(wrapper.find(".mb-session-card--folded").exists()).toBe(false);
+  });
+
   it("unsubscribes from status events on unmount", async () => {
     const unsubscribe = vi.fn();
     apiMocks.onManagedBrowserStatusChanged.mockImplementation(
@@ -605,6 +633,44 @@ describe("GAP-08 chat wiring", () => {
         decision: "approve",
         programDigest: "b".repeat(64),
         pageRevision: 4,
+      })
+    );
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find("[data-testid='mb-approval-dialog']").exists()
+      ).toBe(false)
+    );
+  });
+
+  it("sends always_allow decision when clicking Always allow in the approval dialog", async () => {
+    apiMocks.listActiveSessions.mockImplementation(async () => [status()]);
+    const wrapper = mountCard();
+    await vi.waitFor(() =>
+      expect(wrapper.find("[data-testid='mb-session-card']").exists()).toBe(true)
+    );
+    captureCallback(apiMocks.onManagedBrowserApprovalRequired)({
+      sessionId: "mb_test000000001",
+      requestId: "call-10",
+      programDigest: "c".repeat(64),
+      pageRevision: 5,
+      riskClass: "consequential_write",
+      messageKey: "managedBrowser.approval.required",
+      contentSummary: 'click "Post comment"',
+    });
+    await nextTick();
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find("[data-testid='mb-approval-always-allow']").exists()
+      ).toBe(true)
+    );
+    await wrapper.find("[data-testid='mb-approval-always-allow']").trigger("click");
+    await vi.waitFor(() =>
+      expect(apiMocks.approveBrowserAction).toHaveBeenCalledWith({
+        sessionId: "mb_test000000001",
+        requestId: "call-10",
+        decision: "always_allow",
+        programDigest: "c".repeat(64),
+        pageRevision: 5,
       })
     );
     await vi.waitFor(() =>
@@ -730,6 +796,34 @@ describe("TODO-MSB-003 screenshot surface", () => {
           .disabled
       ).toBe(true)
     );
+    expect(
+      wrapper.find("[data-testid='mb-session-screenshot']").exists()
+    ).toBe(false);
+  });
+
+  it("a non-base64 screenshot payload does not throw and shows no image", async (): Promise<void> => {
+    apiMocks.listActiveSessions.mockImplementation(
+      async (): Promise<SafeManagedBrowserStatus[]> => [status()]
+    );
+    // Uint8Array.toString("base64") ignores the encoding and joins bytes
+    // with commas. atob throws InvalidCharacterError on that string.
+    apiMocks.captureSessionScreenshot.mockResolvedValueOnce({
+      mimeType: "image/jpeg",
+      base64: "137,80,78,71",
+    });
+    const wrapper = mountCard();
+    await vi.waitFor((): void => {
+      expect(wrapper.find("[data-testid='mb-btn-screenshot']").exists()).toBe(
+        true
+      );
+    });
+    await wrapper.find("[data-testid='mb-btn-screenshot']").trigger("click");
+    await vi.waitFor((): void => {
+      expect(
+        (wrapper.find("[data-testid='mb-btn-screenshot']").element as HTMLButtonElement)
+          .disabled
+      ).toBe(true);
+    });
     expect(
       wrapper.find("[data-testid='mb-session-screenshot']").exists()
     ).toBe(false);

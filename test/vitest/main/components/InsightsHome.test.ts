@@ -23,7 +23,7 @@ const i18n = createI18n({
         email_receive: "Received Emails",
         ai_auto_replies: "AI Auto Replies",
         proxy: "Proxy",
-        tool_account_list: "Tool Account List",
+        tool_account_list: "Secure store",
       },
       insights: {
         title: "Insights",
@@ -76,7 +76,7 @@ describe("InsightsHome card list", () => {
     expect(wrapper.text()).toContain("Received Emails");
     expect(wrapper.text()).toContain("AI Auto Replies");
     expect(wrapper.text()).toContain("Proxy");
-    expect(wrapper.text()).toContain("Tool Account List");
+    expect(wrapper.text()).toContain("Secure store");
   });
 
   it("navigates to the destination when a card is clicked", async () => {

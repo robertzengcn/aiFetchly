@@ -2137,42 +2137,30 @@ export class AiChatApi {
     signal?: AbortSignal;
   }): Promise<{
     advertised: boolean;
-    operations?: string[];
-    maxCandidates?: number;
-    deadlineDefaultMs?: number;
-    deadlineHardMs?: number;
-    templateRevision?: string | null;
+    reason?: "unsupported" | "service_unavailable" | "no_eligible_profiles";
   }> {
     try {
-      const raw = await this._httpClient.get<Record<string, unknown>>(
+      const raw = await this._httpClient.get<{
+        schema_version?: number;
+        profiles?: Array<{ available?: boolean; workloads?: string[] }>;
+      }>(
         "/api/ai/v1/decision-models",
         { signal: options?.signal }
       );
-      const rawOps = (raw as { operations?: unknown }).operations;
-      const operations = Array.isArray(rawOps)
-        ? (rawOps.filter((o) => typeof o === "string") as string[])
-        : undefined;
-      const record = raw as Record<string, unknown>;
-      return {
-        advertised: true,
-        ...(operations ? { operations } : {}),
-        ...(typeof record.max_candidates === "number"
-          ? { maxCandidates: record.max_candidates }
-          : {}),
-        ...(typeof record.deadline_default_ms === "number"
-          ? { deadlineDefaultMs: record.deadline_default_ms }
-          : {}),
-        ...(typeof record.deadline_hard_ms === "number"
-          ? { deadlineHardMs: record.deadline_hard_ms }
-          : {}),
-        ...(typeof record.template_revision === "string"
-          ? { templateRevision: record.template_revision }
-          : {}),
-      };
+      if (raw?.schema_version !== 1 || !Array.isArray(raw.profiles)) {
+        return { advertised: false, reason: "unsupported" };
+      }
+      const available = raw.profiles.some((profile) =>
+        profile?.available === true && Array.isArray(profile.workloads) &&
+        profile.workloads.includes("browser_action")
+      );
+      return available ? { advertised: true } : { advertised: false, reason: "no_eligible_profiles" };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/\b404\b|not[_ ]found/i.test(message)) {
-        return { advertised: false };
+      if (this.isNotFoundError(error)) {
+        return { advertised: false, reason: "unsupported" };
+      }
+      if (error instanceof HttpResponseError && [502, 503].includes(error.status)) {
+        return { advertised: false, reason: "service_unavailable" };
       }
       throw error;
     }

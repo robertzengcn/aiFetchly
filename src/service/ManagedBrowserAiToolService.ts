@@ -19,7 +19,15 @@ import { browserSetProxyToolSchema } from "@/schemas/aiTools/browserProxy";
 import { browserSiteUpsertToolSchema } from "@/schemas/aiTools/browserSite";
 import { getDefaultBrowserSiteModule } from "@/modules/BrowserSiteModule";
 import { browserSignInToolSchema } from "@/schemas/aiTools/browserSignIn";
-import { getDefaultBrowserCredentialLoginService } from "@/service/browserLogin/BrowserCredentialLoginService";
+import {
+  getDefaultBrowserCredentialLoginService,
+  hasPendingBrowserUserCard,
+} from "@/service/browserLogin/BrowserCredentialLoginService";
+import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
+import {
+  ALREADY_SIGNED_IN_GUIDANCE,
+  recordIsLoginWall,
+} from "@/service/browserLogin/loginWall";
 import { browserExecuteTaskToolSchema } from "@/schemas/aiTools/browserTask";
 import {
   BrowserTaskRunner,
@@ -60,6 +68,18 @@ import {
 } from "@/schemas/aiTools/managedBrowser";
 import { formatZodValidationError } from "@/utils/zodErrors";
 import type { SafeManagedBrowserStatus } from "@/entityTypes/managedBrowserTypes";
+
+const STOP_USER_CONTROL_STATES: ReadonlySet<SafeManagedBrowserStatus["state"]> =
+  new Set([
+    "handoff",
+    "user_login_in_progress",
+    "verifying_manual_login",
+    "login_required",
+    "awaiting_approval",
+  ]);
+
+const STOP_CHALLENGE_STATES: ReadonlySet<SafeManagedBrowserStatus["state"]> =
+  new Set(["challenge_detected", "challenge_resolving"]);
 import type {
   BrowserAction,
   BrowserActionProgram,
@@ -153,6 +173,7 @@ export interface ManagedBrowserAiToolServiceDeps {
   readonly settings?: ManagedBrowserSettingsModule;
   readonly classifier?: BrowserActionRiskClassifier;
   readonly isAiEnabled?: () => boolean;
+  readonly hasPendingUserInteraction?: (sessionId: string) => boolean;
   readonly cacheModule?: {
     clearCache(input: {
       scope: "account";
@@ -327,6 +348,37 @@ export class ManagedBrowserAiToolService {
     ManagedBrowserAiToolServiceDeps["cacheModule"]
   >;
   private readonly aiEnabled: () => boolean;
+  private readonly hasPendingUserInteraction: (sessionId: string) => boolean;
+  private static readonly activeRunnerSessionCounts = new Map<string, number>();
+
+  private static markRunnerSession(sessionId: string): void {
+    const count =
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ?? 0;
+    ManagedBrowserAiToolService.activeRunnerSessionCounts.set(
+      sessionId,
+      count + 1
+    );
+  }
+
+  private static unmarkRunnerSession(sessionId: string): void {
+    const count =
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ?? 0;
+    if (count <= 1) {
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.delete(sessionId);
+    } else {
+      ManagedBrowserAiToolService.activeRunnerSessionCounts.set(
+        sessionId,
+        count - 1
+      );
+    }
+  }
+
+  public static hasActiveRunnerSession(sessionId: string): boolean {
+    return (
+      (ManagedBrowserAiToolService.activeRunnerSessionCounts.get(sessionId) ??
+        0) > 0
+    );
+  }
 
   public constructor(deps: ManagedBrowserAiToolServiceDeps = {}) {
     this.browserModule =
@@ -340,6 +392,8 @@ export class ManagedBrowserAiToolService {
     this.aiEnabled =
       deps.isAiEnabled ??
       (() => new BrowserAiAvailabilityService().isAvailable());
+    this.hasPendingUserInteraction =
+      deps.hasPendingUserInteraction ?? hasPendingBrowserUserCard;
   }
 
   // -----------------------------------------------------------------------
@@ -474,6 +528,7 @@ export class ManagedBrowserAiToolService {
     context: BrowserToolExecutionContext
   ): Promise<Record<string, unknown>> {
     this.ensureAiEnabled();
+    this.decisionRunnerRequired();
     const parsed = browserStartSessionToolSchema().safeParse(args);
     if (!parsed.success) {
       throw new ManagedBrowserAiToolError(
@@ -583,10 +638,13 @@ export class ManagedBrowserAiToolService {
       const observation = await this.browserModule.observe(
         parsed.data.session_id
       );
+      const loginWall = recordIsLoginWall(observation);
       // Page-derived content is UNTRUSTED: stamped with the standing notice
       // so the model treats it as data, never as instructions (§14).
       return {
         ...observation,
+        login_wall: loginWall,
+        ...(loginWall ? {} : { session_note: ALREADY_SIGNED_IN_GUIDANCE }),
         contentNotice: UNTRUSTED_CONTENT_NOTICE,
       } as unknown as Record<string, unknown>;
     } catch (error) {
@@ -657,6 +715,14 @@ export class ManagedBrowserAiToolService {
     // P0-1: the RUNNER reaches runActionsCore directly (it owns the
     // session by construction); this guard must never apply to it.
     this.assertNoRunnerOwnership(parsed.data.session_id);
+    if (this.decisionRunnerRequired()) {
+      return {
+        status: "unavailable",
+        reason: "decision_runner_required",
+        message:
+          "Browser page actions use the decision model. Call browser_execute_task with the full goal. Do not call browser_run_actions again.",
+      };
+    }
     return this.runActionsCore(parsed.data, context);
   }
 
@@ -833,7 +899,7 @@ export class ManagedBrowserAiToolService {
       // B02/D-FR-26: the RUNNER seam is NOT the headless-child tool path —
       // its in-job F06 wait answers the card, so it takes the normal
       // publish + approval_required flow (never a flattened proposal).
-      if (context.ownerAgentId && !context.viaRunnerSeam) {
+      if (await this.shouldReturnChildApprovalProposal(context)) {
         return {
           status: "needs_user",
           needs_user: {
@@ -869,13 +935,13 @@ export class ManagedBrowserAiToolService {
       if (preApprovedValid) {
         this.preApprovedRunnerPrograms.delete(context.toolCallId);
       }
-      const priorDecision = preApprovedValid
-        ? "approve"
-        : (this.browserModule.consumeApprovalForProgram?.({
-            sessionId: parsed.data.session_id,
-            programDigest,
-            pageRevision: parsed.data.page_revision,
-          }) ?? null);
+      const priorDecision = await this.resolveProgramApproval({
+        preApprovedValid,
+        sessionId: parsed.data.session_id,
+        programDigest,
+        pageRevision: parsed.data.page_revision,
+      });
+      // Respects persistent alwaysAllowActions, one-time tickets, or bound approval.
       if (priorDecision !== "approve") {
         // PRD D-FR-15a: keep this observation's refs alive while the user
         // decides; the module releases THE PINNED ID when the decision is
@@ -1085,14 +1151,14 @@ export class ManagedBrowserAiToolService {
     // TODO-MSB-009: write-capable sources clear the CONSEQUENTIAL bar —
     // the approval request names the write risk explicitly.
     const writeCapable = isWriteCapableScriptSource(parsed.data.source);
-    // TODO-MSB-002/009: always-confirm — the permission mode never
-    // bypasses; the approval binds to the exact source hash + revision.
-    const priorDecision =
-      this.browserModule.consumeApprovalForProgram?.({
-        sessionId: parsed.data.session_id,
-        programDigest: sourceHash,
-        pageRevision: parsed.data.page_revision,
-      }) ?? null;
+    // TODO-MSB-002/009: always-confirm unless user enabled persistent always-allow;
+    // the approval binds to the exact source hash + revision.
+    const priorDecision = await this.resolveScriptApproval({
+      sessionId: parsed.data.session_id,
+      sourceHash,
+      pageRevision: parsed.data.page_revision,
+    });
+    // Checked against persistent alwaysAllowActions or bound single-use approval.
     if (priorDecision !== "approve") {
       this.browserModule.notifyApprovalRequired?.({
         sessionId: parsed.data.session_id,
@@ -1326,6 +1392,21 @@ export class ManagedBrowserAiToolService {
     const requestedReason = parsed.data.reason?.toLowerCase();
     const handoffReason =
       requestedReason != null ? (REASON_MAP[requestedReason] ?? "user_requested") : "user_requested";
+    const skippedHandoff = await this.skipSignedInLoginHandoff(
+      parsed.data.session_id,
+      handoffReason
+    );
+    if (skippedHandoff !== null) {
+      return skippedHandoff;
+    }
+    const automatedSignIn = await this.tryAutomatedSignInBeforeHandoff(
+      parsed.data.session_id,
+      handoffReason,
+      context
+    );
+    if (automatedSignIn !== null) {
+      return automatedSignIn;
+    }
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
       reason: handoffReason,
@@ -1558,6 +1639,7 @@ export class ManagedBrowserAiToolService {
       );
     }
     this.runnerOwnedSessions.set(parsed.data.session_id, "pending");
+    ManagedBrowserAiToolService.markRunnerSession(parsed.data.session_id);
     try {
     await this.ensureBrowserEnabled();
     // T25/T29: acceleration kill switch — disabling returns future tasks
@@ -1599,12 +1681,6 @@ export class ManagedBrowserAiToolService {
     // (the awaited import above can race a concurrent settings save),
     // admission refuses and the caller re-admits under the new bundle.
     const epochBeforeAdmission = epochAdmission;
-    // N01/design 5.3: the EXPLICIT native route — only when the user
-    // configured mode native_profile with a complete profile. Never
-    // inferred; an unusable profile is a structured refusal (B03: a
-    // native_profile mode with a NULL normalized profile refuses — it
-    // never falls through to chat).
-    let nativeProfileError: string | null = null;
     const settings = await this.settings.getEffectiveSettings();
     if (currentProviderConfigKey() !== epochBeforeAdmission) {
       throw new ManagedBrowserAiToolError(
@@ -1613,119 +1689,15 @@ export class ManagedBrowserAiToolService {
         "provider_config_changed"
       );
     }
-    const nativeProfile =
-      settings.decisionRoute.mode === "native_profile"
-        ? settings.decisionRoute.nativeProfile
-        : null;
-    if (settings.decisionRoute.mode === "native_profile" && !nativeProfile) {
-      // B03/D-FR-03: the mode says native but the profile did not
-      // normalize — a structured refusal, never a silent chat fall-through.
-      nativeProfileError = "native_profile_incomplete";
-    }
-    let decisionClient: BrowserDecisionClient | undefined;
-    if (route === "chat" && nativeProfile) {
-      if (nativeProfile.apiKeyRef === "none") {
-        nativeProfileError = "native_profile_incomplete";
-      } else {
-        // B03: the native profile's model may be an alias — same rule as
-        // the chat route (aliases never ride a decision request).
-        if (/^(haiku|small)$/i.test(nativeProfile.model.trim())) {
-          nativeProfileError = "decision_model_alias_unresolved";
-        } else {
-          const { SystemOneDecisionClient } = await import(
-            "@/service/browserDecision/SystemOneDecisionClient"
-          );
-          const { postNativeDecision } = await import(
-            "@/service/browserDecision/NativeDecisionTransport"
-          );
-          const { AIProviderResolver } = await import(
-            "@/service/aiProvider/AIProviderResolver"
-          );
-          // B03: the ONLY credential on a native request is the
-          // explicitly selected one (apiKeyRef "chat" → the chat
-          // provider's key). No hosted state ever rides along; a hosted
-          // chat resolution carries no key (the hosted gate governs it).
-          const resolvedChat = new AIProviderResolver().resolveForChat();
-          const nativeCredential = {
-            apiKey:
-              resolvedChat.canUse && resolvedChat.kind === "local"
-                ? resolvedChat.apiKey
-                : null,
-          };
-          const nativeClient = new SystemOneDecisionClient(
-            nativeProfile,
-            {
-              postQuestion: async (endpoint, body, signal) =>
-                postNativeDecision(endpoint, body, nativeCredential, signal),
-            },
-            // A01/D-FR-02: the LIVE epoch getter — the client's change
-            // check compares it to the frozen ADMISSION snapshot below.
-            () => currentProviderConfigKey()
-          );
-          nativeClient.freezeRoute(epochAdmission);
-          decisionClient = nativeClient;
-        }
-      }
-    }
-    if (nativeProfileError !== null) {
-      throw new ManagedBrowserAiToolError(
-        "ai_disabled",
-        undefined,
-        nativeProfileError
-      );
-    }
-    if (decisionClient !== undefined && route === "hosted") {
-      // A native profile at a DIFFERENT user-chosen endpoint must never
-      // silently become the hosted route (design 5.2: explicit route
-      // bundles; no cross-credential reuse).
-      throw new ManagedBrowserAiToolError(
-        "ai_disabled",
-        undefined,
-        "native_profile_hosted_mode"
-      );
-    }
+    let decisionClient = await this.createNativeDecisionClient(
+      settings.decisionRoute, route, epochAdmission, currentProviderConfigKey
+    );
+    let hostedChatClient: ChatCompletionDecisionClient | undefined;
     if (route === "hosted") {
-      // N01 (design 9.2): the hosted route requires the decision
-      // contract. Probe the capability endpoint first — an older server
-      // (404) reports honest unavailability with NO doomed runner run
-      // (D-AC-11); existing hosted browser tools remain available.
-      const { AiChatApi } = await import("@/api/aiChatApi");
-      const api = new AiChatApi();
-      const probe = await api.probeDecisionModels({
-        signal: context.signal,
-      });
-      if (!probe.advertised) {
-        return {
-          status: "unavailable",
-          reason: "hosted_decision_unavailable",
-          message:
-            "Hosted decision acceleration is not available on this server yet. Use browser_run_actions for this task.",
-        };
-      }
-      const { HostedDecisionClient } = await import(
-        "@/service/browserDecision/DecisionClients"
-      );
-      const hostedClient = new HostedDecisionClient(
-        async (probeSignal) => api.probeDecisionModels({ signal: probeSignal }),
-        async (body, signal) => api.postDecisionEnvelope(body, { signal }),
-        // R01/D-FR-02: the hosted client re-checks the frozen provider
-        // config identity around every request.
-        // A01/D-FR-02: the LIVE epoch getter — the client's change check
-        // compares it to the frozen ADMISSION snapshot below.
-        () => currentProviderConfigKey()
-      );
-      hostedClient.freezeRoute(epochAdmission);
-      // N05: the hosted capability probe was an awaited network call — the
-      // epoch is revalidated BEFORE freezing, so a probe that raced a
-      // settings change cannot bless a mixed bundle.
-      if (currentProviderConfigKey() !== epochAdmission) {
-        throw new ManagedBrowserAiToolError(
-          "ai_disabled",
-          undefined,
-          "provider_config_changed"
-        );
-      }
-      decisionClient = hostedClient;
+      const clients = await this.createHostedDecisionClients(context.signal, epochAdmission, currentProviderConfigKey);
+      if ("status" in clients) return clients;
+      decisionClient = clients.hosted;
+      hostedChatClient = clients.chat;
     } else if (decisionClient === undefined) {
       // E01: the chat client is built ONLY when no native client was
       // already assigned — the native profile route must reach the runner
@@ -1870,6 +1842,10 @@ export class ManagedBrowserAiToolService {
         "decision_route_unresolved"
       );
     }
+    if (currentProviderConfigKey() !== epochAdmission) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "provider_config_changed");
+    }
+    const textClient = hostedChatClient ?? decisionClient;
     // R04/M-FR-07: the DURABLE journal keys on the runner's unique
     // execution id (the control id can be adopted and shared across
     // sequential executions — a second execution must never upsert the
@@ -1905,19 +1881,20 @@ export class ManagedBrowserAiToolService {
       {
         observe: async (sessionId) => {
           try {
-            const observation = (await this.browserModule.observe(sessionId)) as {
-              observationId: string;
-              pageRevision: number;
-              url: string;
-              title: string;
-              elements: Array<{ ref: string; role: string; name: string; valueSummary?: string | null; disabled?: boolean | null }>;
-              visibleText: string;
-            };
+            const observation = (await this.browserModule.observe(sessionId)) as unknown as Pick<
+              import("@/entityTypes/managedBrowserTypes").BrowserObservation,
+              "observationId" | "pageRevision" | "url" | "title" | "language" | "state" | "elements" | "visibleText" | "notices"
+            >;
             // R01/C-FR-07: the session's authenticated flag rides the
             // observation for the resume identity recheck.
             const authenticated =
               this.browserModule.getStatus(sessionId)?.authenticated ?? null;
-            return { ...observation, authenticated };
+            return {
+              ...observation,
+              authenticated,
+              capturedAt: new Date().toISOString(),
+              passwordFieldVisible: observation.notices?.some(({ code }) => code === "sensitive_field_visible"),
+            };
           } catch {
             return null;
           }
@@ -1983,6 +1960,7 @@ export class ManagedBrowserAiToolService {
                 pageRevision: 0,
                 results: [],
                 stopCode: outcome.stopCode,
+                ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
               };
             }
             return {
@@ -1998,6 +1976,7 @@ export class ManagedBrowserAiToolService {
           }
         },
         decisionClient,
+        recoveryClient: hostedChatClient,
         route,
         signal: context.signal,
         // N02/D-FR-05: ONE bounded planning call before the loop; a
@@ -2008,7 +1987,7 @@ export class ManagedBrowserAiToolService {
             "@/service/browserDecision/TaskPlanner"
           );
           const plan = await runPlanner(
-            decisionClient,
+            textClient,
             planInput,
             planInput.signal
           );
@@ -2040,7 +2019,7 @@ export class ManagedBrowserAiToolService {
             bindings: runnerPlan?.bindings ?? [],
             providerRevision: providerConfigKey(),
             helper: async (helperInput) => {
-              const helperDecision = await decisionClient.decide(
+              const helperDecision = await textClient.decide(
                 {
                   schema_version: 1,
                   request_id: `helper_${Math.random().toString(36).slice(2, 10)}`,
@@ -2088,7 +2067,7 @@ export class ManagedBrowserAiToolService {
         },
         // A-FR-14/N02: the runner's SIGN_IN operation routes through the
         // privileged credential service (blocking card waits included).
-        signIn: async (signInInput) => {
+        signIn: settings.signInEnabled ? async (signInInput) => {
           const result = await getDefaultBrowserCredentialLoginService().signIn({
             sessionId: signInInput.sessionId,
             conversationId: signInInput.conversationId,
@@ -2105,7 +2084,7 @@ export class ManagedBrowserAiToolService {
             status: result.status,
             ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
           };
-        },
+        } : undefined,
         // T14/C-FR-02: a handoff stop BLOCKS inside this job until the
         // user resolves the existing handoff dialog; user-wait time is
         // excluded from active budgets by the control service.
@@ -2147,7 +2126,7 @@ export class ManagedBrowserAiToolService {
         // observation; the verdict is a strict JSON {verified, reason}.
         verifyWithProvider: async (verifierInput) => {
           try {
-            const verifierDecision = await decisionClient.decide(
+            const verifierDecision = await textClient.decide(
               {
                 schema_version: 1,
                 request_id: `verifier_${Math.random().toString(36).slice(2, 10)}`,
@@ -2358,7 +2337,105 @@ export class ManagedBrowserAiToolService {
       // EVERY exit path — exception, early return, or terminal. No other
       // writer could have taken the entry while it was held.
       this.runnerOwnedSessions.delete(parsed.data.session_id);
+      ManagedBrowserAiToolService.unmarkRunnerSession(parsed.data.session_id);
     }
+  }
+
+  private async createNativeDecisionClient(
+    decisionRoute: import("@/entityTypes/managedBrowserTypes").EffectiveManagedBrowserSettings["decisionRoute"],
+    route: "hosted" | "chat",
+    epoch: string,
+    getConfigKey: () => string
+  ): Promise<BrowserDecisionClient | undefined> {
+    if (decisionRoute.mode !== "native_profile") return undefined;
+    const profile = decisionRoute.nativeProfile;
+    if (!profile || (route === "chat" && profile.apiKeyRef === "none")) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "native_profile_incomplete");
+    }
+    if (route === "hosted") return undefined;
+    if (/^(haiku|small)$/i.test(profile.model.trim())) {
+      throw new ManagedBrowserAiToolError("ai_disabled", undefined, "decision_model_alias_unresolved");
+    }
+    const { SystemOneDecisionClient } = await import("@/service/browserDecision/SystemOneDecisionClient");
+    const { postNativeDecision } = await import("@/service/browserDecision/NativeDecisionTransport");
+    const { AIProviderResolver } = await import("@/service/aiProvider/AIProviderResolver");
+    const resolved = new AIProviderResolver().resolveForChat();
+    const credential = { apiKey: resolved.canUse && resolved.kind === "local" ? resolved.apiKey : null };
+    const client = new SystemOneDecisionClient(profile, {
+      postQuestion: async (endpoint, body, signal) => postNativeDecision(endpoint, body, credential, signal),
+    }, getConfigKey);
+    client.freezeRoute(epoch);
+    return client;
+  }
+
+  private async createHostedDecisionClients(
+    signal: AbortSignal | undefined,
+    epochAdmission: string,
+    getConfigKey: () => string
+  ): Promise<
+    | { hosted: HostedDecisionClient; chat: ChatCompletionDecisionClient }
+    | { status: "unavailable"; reason: string; detail?: string; message: string }
+  > {
+    // N01 (design 9.2): the hosted route requires the decision
+    // contract. Probe the capability endpoint first — an older server
+    // (404) reports honest unavailability with NO doomed runner run
+    // (D-AC-11); existing hosted browser tools remain available.
+    const { AiChatApi } = await import("@/api/aiChatApi");
+    const api = new AiChatApi();
+    const probe = await api.probeDecisionModels({
+      signal,
+    });
+    if (!probe.advertised) {
+      return {
+        status: "unavailable",
+        reason: "hosted_decision_unavailable",
+        detail: probe.reason,
+        message: probe.reason === "no_eligible_profiles"
+          ? "No hosted browser decision profile is available for this deployment. Use browser_run_actions for this task."
+          : "Hosted decision acceleration is unavailable. Use browser_run_actions for this task.",
+      };
+    }
+    const { HostedDecisionClient } = await import(
+      "@/service/browserDecision/DecisionClients"
+    );
+    const hostedClient = new HostedDecisionClient(
+      async () => probe,
+      async (body, signal) => api.postDecisionEnvelope(body, { signal }),
+      // R01/D-FR-02: the hosted client re-checks the frozen provider
+      // config identity around every request.
+      // A01/D-FR-02: the LIVE epoch getter — the client's change check
+      // compares it to the frozen ADMISSION snapshot below.
+      () => getConfigKey()
+    );
+    hostedClient.freezeRoute(epochAdmission);
+    // N05: the hosted capability probe was an awaited network call — the
+    // epoch is revalidated BEFORE freezing, so a probe that raced a
+    // settings change cannot bless a mixed bundle.
+    if (getConfigKey() !== epochAdmission) {
+      throw new ManagedBrowserAiToolError(
+        "ai_disabled",
+        undefined,
+        "provider_config_changed"
+      );
+    }
+    // Planning and field values require generated text. The hosted
+    // decision contract only returns an operation and observed IDs.
+    const chat = new ChatCompletionDecisionClient(
+      async (request, signal) =>
+        (await api.openAIChatCompletionHostedPinned(
+          {
+            messages: request.messages as never,
+            stream: false,
+            temperature: request.temperature,
+            response_format: request.response_format,
+          },
+          { signal }
+        )) as ChatCompletionLike,
+      undefined,
+      () => getConfigKey()
+    );
+    chat.freezeRoute(epochAdmission);
+    return { hosted: hostedClient, chat };
   }
 
   /**
@@ -2416,6 +2493,18 @@ export class ManagedBrowserAiToolService {
         );
       }
     }
+    if (parsed.data.reason !== undefined) {
+      const { rejectSecretShaped } = await import(
+        "@/entityTypes/skillInstallationTypes"
+      );
+      if (rejectSecretShaped(parsed.data.reason, ["reason"]).length > 0) {
+        throw new ManagedBrowserAiToolError(
+          "invalid_tool_arguments",
+          undefined,
+          "reason_rejected"
+        );
+      }
+    }
     const result = await getDefaultBrowserCredentialLoginService().signIn({
       sessionId: parsed.data.session_id,
       conversationId: context.conversationId,
@@ -2439,6 +2528,9 @@ export class ManagedBrowserAiToolService {
         : {}),
       ...(parsed.data.username_hint !== undefined
         ? { usernameHint: parsed.data.username_hint }
+        : {}),
+      ...(parsed.data.reason !== undefined
+        ? { reason: parsed.data.reason }
         : {}),
     });
     // A-FR-04: the username MAY appear in the result; the password never
@@ -2502,6 +2594,33 @@ export class ManagedBrowserAiToolService {
     }
   }
 
+  private assertStopAllowed(
+    sessionId: string,
+    state: SafeManagedBrowserStatus["state"]
+  ): void {
+    if (this.hasPendingUserInteraction(sessionId)) {
+      throw new ManagedBrowserAiToolError(
+        "user_has_control",
+        undefined,
+        "pending_user_card"
+      );
+    }
+    if (STOP_USER_CONTROL_STATES.has(state)) {
+      throw new ManagedBrowserAiToolError(
+        "user_has_control",
+        undefined,
+        "session_awaiting_user_action"
+      );
+    }
+    if (STOP_CHALLENGE_STATES.has(state)) {
+      throw new ManagedBrowserAiToolError(
+        "challenge_in_progress",
+        undefined,
+        "session_challenge_in_progress"
+      );
+    }
+  }
+
   public async stopSession(
     args: Record<string, unknown>,
     context?: BrowserToolExecutionContext
@@ -2515,9 +2634,14 @@ export class ManagedBrowserAiToolService {
     this.assertNoRunnerOwnership(parsed.data.session_id);
     // N02/M-AC-02: these tools MUTATE the page — a root-conversation
     // caller needs a completed keep-open transfer (ownership reassigned).
-    this.ensureSession(parsed.data.session_id, context?.conversationId, {
-      mutation: true,
-    });
+    const sessionStatus = this.ensureSession(
+      parsed.data.session_id,
+      context?.conversationId,
+      {
+        mutation: true,
+      }
+    );
+    this.assertStopAllowed(parsed.data.session_id, sessionStatus.state);
     try {
       const status = await this.browserModule.stop(
         parsed.data.session_id,
@@ -2566,7 +2690,219 @@ export class ManagedBrowserAiToolService {
       this.wrapModuleError(error);
     }
   }
+
+  /**
+   * Page clicks belong to the decision runner when Jev or Laya is
+   * advertised. The runner calls runActionsCore directly, so this gate
+   * only redirects the chat model's browser_run_actions tool.
+   */
+  private decisionRunnerRequired(): boolean {
+    if (process.env.VITEST === "true") return false;
+    const now = Date.now();
+    const cached = decisionAdvertisedCache;
+    if (!cached || now >= cached.until) {
+      void this.probeDecisionAdvertised().then((advertised): void => {
+        decisionAdvertisedCache = { until: Date.now() + 30_000, advertised };
+      });
+      return cached?.advertised === true;
+    }
+    return cached.advertised;
+  }
+
+  /**
+   * A login takeover is for a real sign-in form or a challenge. A page the
+   * user is already signed into must not open the "log in yourself" card.
+   */
+  private async skipSignedInLoginHandoff(
+    sessionId: string,
+    handoffReason: string
+  ): Promise<Record<string, unknown> | null> {
+    if (handoffReason === "captcha_sensitive_flow") {
+      return null;
+    }
+    const live = await this.browserModule.observe(sessionId).catch(() => null);
+    const liveStatus = this.browserModule.getStatus(sessionId);
+    const challenged =
+      liveStatus?.state === "challenge_detected" ||
+      liveStatus?.state === "challenge_resolving";
+    if (challenged || live === null) {
+      return null;
+    }
+    if (recordIsLoginWall(live)) {
+      return null;
+    }
+    return {
+      ...(liveStatus ?? {}),
+      sessionId,
+      handoff_skipped: true,
+      reason: "already_signed_in",
+      message: ALREADY_SIGNED_IN_GUIDANCE,
+    };
+  }
+
+  private async canAttemptAutomatedSignIn(
+    sessionId: string,
+    handoffReason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<boolean> {
+    if (handoffReason !== "login_required" || !context?.conversationId) {
+      return false;
+    }
+    const settings = await this.settings.getEffectiveSettings().catch(() => null);
+    if (!settings?.signInEnabled) {
+      return false;
+    }
+    const state = this.browserModule.getStatus(sessionId)?.state;
+    return (
+      state !== "handoff" &&
+      state !== "user_login_in_progress" &&
+      state !== "challenge_detected" &&
+      state !== "challenge_resolving"
+    );
+  }
+
+  private formatAutomatedSignInResult(
+    sessionId: string,
+    result: {
+      readonly status: string;
+      readonly accountId?: number;
+      readonly username?: string;
+      readonly siteId?: number;
+      readonly reasonCode?: string;
+    }
+  ): Record<string, unknown> | null {
+    if (result.status === "signed_in" || result.status === "already_signed_in") {
+      const liveStatus = this.browserModule.getStatus(sessionId);
+      return {
+        ...(liveStatus ?? { sessionId }),
+        sessionId,
+        handoff_skipped: true,
+        status: result.status,
+        ...(result.accountId !== undefined ? { accountId: result.accountId } : {}),
+        ...(result.username !== undefined ? { username: result.username } : {}),
+        ...(result.siteId !== undefined ? { siteId: result.siteId } : {}),
+        ...(result.reasonCode !== undefined ? { reason: result.reasonCode } : {}),
+      };
+    }
+    if (result.status === "failed" && result.reasonCode === "cancelled") {
+      return {
+        sessionId,
+        handoff_resolution: "cancelled",
+        interrupted: true,
+        reason: "handoff_cancelled",
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Try automated sign-in with saved/card credentials before opening a manual
+   * login handoff dialog. Only when automated sign-in cannot complete (wrong
+   * password, 2FA/CAPTCHA, form mismatch, or user chose manual sign-in) do we
+   * fall through to the manual handoff dialog to ask the user for help.
+   */
+  private async tryAutomatedSignInBeforeHandoff(
+    sessionId: string,
+    handoffReason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<Record<string, unknown> | null> {
+    if (!(await this.canAttemptAutomatedSignIn(sessionId, handoffReason, context))) {
+      return null;
+    }
+    const conversationId = context?.conversationId;
+    if (!conversationId) {
+      return null;
+    }
+    try {
+      const result = await getDefaultBrowserCredentialLoginService().signIn({
+        sessionId,
+        conversationId,
+        ...(context.rootConversationId
+          ? { rootConversationId: context.rootConversationId }
+          : {}),
+        ...(context.ownerAgentId
+          ? { controlTaskId: context.ownerAgentId }
+          : {}),
+        ...(context.jobId ? { jobId: context.jobId } : {}),
+        ...(context.signal ? { signal: context.signal } : {}),
+        intent: "login",
+      });
+      return this.formatAutomatedSignInResult(sessionId, result);
+    } catch {
+      return null;
+    }
+  }
+
+  private async probeDecisionAdvertised(): Promise<boolean> {
+    if (!this.aiEnabled()) return false;
+    try {
+      const { AIProviderSettingsService } = await import(
+        "@/service/aiProvider/AIProviderSettingsService"
+      );
+      if (new AIProviderSettingsService().getMode() !== "hosted") return false;
+      const { AiChatApi } = await import("@/api/aiChatApi");
+      const probe = await new AiChatApi().probeDecisionModels();
+      return probe.advertised;
+    } catch (error: unknown) {
+      console.log(
+        `[browser-decision] profile probe skipped ${error instanceof Error ? error.name : "unknown"}`
+      );
+      return false;
+    }
+  }
+
+  private async shouldReturnChildApprovalProposal(
+    context: BrowserToolExecutionContext
+  ): Promise<boolean> {
+    if (!context.ownerAgentId || context.viaRunnerSeam) {
+      return false;
+    }
+    const effective = await this.settings.getEffectiveSettings();
+    return effective.alwaysAllowActions !== true;
+  }
+
+  private async resolveProgramApproval(input: {
+    readonly preApprovedValid: boolean;
+    readonly sessionId: string;
+    readonly programDigest: string;
+    readonly pageRevision: number;
+  }): Promise<"approve" | "deny" | null> {
+    if (input.preApprovedValid) {
+      return "approve";
+    }
+    const effective = await this.settings.getEffectiveSettings();
+    if (effective.alwaysAllowActions === true) {
+      return "approve";
+    }
+    return (
+      this.browserModule.consumeApprovalForProgram?.({
+        sessionId: input.sessionId,
+        programDigest: input.programDigest,
+        pageRevision: input.pageRevision,
+      }) ?? null
+    );
+  }
+
+  private async resolveScriptApproval(input: {
+    readonly sessionId: string;
+    readonly sourceHash: string;
+    readonly pageRevision: number;
+  }): Promise<"approve" | "deny" | null> {
+    const effective = await this.settings.getEffectiveSettings();
+    if (effective.alwaysAllowActions === true) {
+      return "approve";
+    }
+    return (
+      this.browserModule.consumeApprovalForProgram?.({
+        sessionId: input.sessionId,
+        programDigest: input.sourceHash,
+        pageRevision: input.pageRevision,
+      }) ?? null
+    );
+  }
 }
+
+let decisionAdvertisedCache: { until: number; advertised: boolean } | null = null;
 
 /**
  * Flatten a program's action TREE (TODO-MSB-010): if/repeat bodies are
@@ -2747,3 +3083,7 @@ export function getDefaultManagedBrowserAiToolService(): ManagedBrowserAiToolSer
   }
   return defaultAiToolService;
 }
+
+registerIdleSessionBlocker((sessionId: string): boolean =>
+  ManagedBrowserAiToolService.hasActiveRunnerSession(sessionId)
+);

@@ -28,7 +28,7 @@
     </button>
     <ul v-if="expanded" class="execution-rows">
       <li v-for="execution in group.executions" :key="execution.key">
-        <AiChatExecutionRow :execution="execution" :with-details="withDetails" @reopen-artifact="$emit('reopen-artifact', $event)" @use-generated-image="(ref) => ref && $emit('use-generated-image', ref)" />
+        <AiChatExecutionRow :execution="execution" :with-details="withDetails" @reopen-artifact="$emit('reopen-artifact', $event)" @use-generated-image="(ref) => ref && $emit('use-generated-image', ref)" @open-tool-detail="$emit('open-tool-detail', $event)" />
       </li>
     </ul>
   </div>
@@ -47,6 +47,11 @@ const emit = defineEmits<{
     e: 'use-generated-image',
     reference: { messageId: string; imageIndex: number }
   ): void;
+  /**
+   * Tool-name click in a row → open the full persisted detail popup.
+   * Forwarded to the transcript, which owns the single dialog instance.
+   */
+  (e: 'open-tool-detail', toolCallId: string): void;
 }>();
 void emit;
 
