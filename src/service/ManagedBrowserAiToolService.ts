@@ -1349,6 +1349,14 @@ export class ManagedBrowserAiToolService {
     if (skippedHandoff !== null) {
       return skippedHandoff;
     }
+    const automatedSignIn = await this.tryAutomatedSignInBeforeHandoff(
+      parsed.data.session_id,
+      handoffReason,
+      context
+    );
+    if (automatedSignIn !== null) {
+      return automatedSignIn;
+    }
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
       reason: handoffReason,
@@ -1901,6 +1909,7 @@ export class ManagedBrowserAiToolService {
                 pageRevision: 0,
                 results: [],
                 stopCode: outcome.stopCode,
+                ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
               };
             }
             return {
@@ -2630,6 +2639,99 @@ export class ManagedBrowserAiToolService {
       reason: "already_signed_in",
       message: ALREADY_SIGNED_IN_GUIDANCE,
     };
+  }
+
+  private async canAttemptAutomatedSignIn(
+    sessionId: string,
+    handoffReason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<boolean> {
+    if (handoffReason !== "login_required" || !context?.conversationId) {
+      return false;
+    }
+    const settings = await this.settings.getEffectiveSettings().catch(() => null);
+    if (!settings?.signInEnabled) {
+      return false;
+    }
+    const state = this.browserModule.getStatus(sessionId)?.state;
+    return (
+      state !== "handoff" &&
+      state !== "user_login_in_progress" &&
+      state !== "challenge_detected" &&
+      state !== "challenge_resolving"
+    );
+  }
+
+  private formatAutomatedSignInResult(
+    sessionId: string,
+    result: {
+      readonly status: string;
+      readonly accountId?: number;
+      readonly username?: string;
+      readonly siteId?: number;
+      readonly reasonCode?: string;
+    }
+  ): Record<string, unknown> | null {
+    if (result.status === "signed_in" || result.status === "already_signed_in") {
+      const liveStatus = this.browserModule.getStatus(sessionId);
+      return {
+        ...(liveStatus ?? { sessionId }),
+        sessionId,
+        handoff_skipped: true,
+        status: result.status,
+        ...(result.accountId !== undefined ? { accountId: result.accountId } : {}),
+        ...(result.username !== undefined ? { username: result.username } : {}),
+        ...(result.siteId !== undefined ? { siteId: result.siteId } : {}),
+        ...(result.reasonCode !== undefined ? { reason: result.reasonCode } : {}),
+      };
+    }
+    if (result.status === "failed" && result.reasonCode === "cancelled") {
+      return {
+        sessionId,
+        handoff_resolution: "cancelled",
+        interrupted: true,
+        reason: "handoff_cancelled",
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Try automated sign-in with saved/card credentials before opening a manual
+   * login handoff dialog. Only when automated sign-in cannot complete (wrong
+   * password, 2FA/CAPTCHA, form mismatch, or user chose manual sign-in) do we
+   * fall through to the manual handoff dialog to ask the user for help.
+   */
+  private async tryAutomatedSignInBeforeHandoff(
+    sessionId: string,
+    handoffReason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<Record<string, unknown> | null> {
+    if (!(await this.canAttemptAutomatedSignIn(sessionId, handoffReason, context))) {
+      return null;
+    }
+    const conversationId = context?.conversationId;
+    if (!conversationId) {
+      return null;
+    }
+    try {
+      const result = await getDefaultBrowserCredentialLoginService().signIn({
+        sessionId,
+        conversationId,
+        ...(context.rootConversationId
+          ? { rootConversationId: context.rootConversationId }
+          : {}),
+        ...(context.ownerAgentId
+          ? { controlTaskId: context.ownerAgentId }
+          : {}),
+        ...(context.jobId ? { jobId: context.jobId } : {}),
+        ...(context.signal ? { signal: context.signal } : {}),
+        intent: "login",
+      });
+      return this.formatAutomatedSignInResult(sessionId, result);
+    } catch {
+      return null;
+    }
   }
 
   private async probeDecisionAdvertised(): Promise<boolean> {

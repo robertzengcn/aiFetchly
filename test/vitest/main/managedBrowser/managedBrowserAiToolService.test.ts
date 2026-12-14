@@ -124,10 +124,14 @@ function makeModule(
   } as BrowserModuleLike;
 }
 
-function makeSettings(browserEnabled = true) {
+function makeSettings(
+  browserEnabled = true,
+  signInEnabled = true
+): ManagedBrowserAiToolServiceDeps["settings"] {
   return {
     getEffectiveSettings: vi.fn(async () => ({
       browserEnabled,
+      signInEnabled,
       cacheEnabled: true,
       cacheMaxBytes: 500 * 1024 * 1024,
       clearCacheOnExit: false,
@@ -139,12 +143,16 @@ function makeSettings(browserEnabled = true) {
 function makeService(overrides: {
   module?: BrowserModuleLike;
   browserEnabled?: boolean;
+  signInEnabled?: boolean;
   aiEnabled?: boolean;
   cacheModule?: { clearCache: (input: unknown) => Promise<unknown> };
-}) {
+}): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
     browserModule: overrides.module ?? makeModule(),
-    settings: makeSettings(overrides.browserEnabled ?? true),
+    settings: makeSettings(
+      overrides.browserEnabled ?? true,
+      overrides.signInEnabled ?? true
+    ),
     classifier: new BrowserActionRiskClassifier(),
     isAiEnabled: () => overrides.aiEnabled ?? true,
     cacheModule:
@@ -429,13 +437,13 @@ describe("runAuthorizedForRunner (D-AC-05 runner seam)", () => {
 });
 
 describe("risk routing", () => {
-  it("navigate to a credential URL triggers handoff and returns challenge_requires_handoff", async () => {
+  it("navigate to a credential challenge URL triggers handoff and returns challenge_requires_handoff", async () => {
     const module = makeModule();
     const service = makeService({ module });
     const err = await errorOf(
       service.navigate({
         session_id: SESSION_ID,
-        url: "https://accounts.google.com/login",
+        url: "https://x.com/settings/password",
       })
     );
     expect(err.code).toBe("challenge_requires_handoff");
@@ -445,6 +453,18 @@ describe("risk routing", () => {
       "user_requested"
     );
     expect(module.runActions).not.toHaveBeenCalled();
+  });
+
+  it("allows navigating to a plain login page without triggering manual handoff", async () => {
+    const module = makeModule();
+    const service = makeService({ module });
+    const res = await service.navigate({
+      session_id: SESSION_ID,
+      url: "https://accounts.google.com/login",
+    });
+    expect(res.navigated).toBe(true);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(module.runActions).toHaveBeenCalledTimes(1);
   });
 
   it("consequential programs require approval unless consent was already granted", async () => {
@@ -563,7 +583,7 @@ describe("GAP-01 resolved-target approval", () => {
     truncated: false,
   };
 
-  function moduleWithObservation() {
+  function moduleWithObservation(): BrowserModuleLike {
     const module = makeModule();
     (module.getLastObservation as ReturnType<typeof vi.fn>).mockImplementation(
       () => OBSERVATION
@@ -1275,13 +1295,13 @@ describe("awaitRunnerApproval (F06)", () => {
           };
         },
         decisionClient: {
-          getCapabilities: async () => ({}) as never,
-          decide: async () =>
+          getCapabilities: async (): Promise<never> => ({}) as never,
+          decide: async (): Promise<ReturnType<typeof doneEntryLike>> =>
             dispatches.length === 0 ? clickDecision : doneEntryLike(),
         },
         route: "chat" as const,
         control,
-        awaitApproval: (input: { taskId: string }) =>
+        awaitApproval: (input: { taskId: string }): ReturnType<typeof service.awaitRunnerApproval> =>
           service.awaitRunnerApproval({
             sessionId: "mb_b02probe",
             requestId: "req-b02probe",
@@ -1573,8 +1593,20 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
         ? status({ state: "ready" }) // the user already resumed via the dialog
         : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID },
       HANDOFF_CTX
@@ -1594,8 +1626,20 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "stopped" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID },
       HANDOFF_CTX
@@ -1618,7 +1662,7 @@ describe("ManagedBrowserAiToolService blocking handoff (B12)", () => {
 // ---------------------------------------------------------------------------
 
 describe("ManagedBrowserAiToolService ownership on all tools (E03)", () => {
-  function ownedModule() {
+  function ownedModule(): BrowserModuleLike {
     const module = makeModule();
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID
@@ -1728,8 +1772,20 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "ready" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     const result = (await service.requestHandoff(
       { session_id: SESSION_ID, reason: "login_required" },
       AGENT_CTX
@@ -1753,8 +1809,20 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     module.getStatus = vi.fn((sessionId: string) =>
       sessionId === SESSION_ID ? status({ state: "ready" }) : null
     );
+    module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+      observationId: "obs-login",
+      pageRevision: 1,
+      url: "https://example.test/login",
+      origin: "https://example.test",
+      title: "Sign in",
+      state: "ready" as const,
+      elements: [],
+      visibleText: "Sign in",
+      notices: [{ code: "sensitive_field_visible", detail: "password" }],
+      truncated: false,
+    }));
     defaultModuleHolder.current = module;
-    const service = makeService({ module });
+    const service = makeService({ module, signInEnabled: false });
     await service.requestHandoff(
       { session_id: SESSION_ID, reason: "something odd" },
       AGENT_CTX
@@ -1764,5 +1832,127 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
       SESSION_ID,
       "user_requested"
     );
+  });
+
+  it("attempts automated sign-in before manual handoff for login_required and skips handoff on success", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({
+        status: "signed_in",
+        accountId: 7,
+        username: "alice",
+        siteId: 42,
+      });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+        observationId: "obs-login",
+        pageRevision: 1,
+        url: "https://example.test/login",
+        origin: "https://example.test",
+        title: "Sign in",
+        state: "ready" as const,
+        elements: [],
+        visibleText: "Sign in",
+        notices: [{ code: "sensitive_field_visible", detail: "password" }],
+        truncated: false,
+      }));
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      const result = (await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "login_required" },
+        AGENT_CTX
+      )) as Record<string, unknown>;
+      expect(signInSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          conversationId: AGENT_CTX.conversationId,
+          intent: "login",
+        })
+      );
+      expect(result.handoff_skipped).toBe(true);
+      expect(result.status).toBe("signed_in");
+      expect(module.requestHandoff).not.toHaveBeenCalled();
+    } finally {
+      signInSpy.mockRestore();
+    }
+  });
+
+  it("falls back to manual handoff when automated sign-in fails or requires help", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({
+        status: "handoff_required",
+        reasonCode: "wrong_password",
+      });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      module.observe = vi.fn(async (): Promise<Record<string, unknown>> => ({
+        observationId: "obs-login",
+        pageRevision: 1,
+        url: "https://example.test/login",
+        origin: "https://example.test",
+        title: "Sign in",
+        state: "ready" as const,
+        elements: [],
+        visibleText: "Sign in",
+        notices: [{ code: "sensitive_field_visible", detail: "password" }],
+        truncated: false,
+      }));
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      const result = (await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "login" },
+        AGENT_CTX
+      )) as Record<string, unknown>;
+      expect(signInSpy).toHaveBeenCalledTimes(1);
+      expect(result.handoff_resolution).toBe("resolved");
+      expect(module.requestHandoff).toHaveBeenCalledWith(
+        SESSION_ID,
+        "login_required"
+      );
+    } finally {
+      signInSpy.mockRestore();
+    }
+  });
+
+  it("does not run automated sign-in when handoff reason is captcha", async () => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signInSpy = vi
+      .spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({ status: "signed_in" });
+    try {
+      const module = makeModule();
+      module.getStatus = vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      );
+      defaultModuleHolder.current = module;
+      const service = makeService({ module });
+      await service.requestHandoff(
+        { session_id: SESSION_ID, reason: "captcha" },
+        AGENT_CTX
+      );
+      expect(signInSpy).not.toHaveBeenCalled();
+      expect(module.requestHandoff).toHaveBeenCalledWith(
+        SESSION_ID,
+        "captcha_sensitive_flow"
+      );
+    } finally {
+      signInSpy.mockRestore();
+    }
   });
 });

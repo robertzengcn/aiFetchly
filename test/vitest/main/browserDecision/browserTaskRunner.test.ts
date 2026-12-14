@@ -3186,6 +3186,112 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     expect(result.status).toBe("partial");
     expect(result.reason).toBe("sign_in_handoff");
   });
+
+  it("tries automated signIn before awaitHandoff when execution stops on a credential_field", async () => {
+    const fillEntry: BrowserDecisionResultWireLike = {
+      status: "decided",
+      action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([fillEntry, doneEntry()], {
+      ...loginWallObservation,
+      elements: [
+        {
+          ref: "e1",
+          role: "textbox",
+          name: "Account input",
+          valueSummary: "",
+          disabled: false,
+        },
+      ],
+    });
+    let runCalls = 0;
+    deps.runActions = async (): Promise<RunnerExecutionResult> => {
+      runCalls += 1;
+      return {
+        effect: "known",
+        pageRevision: 1,
+        results: [],
+        stopCode: "handoff_required",
+        reasonCode: "credential_field",
+      };
+    };
+    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "signed_in" }));
+    const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
+    (deps as unknown as {
+      signIn: typeof signInMock;
+      awaitHandoff: typeof awaitHandoffMock;
+    }).signIn = signInMock;
+    (deps as unknown as {
+      awaitHandoff: typeof awaitHandoffMock;
+    }).awaitHandoff = awaitHandoffMock;
+
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_v02d",
+        conversationId: "conv-1",
+        goal: "check feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(runCalls).toBe(1);
+    expect(signInMock).toHaveBeenCalledTimes(1);
+    expect(awaitHandoffMock).not.toHaveBeenCalled();
+    expect(result.evidence).toContain("sign_in:signed_in");
+    expect(result.status).toBe("completed");
+  });
+
+  it("falls back to awaitHandoff(login_required) when automated signIn after credential_field fails", async () => {
+    const fillEntry: BrowserDecisionResultWireLike = {
+      status: "decided",
+      action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([fillEntry, doneEntry()], {
+      ...loginWallObservation,
+      elements: [
+        {
+          ref: "e1",
+          role: "textbox",
+          name: "Account input",
+          valueSummary: "",
+          disabled: false,
+        },
+      ],
+    });
+    deps.runActions = async (): Promise<RunnerExecutionResult> => ({
+      effect: "known",
+      pageRevision: 1,
+      results: [],
+      stopCode: "handoff_required",
+      reasonCode: "credential_field",
+    });
+    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "handoff_required" }));
+    const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
+    (deps as unknown as {
+      signIn: typeof signInMock;
+      awaitHandoff: typeof awaitHandoffMock;
+    }).signIn = signInMock;
+    (deps as unknown as {
+      awaitHandoff: typeof awaitHandoffMock;
+    }).awaitHandoff = awaitHandoffMock;
+
+    const runner = new BrowserTaskRunner(
+      {
+        sessionId: "mb_v02e",
+        conversationId: "conv-1",
+        goal: "check feed",
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      },
+      deps
+    );
+    const result = await runner.run();
+    expect(signInMock).toHaveBeenCalledTimes(1);
+    expect(awaitHandoffMock).toHaveBeenCalledWith("login_required", expect.any(String));
+    expect(result.status).toBe("completed");
+  });
 });
 
 // ---------------------------------------------------------------------------

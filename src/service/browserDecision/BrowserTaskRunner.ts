@@ -340,6 +340,8 @@ export interface RunnerExecutionResult {
   }>;
   /** Policy stop from the authorized seam (never bypassed, never retried). */
   readonly stopCode?: "approval_required" | "handoff_required";
+  /** Optional reason code accompanying a policy stop. */
+  readonly reasonCode?: string;
   /** T18: extracted values (EXTRACT) for completion criteria. */
   readonly extracted?: readonly unknown[];
 }
@@ -1536,7 +1538,9 @@ export class BrowserTaskRunner {
                 this.stepOutcomeOf(retryExecution)
               );
               return retryExecution;
-            }
+            },
+            0,
+            signal
           );
           if (processed.stop) {
             // R12/D-FR-25: EQUIVALENT-FAILURE PARITY — an untargeted
@@ -1824,7 +1828,9 @@ export class BrowserTaskRunner {
               this.stepOutcomeOf(retryExecution)
             );
             return retryExecution;
-          }
+          },
+          0,
+          signal
         );
         if (execution.effect === "unknown" && action.operation === "FILL") {
           // D-FR-21: an unknown effect on the field invalidates cached
@@ -2394,6 +2400,91 @@ export class BrowserTaskRunner {
     return { status: "ok", observation };
   }
 
+  private static isCredentialEntryReason(reasonCode: string | undefined): boolean {
+    return (
+      reasonCode === "credential_field" ||
+      reasonCode === "credential_url" ||
+      reasonCode === "password_field"
+    );
+  }
+
+  private async tryAutomatedSignInOnHandoff(
+    reasonCode: string | undefined,
+    evidence: string[],
+    signal: AbortSignal
+  ): Promise<{
+    stop: { status: "partial" | "failed"; reason: string } | null;
+    resumedFromHandoff?: boolean;
+  } | null> {
+    if (
+      !BrowserTaskRunner.isCredentialEntryReason(reasonCode) ||
+      !this.deps.signIn ||
+      this.signInAttempts >= 2
+    ) {
+      return null;
+    }
+    this.signInAttempts++;
+    evidence.push(`sign_in:attempt_${this.signInAttempts}`);
+    const signInResult = await this.deps.signIn({
+      sessionId: this.input.sessionId,
+      conversationId: this.input.rootConversationId ?? this.input.conversationId,
+      signal,
+      intent: signInIntentForGoal(this.input.goal),
+      controlTaskId: this.taskId,
+    });
+    if (
+      signInResult.status === "signed_in" ||
+      signInResult.status === "already_signed_in"
+    ) {
+      evidence.push(`sign_in:${signInResult.status}`);
+      return { stop: null, resumedFromHandoff: true };
+    }
+    if (signal.aborted || signInResult.reasonCode === "cancelled") {
+      return {
+        stop: {
+          status: "partial",
+          reason: "handoff_cancelled",
+        },
+      };
+    }
+    return null;
+  }
+
+  private async handleHandoffStop(
+    label: string,
+    reasonCode: string | undefined,
+    evidence: string[],
+    signal: AbortSignal
+  ): Promise<{
+    stop: { status: "partial" | "failed"; reason: string } | null;
+    resumedFromHandoff?: boolean;
+  }> {
+    const signInHandled = await this.tryAutomatedSignInOnHandoff(
+      reasonCode,
+      evidence,
+      signal
+    );
+    if (signInHandled !== null) {
+      return signInHandled;
+    }
+    // T14/C-FR-02: block INSIDE the job for the user's dialog action.
+    evidence.push(`${label}:handoff_awaited`);
+    const handoffReason = BrowserTaskRunner.isCredentialEntryReason(reasonCode)
+      ? "login_required"
+      : "challenge_unresolved";
+    const resolution = await this.deps.awaitHandoff!(handoffReason, this.taskId);
+    if (resolution === "resolved") {
+      // C-FR-02: after resolution the agent MUST observe before acting.
+      return { stop: null, resumedFromHandoff: true };
+    }
+    return {
+      stop: {
+        status: "partial",
+        reason: resolution === "expired" ? "handoff_expired" : "handoff_cancelled",
+      },
+    };
+  }
+
   /**
    * T07: ONE post-execution path for every operation - policy stops
    * (approval/handoff) are terminal and never retried, unknown effects
@@ -2407,29 +2498,15 @@ export class BrowserTaskRunner {
     evidence: string[],
     /** F06: re-dispatches the SAME pending step after an approval. */
     redispatch?: () => Promise<RunnerExecutionResult>,
-    approvalDepth = 0
+    approvalDepth = 0,
+    signal: AbortSignal = new AbortController().signal
   ): Promise<{
     stop: { status: "partial" | "failed"; reason: string } | null;
     resumedFromHandoff?: boolean;
   }> {
     const label = target ? `${operation}:${target.name}` : operation;
     if (execution.stopCode === "handoff_required" && this.deps.awaitHandoff) {
-      // T14/C-FR-02: block INSIDE the job for the user's dialog action.
-      evidence.push(`${label}:handoff_awaited`);
-      const resolution = await this.deps.awaitHandoff(
-        "challenge_unresolved",
-        this.taskId
-      );
-      if (resolution === "resolved") {
-        // C-FR-02: after resolution the agent MUST observe before acting.
-        return { stop: null, resumedFromHandoff: true };
-      }
-      return {
-        stop: {
-          status: "partial",
-          reason: resolution === "expired" ? "handoff_expired" : "handoff_cancelled",
-        },
-      };
+      return this.handleHandoffStop(label, execution.reasonCode, evidence, signal);
     }
     if (execution.stopCode === "approval_required" && this.deps.awaitApproval) {
       // F06/D-AC-05: the pending step is preserved IN-JOB — block for
@@ -2449,7 +2526,8 @@ export class BrowserTaskRunner {
           retryExecution,
           evidence,
           redispatch,
-          approvalDepth + 1
+          approvalDepth + 1,
+          signal
         );
       }
       if (resolution === "denied" || resolution === "expired") {
