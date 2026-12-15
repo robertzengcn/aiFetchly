@@ -2193,4 +2193,31 @@ describe("browser_stop_session user-control and challenge guards", () => {
     expect(module.stop).toHaveBeenCalledWith(SESSION_ID, "user_stop");
     expect(result.state).toBe("stopped");
   });
+
+  it("skips captcha handoff when visual screenshot check confirms no verification is on screen", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const verifyChallengeWithScreenshot = vi.fn(async () => ({
+      verdict: "not_present" as const,
+      detail: "normal page",
+    }));
+    const service = new ManagedBrowserAiToolService({
+      browserModule: module,
+      settings: makeSettings(),
+      classifier: new BrowserActionRiskClassifier(),
+      isAiEnabled: (): boolean => true,
+      verifyChallengeWithScreenshot,
+    });
+    const result = await service.requestHandoff(
+      { session_id: SESSION_ID, reason: "captcha" },
+      CTX
+    );
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(result.handoff_skipped).toBe(true);
+    expect(result.reason).toBe("no_verification_detected");
+  });
 });

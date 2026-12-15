@@ -26,6 +26,7 @@ export type ManagedBrowserCommandType =
   | "CAPTURE_SCREENSHOT"
   | "BEGIN_HANDOFF"
   | "RESUME_HANDOFF"
+  | "DISMISS_FALSE_CHALLENGE"
   | "VERIFY_MANUAL_LOGIN"
   | "CANCEL_REQUEST"
   | "FILL_LOGIN_FORM"
@@ -65,6 +66,51 @@ const CHALLENGE_STATES: ReadonlySet<ManagedBrowserSessionState> = new Set([
   "challenge_resolving",
 ]);
 
+function guardUserControlCommand(
+  state: ManagedBrowserSessionState,
+  command: "RUN_ACTIONS" | "FILL_LOGIN_FORM"
+): CommandGuardResult {
+  if (USER_CONTROL_STATES.has(state)) {
+    return { ok: false, errorCode: "user_has_control" };
+  }
+  if (CHALLENGE_STATES.has(state)) {
+    return { ok: false, errorCode: "challenge_in_progress" };
+  }
+  const allowed =
+    command === "RUN_ACTIONS"
+      ? ACTION_STATES.has(state)
+      : state === "ready" || state === "running" || state === "login_required";
+  return allowed ? { ok: true } : { ok: false, errorCode: "action_not_allowed" };
+}
+
+function isSimpleCommandAllowed(
+  state: ManagedBrowserSessionState,
+  command: ManagedBrowserCommandType
+): boolean {
+  switch (command) {
+    case "START_SESSION":
+      return state === "starting";
+    case "OBSERVE":
+      return OBSERVE_STATES.has(state);
+    case "CAPTURE_SCREENSHOT":
+      return OBSERVE_STATES.has(state) || CHALLENGE_STATES.has(state);
+    case "BEGIN_HANDOFF":
+      return ACTION_STATES.has(state) || OBSERVE_STATES.has(state);
+    case "RESUME_HANDOFF":
+      return state === "handoff" || state === "login_required";
+    case "DISMISS_FALSE_CHALLENGE":
+      return CHALLENGE_STATES.has(state) || state === "handoff";
+    case "VERIFY_MANUAL_LOGIN":
+      return (
+        state === "user_login_in_progress" ||
+        state === "handoff" ||
+        state === "login_required"
+      );
+    default:
+      return false;
+  }
+}
+
 /**
  * Guard a command against the current state (FR-RUNTIME-004 fail-closed).
  * START_SESSION is only valid pre-session (the worker starts in `starting`).
@@ -73,67 +119,15 @@ export function assertCommandAllowed(
   state: ManagedBrowserSessionState,
   command: ManagedBrowserCommandType
 ): CommandGuardResult {
-  switch (command) {
-    case "STOP_SESSION":
-    case "CANCEL_REQUEST":
-      return { ok: true };
-    case "START_SESSION":
-      return state === "starting"
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "OBSERVE":
-    case "CAPTURE_SCREENSHOT":
-      // Screenshots are additionally disabled at the executor level while a
-      // credential/OTP field is focused (design §18.1); state-level they
-      // follow observe rules.
-      return OBSERVE_STATES.has(state)
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "RUN_ACTIONS":
-      if (USER_CONTROL_STATES.has(state)) {
-        return { ok: false, errorCode: "user_has_control" };
-      }
-      if (CHALLENGE_STATES.has(state)) {
-        return { ok: false, errorCode: "challenge_in_progress" };
-      }
-      return ACTION_STATES.has(state)
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "FILL_LOGIN_FORM":
-      // R19/C-FR-05 + login_required: automated sign-in MUST be allowed
-      // when the adapter reported LOGIN_REQUIRED (that's the whole point).
-      // It is BLOCKED when the user is manually logging in
-      // (user_login_in_progress) or has taken control (handoff).
-      if (
-        state === "user_login_in_progress" || state === "handoff"
-      ) {
-        return { ok: false, errorCode: "user_has_control" };
-      }
-      if (CHALLENGE_STATES.has(state)) {
-        return { ok: false, errorCode: "challenge_in_progress" };
-      }
-      return state === "ready" || state === "running" || state === "login_required"
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "BEGIN_HANDOFF":
-      return ACTION_STATES.has(state) || OBSERVE_STATES.has(state)
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "RESUME_HANDOFF":
-      return state === "handoff" || state === "login_required"
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    case "VERIFY_MANUAL_LOGIN":
-      // The handoff dialog's "I've finished logging in" is this command.
-      // login_required is also accepted (automated sign-in may fail and
-      // the user can verify manually from that state).
-      return state === "user_login_in_progress" || state === "handoff"
-        || state === "login_required"
-        ? { ok: true }
-        : { ok: false, errorCode: "action_not_allowed" };
-    default:
-      return { ok: false, errorCode: "action_not_allowed" };
+  if (command === "STOP_SESSION" || command === "CANCEL_REQUEST") {
+    return { ok: true };
   }
+  if (command === "RUN_ACTIONS" || command === "FILL_LOGIN_FORM") {
+    return guardUserControlCommand(state, command);
+  }
+  return isSimpleCommandAllowed(state, command)
+    ? { ok: true }
+    : { ok: false, errorCode: "action_not_allowed" };
 }
 
 /** Live (non-terminal) states — may transition to stopping/failed. */
@@ -161,7 +155,10 @@ const EXPLICIT_EDGES_ENTRIES: ReadonlyArray<
   ["validating_fingerprint", new Set(["applying_session"])],
   ["applying_session", new Set(["verifying_login"])],
   ["verifying_login", new Set(["ready", "login_required", "handoff"])],
-  ["login_required", new Set(["user_login_in_progress"])],
+  [
+    "login_required",
+    new Set(["user_login_in_progress", "challenge_detected", "handoff", "ready"]),
+  ],
   [
     "user_login_in_progress",
     new Set(["verifying_manual_login", "user_login_in_progress"]),

@@ -1190,23 +1190,6 @@
       ]
     },
     {
-      "path": "src/childprocess/managed-browser/ManagedBrowserRuntime.ts",
-      "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 1,
-      "reason": "Re-pinned 2026-12-09: assertCommandAllowed moved when login_required was added to the observe states. Ceiling matches the current function and may only shrink.",
-      "owner": "maintainer",
-      "expiresOn": "2027-01-31",
-      "maxComplexity": 28,
-      "maxTotalComplexity": 28,
-      "functions": [
-        {
-          "line": 72,
-          "column": 17,
-          "maxComplexity": 28
-        }
-      ]
-    },
-    {
       "path": "src/childprocess/managed-browser/ResultSanitizer.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
@@ -1227,19 +1210,19 @@
       "path": "src/childprocess/managed-browser/WorkerSession.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 2,
-      "reason": "Re-pinned 2026-12-09: the single 2026-10-24 identity (line 211, ceiling 21) no longer matched. Both functions were already over threshold on HEAD; the handoff fix only moved their lines. Ceilings match the current functions.",
+      "reason": "Re-pinned 2026-12-15: visual-check dismissal shifted line identities and tightened complexity (worst 29, total 52).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 29,
-      "maxTotalComplexity": 54,
+      "maxTotalComplexity": 52,
       "functions": [
         {
-          "line": 248,
+          "line": 255,
           "column": 16,
-          "maxComplexity": 25
+          "maxComplexity": 23
         },
         {
-          "line": 516,
+          "line": 511,
           "column": 16,
           "maxComplexity": 29
         }
@@ -4218,44 +4201,44 @@
       "path": "src/modules/ManagedBrowserModule.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 7,
-      "reason": "Re-pinned 2026-12-14: adding idle-blocker deferral shifted line identities. Ceilings unchanged (worst 110, total 279).",
+      "reason": "Re-pinned 2026-12-15: visual verification check shifted line identities and tightened complexity (worst 101, total 270).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 110,
-      "maxTotalComplexity": 279,
+      "maxComplexity": 101,
+      "maxTotalComplexity": 270,
       "functions": [
         {
-          "line": 646,
+          "line": 672,
           "column": 16,
-          "maxComplexity": 110
+          "maxComplexity": 101
         },
         {
-          "line": 1863,
+          "line": 1867,
           "column": 16,
           "maxComplexity": 22
         },
         {
-          "line": 2041,
+          "line": 2045,
           "column": 11,
           "maxComplexity": 16
         },
         {
-          "line": 2299,
+          "line": 2291,
           "column": 17,
           "maxComplexity": 23
         },
         {
-          "line": 2522,
+          "line": 2514,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 2850,
+          "line": 2848,
           "column": 17,
           "maxComplexity": 69
         },
         {
-          "line": 3514,
+          "line": 3811,
           "column": 16,
           "maxComplexity": 23
         }
@@ -19629,16 +19612,16 @@
       "path": "src/childprocess/managed-browser/LoginFormFiller.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "The page function retains its original ceiling. The fill loop and its verification wait now meet the standard limit.",
+      "reason": "Re-pinned 2026-12-15: skipSiteVerificationCheck option shifted line 89->94 and tightened ceiling from 71->69.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 71,
-      "maxTotalComplexity": 71,
+      "maxComplexity": 69,
+      "maxTotalComplexity": 69,
       "functions": [
         {
-          "line": 89,
+          "line": 94,
           "column": 17,
-          "maxComplexity": 71
+          "maxComplexity": 69
         }
       ]
     },
@@ -19670,34 +19653,34 @@
       "path": "src/service/ManagedBrowserAiToolService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 5,
-      "reason": "Re-pinned 2026-12-14: adding stopSession user-control guard shifted line identities and tightened complexity ceilings (worst 70, total 169).",
+      "reason": "Re-pinned 2026-12-15: visual-check helper shifted line identities; ceilings unchanged (worst 70, total 169).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 70,
       "maxTotalComplexity": 169,
       "functions": [
         {
-          "line": 526,
+          "line": 541,
           "column": 16,
           "maxComplexity": 23
         },
         {
-          "line": 755,
+          "line": 770,
           "column": 17,
           "maxComplexity": 30
         },
         {
-          "line": 1211,
+          "line": 1226,
           "column": 16,
           "maxComplexity": 28
         },
         {
-          "line": 1523,
+          "line": 1546,
           "column": 16,
           "maxComplexity": 18
         },
         {
-          "line": 1617,
+          "line": 1640,
           "column": 16,
           "maxComplexity": 70
         }
@@ -19796,26 +19779,26 @@
       "path": "src/service/browserLogin/BrowserCredentialLoginService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-14: adding wait-registry helpers shifted line identities and tightened complexity ceiling (worst 53, total 111).",
+      "reason": "Re-pinned 2026-12-15: visual-check helper shifted line identities and tightened complexity ceiling (worst 51, total 109).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 53,
-      "maxTotalComplexity": 111,
+      "maxComplexity": 51,
+      "maxTotalComplexity": 109,
       "functions": [
         {
-          "line": 567,
+          "line": 588,
           "column": 16,
           "maxComplexity": 32
         },
         {
-          "line": 1103,
+          "line": 1124,
           "column": 17,
           "maxComplexity": 26
         },
         {
-          "line": 1401,
+          "line": 1467,
           "column": 17,
-          "maxComplexity": 53
+          "maxComplexity": 51
         }
       ]
     },

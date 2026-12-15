@@ -179,6 +179,134 @@ parentPort.on("message", (event: { data: unknown }) => {
   if (raw !== undefined && shutdownResponder.handle(raw)) return;
 });
 
+async function dispatchInboundMessage(
+  message: ManagedBrowserInboundMessage
+): Promise<void> {
+  switch (message.type) {
+    case "START_SESSION":
+      await session.startSession(message);
+      return;
+    case "OBSERVE":
+      await session.observe(message.requestId);
+      return;
+    case "RUN_ACTIONS":
+      await session.runActions(message.requestId, message.program);
+      return;
+    case "CAPTURE_SCREENSHOT":
+      await session.captureScreenshot(message.requestId);
+      return;
+    case "BEGIN_HANDOFF":
+      await session.beginHandoff(message.requestId, message.reason);
+      return;
+    case "RESUME_HANDOFF":
+      await session.resumeFromHandoff(message.requestId);
+      return;
+    case "DISMISS_FALSE_CHALLENGE":
+      await session.dismissFalseChallenge(
+        message.requestId,
+        message.challengeKind ?? null
+      );
+      return;
+    case "SET_COOKIES": {
+      const cookiesMsg = message as Extract<
+        ManagedBrowserInboundMessage,
+        { type: "SET_COOKIES" }
+      >;
+      await session.setCookies(cookiesMsg.requestId, cookiesMsg.cookies);
+      return;
+    }
+    case "VERIFY_MANUAL_LOGIN":
+      await session.verifyManualLogin(message.requestId);
+      return;
+    case "PAUSE_REQUEST":
+      session.pauseCurrent();
+      parentPort.postMessage(
+        JSON.stringify({
+          ...baseMessage(message.requestId),
+          type: "SESSION_STATE_CHANGED",
+          state: session.state,
+          reasonCode: "user_paused",
+        })
+      );
+      return;
+    case "FOCUS_WINDOW":
+      await dispatchFocusWindow(message.requestId);
+      return;
+    case "RETITLE_WINDOW": {
+      const retitled = await session.retitleWindow(message.prefix);
+      parentPort.postMessage(
+        JSON.stringify({
+          ...baseMessage(message.requestId),
+          type: "SESSION_STATE_CHANGED",
+          state: session.state,
+          reasonCode: retitled ? "window_retitled" : "window_headless",
+        })
+      );
+      return;
+    }
+    case "CANCEL_REQUEST":
+      session.cancelCurrent();
+      parentPort.postMessage(
+        JSON.stringify({
+          ...baseMessage(message.requestId),
+          type: "SESSION_STATE_CHANGED",
+          state: session.state,
+          reasonCode: "cancelled",
+        })
+      );
+      return;
+    case "FILL_LOGIN_FORM":
+      await session.fillLoginForm(message.requestId, {
+        mode: message.mode,
+        allowedDomainSuffixes: message.allowedDomainSuffixes,
+        recipe: message.recipe,
+        username: message.username,
+        password: message.password,
+        ...(message.email !== undefined ? { email: message.email } : {}),
+        ...(message.skipSiteVerificationCheck !== undefined
+          ? { skipSiteVerificationCheck: message.skipSiteVerificationCheck }
+          : {}),
+      });
+      return;
+    case "BIND_PLATFORM":
+      await session.bindPlatform(message.requestId, {
+        platform: message.platform,
+        captureCookies: message.captureCookies,
+      });
+      return;
+    case "PIN_OBSERVATION":
+      if (message.pinned) {
+        session.pinObservation(message.observationId);
+      } else {
+        session.unpinObservation(message.observationId);
+      }
+      parentPort.postMessage(
+        JSON.stringify({
+          ...baseMessage(message.requestId),
+          type: "SESSION_STATE_CHANGED",
+          state: session.state,
+          reasonCode: message.pinned
+            ? "observation_pinned"
+            : "observation_unpinned",
+        })
+      );
+      return;
+    case "EVALUATE_SCRIPT":
+      await session.evaluateScript(
+        message.requestId,
+        message.source,
+        message.timeoutMs
+      );
+      return;
+    case "STOP_SESSION":
+      await session.stop(message.requestId, message.reason);
+      await gracefulExit(message.reason);
+      return;
+    default:
+      log.warn("[ManagedBrowserWorker] unhandled message type");
+  }
+}
+
 parentPort.on("message", async (event: { data: unknown }) => {
   if (stopped) {
     return;
@@ -216,130 +344,7 @@ parentPort.on("message", async (event: { data: unknown }) => {
   }
 
   try {
-    switch (message.type) {
-      case "START_SESSION":
-        await session.startSession(message);
-        return;
-      case "OBSERVE":
-        await session.observe(message.requestId);
-        return;
-      case "RUN_ACTIONS":
-        await session.runActions(message.requestId, message.program);
-        return;
-      case "CAPTURE_SCREENSHOT":
-        await session.captureScreenshot(message.requestId);
-        return;
-      case "BEGIN_HANDOFF":
-        await session.beginHandoff(message.requestId, message.reason);
-        return;
-      case "RESUME_HANDOFF":
-        await session.resumeFromHandoff(message.requestId);
-        return;
-      case "SET_COOKIES": {
-        const cookiesMsg = message as Extract<
-          ManagedBrowserInboundMessage,
-          { type: "SET_COOKIES" }
-        >;
-        await session.setCookies(cookiesMsg.requestId, cookiesMsg.cookies);
-        return;
-      }
-      case "VERIFY_MANUAL_LOGIN":
-        await session.verifyManualLogin(message.requestId);
-        return;
-      case "PAUSE_REQUEST":
-        // T24/C-FR-05: same safe-point abort as cancel; executed results
-        // ride the ACTION_RESULT, and the module moves the session to
-        // user control afterwards.
-        session.pauseCurrent();
-        parentPort.postMessage(
-          JSON.stringify({
-            ...baseMessage(message.requestId),
-            type: "SESSION_STATE_CHANGED",
-            state: session.state,
-            reasonCode: "user_paused",
-          })
-        );
-        return;
-      case "FOCUS_WINDOW":
-        // R01/C-FR-10: EXPLICIT user-requested focus ("Open browser") —
-        // the sanctioned bringToFront path; launches never steal focus.
-        await dispatchFocusWindow(message.requestId);
-        return;
-      case "RETITLE_WINDOW": {
-        // C04/M-FR-13: the OS-window marker follows control — "ai" names
-        // the AI controller; "user" marks a takeover. Only document.title
-        // is touched; best-effort (a headless page replies anyway).
-        const retitled = await session.retitleWindow(message.prefix);
-        parentPort.postMessage(
-          JSON.stringify({
-            ...baseMessage(message.requestId),
-            type: "SESSION_STATE_CHANGED",
-            state: session.state,
-            reasonCode: retitled ? "window_retitled" : "window_headless",
-          })
-        );
-        return;
-      }
-      case "CANCEL_REQUEST":
-        session.cancelCurrent();
-        parentPort.postMessage(
-          JSON.stringify({
-            ...baseMessage(message.requestId),
-            type: "SESSION_STATE_CHANGED",
-            state: session.state,
-            reasonCode: "cancelled",
-          })
-        );
-        return;
-      case "FILL_LOGIN_FORM":
-        // PRD A-FR-08: the password lives only inside this call.
-        await session.fillLoginForm(message.requestId, {
-          mode: message.mode,
-          allowedDomainSuffixes: message.allowedDomainSuffixes,
-          recipe: message.recipe,
-          username: message.username,
-          password: message.password,
-          ...(message.email !== undefined ? { email: message.email } : {}),
-        });
-        return;
-      case "BIND_PLATFORM":
-        await session.bindPlatform(message.requestId, {
-          platform: message.platform,
-          captureCookies: message.captureCookies,
-        });
-        return;
-      case "PIN_OBSERVATION":
-        // PRD D-FR-15a: keep a pending observation's refs resolvable.
-        if (message.pinned) {
-          session.pinObservation(message.observationId);
-        } else {
-          session.unpinObservation(message.observationId);
-        }
-        parentPort.postMessage(
-          JSON.stringify({
-            ...baseMessage(message.requestId),
-            type: "SESSION_STATE_CHANGED",
-            state: session.state,
-            reasonCode: message.pinned
-              ? "observation_pinned"
-              : "observation_unpinned",
-          })
-        );
-        return;
-      case "EVALUATE_SCRIPT":
-        await session.evaluateScript(
-          message.requestId,
-          message.source,
-          message.timeoutMs
-        );
-        return;
-      case "STOP_SESSION":
-        await session.stop(message.requestId, message.reason);
-        await gracefulExit(message.reason);
-        return;
-      default:
-        log.warn("[ManagedBrowserWorker] unhandled message type");
-    }
+    await dispatchInboundMessage(message);
   } catch (error) {
     const message2 = error instanceof Error ? error.message : String(error);
     log.error(`[ManagedBrowserWorker] handler error: ${message2}`);

@@ -5,6 +5,11 @@ import {
   getDefaultBrowserAiAvailabilityService,
 } from "@/service/browserDecision/BrowserAiAvailabilityService";
 import {
+  getDefaultBrowserVerificationVisualCheckService,
+  type VisualVerificationCheckInput,
+  type VisualVerificationCheckResult,
+} from "@/service/BrowserVerificationVisualCheckService";
+import {
   computeApprovalFingerprint,
   digestSecretValue,
   type SemanticActionDescriptor,
@@ -174,6 +179,9 @@ export interface ManagedBrowserAiToolServiceDeps {
   readonly classifier?: BrowserActionRiskClassifier;
   readonly isAiEnabled?: () => boolean;
   readonly hasPendingUserInteraction?: (sessionId: string) => boolean;
+  readonly verifyChallengeWithScreenshot?: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
   readonly cacheModule?: {
     clearCache(input: {
       scope: "account";
@@ -349,6 +357,9 @@ export class ManagedBrowserAiToolService {
   >;
   private readonly aiEnabled: () => boolean;
   private readonly hasPendingUserInteraction: (sessionId: string) => boolean;
+  private readonly verifyChallengeWithScreenshot: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
   private static readonly activeRunnerSessionCounts = new Map<string, number>();
 
   private static markRunnerSession(sessionId: string): void {
@@ -394,6 +405,10 @@ export class ManagedBrowserAiToolService {
       (() => new BrowserAiAvailabilityService().isAvailable());
     this.hasPendingUserInteraction =
       deps.hasPendingUserInteraction ?? hasPendingBrowserUserCard;
+    this.verifyChallengeWithScreenshot =
+      deps.verifyChallengeWithScreenshot ??
+      ((input: VisualVerificationCheckInput): Promise<VisualVerificationCheckResult> =>
+        getDefaultBrowserVerificationVisualCheckService().check(input));
   }
 
   // -----------------------------------------------------------------------
@@ -1406,6 +1421,14 @@ export class ManagedBrowserAiToolService {
     );
     if (automatedSignIn !== null) {
       return automatedSignIn;
+    }
+    const skippedCaptcha = await this.skipUnverifiedCaptchaHandoff(
+      parsed.data.session_id,
+      handoffReason,
+      context?.signal
+    );
+    if (skippedCaptcha !== null) {
+      return skippedCaptcha;
     }
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
@@ -2713,6 +2736,34 @@ export class ManagedBrowserAiToolService {
    * A login takeover is for a real sign-in form or a challenge. A page the
    * user is already signed into must not open the "log in yourself" card.
    */
+  private async skipUnverifiedCaptchaHandoff(
+    sessionId: string,
+    handoffReason: string,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown> | null> {
+    if (handoffReason !== "captcha_sensitive_flow") {
+      return null;
+    }
+    const liveStatus = this.browserModule.getStatus(sessionId);
+    const visualCheck = await this.verifyChallengeWithScreenshot({
+      sessionId,
+      reason: handoffReason,
+      url: liveStatus?.currentOrigin ?? null,
+      signal,
+    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+    if (visualCheck.verdict !== "not_present") {
+      return null;
+    }
+    return {
+      ...(liveStatus ?? { sessionId }),
+      sessionId,
+      handoff_skipped: true,
+      reason: "no_verification_detected",
+      message:
+        "Screenshot check confirmed there is no verification or CAPTCHA visible on the page. Continue the task without requesting a verification handoff.",
+    };
+  }
+
   private async skipSignedInLoginHandoff(
     sessionId: string,
     handoffReason: string

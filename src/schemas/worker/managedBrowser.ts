@@ -564,6 +564,12 @@ const resumeHandoffMessageSchema = z.strictObject({
   type: z.literal("RESUME_HANDOFF"),
 });
 
+const dismissFalseChallengeMessageSchema = z.strictObject({
+  ...messageBase,
+  type: z.literal("DISMISS_FALSE_CHALLENGE"),
+  challengeKind: challengeKindSchema.nullable().optional(),
+});
+
 // C04/M-FR-13: retitle the OS window marker WITHOUT mutating page content
 // beyond the document.title label — "ai" names the AI controller, "user"
 // marks a takeover (the [AI] marker no longer sticks after takeover).
@@ -650,6 +656,8 @@ const fillLoginFormMessageSchema = z.strictObject({
   password: z.string().min(1).max(1024),
   /** R-REG-01: the card's companion email (never logged; wiped after use). */
   email: z.string().max(256).optional(),
+  /** Skip DOM site-verification block after visual screenshot confirmation found no challenge. */
+  skipSiteVerificationCheck: z.boolean().optional(),
 });
 
 const evaluateScriptMessageSchema = z.strictObject({
@@ -675,6 +683,7 @@ export const managedBrowserInboundSchema = lazySchema(() =>
     captureScreenshotMessageSchema,
     beginHandoffMessageSchema,
     resumeHandoffMessageSchema,
+    dismissFalseChallengeMessageSchema,
     retitleWindowMessageSchema,
     verifyManualLoginMessageSchema,
     cancelRequestMessageSchema,

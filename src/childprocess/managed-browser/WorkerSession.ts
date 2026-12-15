@@ -218,6 +218,12 @@ export class WorkerSession {
   private lastChallengeKey: string | null = null;
   private lastChallengeAtEpochMs = 0;
   /**
+   * False-positive challenge detections dismissed after visual screenshot check,
+   * keyed by `${kind}|${origin}${pathname}` -> expiry epoch ms (60s TTL).
+   */
+  private readonly dismissedChallenges = new Map<string, number>();
+  private startChallengePending = false;
+  /**
    * E13/D-FR-16: URL keys (origin+path+query+fragment) observed as link
    * hrefs since the last navigation — the worker-side navigation gate
    * authorizes a goto only against these, the current page, or the same
@@ -235,6 +241,7 @@ export class WorkerSession {
     this.launch = deps.launchBrowser;
     this.now = deps.now ?? Date.now;
     this.runtime = new ManagedBrowserRuntime("starting");
+    this.adapter = this.withChallengeSuppression(this.adapter);
   }
 
   public get state(): ManagedBrowserSessionState {
@@ -255,20 +262,7 @@ export class WorkerSession {
       return;
     }
     this.platformDefinition = payload.platform;
-    // R09/S-FR-05: generic adapter for non-YouTube registered sites;
-    // YouTube keeps its dedicated adapter, public browsing uses the
-    // public adapter, and anything else gets the generic sign-in adapter.
-    if (payload.platform.platformId === 0) {
-      this.adapter = new PublicBrowserAdapter();
-    } else if (payload.platform.platformId !== 2) {
-      this.adapter = new GenericSignInAdapter({
-        platformId: payload.platform.platformId,
-        key: payload.platform.platformName,
-        allowedOrigins: payload.platform.allowedDomainSuffixes,
-        loginUrl: payload.platform.loginUrl,
-        verificationUrl: payload.platform.verificationUrl,
-      });
-    }
+    this.adapter = this.createAdapterForPlatform(payload.platform);
     this.storagePolicy = payload.storagePolicy;
     this.executableVersion = payload.executable.version;
     try {
@@ -449,6 +443,7 @@ export class WorkerSession {
           return;
         }
         case "challenge": {
+          this.startChallengePending = true;
           this.runtime.transition("challenge_detected");
           const challengeId = `ch_${crypto.randomUUID().slice(0, 12)}`;
           this.send({
@@ -521,6 +516,7 @@ export class WorkerSession {
     if (!page) {
       return;
     }
+    this.startChallengePending = false;
     if (this.runtime.getState() === "ready") {
       this.runtime.transition("running");
     }
@@ -801,6 +797,7 @@ export class WorkerSession {
     this.runtime.transition("verifying_login");
     const assessment = await this.assess();
     if (assessment.state === "authenticated") {
+      this.startChallengePending = false;
       this.runtime.transition("ready");
       // P0-5: bump from the REGISTRY's own revision — runtime.pageRevision
       // never advances, so the old form reused revisions after handoffs.
@@ -820,6 +817,69 @@ export class WorkerSession {
         challenge: null,
       });
     }
+  }
+
+  /**
+   * Clear a heuristic challenge after visual screenshot confirmation found no
+   * verification widget on screen, suppressing repeat triggers on the same page
+   * for 60s and restoring ready (or re-running start auth assessment).
+   */
+  public async dismissFalseChallenge(
+    requestId: string,
+    challengeKind: string | null
+  ): Promise<void> {
+    const page = this.requirePage(requestId);
+    if (!page) {
+      return;
+    }
+    const guard = assertCommandAllowed(
+      this.runtime.getState(),
+      "DISMISS_FALSE_CHALLENGE"
+    );
+    if (!guard.ok) {
+      this.emitError(requestId, guard.errorCode, "cannot dismiss challenge in current state");
+      return;
+    }
+    this.recordDismissedChallenge(challengeKind ?? "*", page.url());
+    this.lastChallengeKey = null;
+    this.lastChallengeAtEpochMs = 0;
+
+    if (this.startChallengePending) {
+      this.startChallengePending = false;
+      this.runtime.transition("verifying_login");
+      const assessment = await this.assess();
+      if (assessment.state === "authenticated") {
+        await this.captureAndSendRefreshedCookies(requestId);
+        this.runtime.transition("ready");
+        this.registry.reset(this.registry.currentRevision + 1);
+        this.send({
+          ...this.base(requestId),
+          type: "SESSION_STATE_CHANGED",
+          state: "ready",
+          reasonCode: "false_challenge_cleared",
+        });
+        return;
+      }
+      this.runtime.transition("login_required");
+      this.send({
+        ...this.base(requestId),
+        type: "LOGIN_REQUIRED",
+        reasonCode:
+          assessment.state === "unauthenticated"
+            ? "unauthenticated"
+            : "verification_unknown",
+      });
+      return;
+    }
+
+    this.runtime.transition("ready");
+    this.registry.reset(this.registry.currentRevision + 1);
+    this.send({
+      ...this.base(requestId),
+      type: "SESSION_STATE_CHANGED",
+      state: "ready",
+      reasonCode: "false_challenge_cleared",
+    });
   }
 
   /**
@@ -844,6 +904,7 @@ export class WorkerSession {
     }
     const assessment = await this.assess();
     if (assessment.state === "authenticated") {
+      this.startChallengePending = false;
       await this.captureAndSendRefreshedCookies(requestId);
       this.runtime.transition("ready");
       // P0-5: bump from the REGISTRY's own revision — runtime.pageRevision
@@ -891,6 +952,7 @@ export class WorkerSession {
       username: string;
       password: string;
       email?: string;
+      skipSiteVerificationCheck?: boolean;
     }
   ): Promise<void> {
     const page = this.requirePage(requestId);
@@ -928,6 +990,9 @@ export class WorkerSession {
         password: input.password,
         // R-REG-01: the card's companion email (never logged).
         ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.skipSiteVerificationCheck === true
+          ? { skipSiteVerificationCheck: true }
+          : {}),
         // F10: every round re-checks the command matrix so a user
         // takeover mid-fill stops further credential rounds.
         shouldAbort: () =>
@@ -1040,13 +1105,15 @@ export class WorkerSession {
       payload.platform.platformId !== 0 &&
       payload.platform.platformId !== 2
     ) {
-      this.adapter = new GenericSignInAdapter({
-        platformId: payload.platform.platformId,
-        key: payload.platform.platformName,
-        allowedOrigins: payload.platform.allowedDomainSuffixes,
-        loginUrl: payload.platform.loginUrl,
-        verificationUrl: payload.platform.verificationUrl,
-      });
+      this.adapter = this.withChallengeSuppression(
+        new GenericSignInAdapter({
+          platformId: payload.platform.platformId,
+          key: payload.platform.platformName,
+          allowedOrigins: payload.platform.allowedDomainSuffixes,
+          loginUrl: payload.platform.loginUrl,
+          verificationUrl: payload.platform.verificationUrl,
+        })
+      );
     }
     this.send({
       ...this.base(requestId),
@@ -1498,6 +1565,80 @@ export class WorkerSession {
       return null;
     }
     return this.page;
+  }
+
+  private createAdapterForPlatform(
+    platform: StartSessionPayload["platform"]
+  ): PlatformBrowserAdapter {
+    if (platform.platformId === 0) {
+      return this.withChallengeSuppression(new PublicBrowserAdapter());
+    }
+    if (platform.platformId === 2) {
+      return this.withChallengeSuppression(new YouTubeBrowserAdapter());
+    }
+    return this.withChallengeSuppression(
+      new GenericSignInAdapter({
+        platformId: platform.platformId,
+        key: platform.platformName,
+        allowedOrigins: platform.allowedDomainSuffixes,
+        loginUrl: platform.loginUrl,
+        verificationUrl: platform.verificationUrl,
+      })
+    );
+  }
+
+  private withChallengeSuppression(
+    adapter: PlatformBrowserAdapter
+  ): PlatformBrowserAdapter {
+    const rawDetect = adapter.detectChallenge.bind(adapter);
+    adapter.detectChallenge = async (
+      page: Parameters<PlatformBrowserAdapter["detectChallenge"]>[0]
+    ): Promise<DetectedChallenge | null> => {
+      const detected = await rawDetect(page);
+      if (detected && this.isChallengeDismissed(detected.kind, page.url())) {
+        return null;
+      }
+      return detected;
+    };
+    return adapter;
+  }
+
+  private dismissedChallengeKey(kind: string, url: string): string {
+    try {
+      const parsed = new URL(url);
+      return `${kind}|${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return `${kind}|${url}`;
+    }
+  }
+
+  private recordDismissedChallenge(kind: string, url: string): void {
+    const expiresAt = this.now() + 60_000;
+    const key = this.dismissedChallengeKey(kind, url);
+    if (this.dismissedChallenges.size >= 32) {
+      const oldest = this.dismissedChallenges.keys().next().value;
+      if (oldest !== undefined) {
+        this.dismissedChallenges.delete(oldest);
+      }
+    }
+    this.dismissedChallenges.set(key, expiresAt);
+  }
+
+  private isChallengeDismissed(kind: string, url: string): boolean {
+    const now = this.now();
+    const specificKey = this.dismissedChallengeKey(kind, url);
+    const wildcardKey = this.dismissedChallengeKey("*", url);
+    const specificExpiry = this.dismissedChallenges.get(specificKey);
+    if (specificExpiry !== undefined) {
+      if (now < specificExpiry) return true;
+      this.dismissedChallenges.delete(specificKey);
+    }
+    const wildcardExpiry = this.dismissedChallenges.get(wildcardKey);
+    if (wildcardExpiry !== undefined) {
+      if (now < wildcardExpiry) return true;
+      this.dismissedChallenges.delete(wildcardKey);
+    }
+    return false;
   }
 
   private async assess(): Promise<AuthenticationAssessment> {

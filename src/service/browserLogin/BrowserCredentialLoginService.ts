@@ -18,6 +18,11 @@ import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
 import { SocialAccountModule } from "@/modules/socialAccountModule";
 import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
+import {
+  getDefaultBrowserVerificationVisualCheckService,
+  type VisualVerificationCheckInput,
+  type VisualVerificationCheckResult,
+} from "@/service/BrowserVerificationVisualCheckService";
 
 export interface BrowserSignInInput {
   readonly sessionId: string;
@@ -483,7 +488,23 @@ export function hasPendingBrowserUserCard(sessionId: string): boolean {
 
 registerIdleSessionBlocker(hasPendingBrowserUserCard);
 
+export interface BrowserCredentialLoginServiceDeps {
+  readonly verifyVisualChallenge?: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
+}
+
 export class BrowserCredentialLoginService {
+  private readonly verifyVisualChallenge: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
+
+  constructor(deps: BrowserCredentialLoginServiceDeps = {}) {
+    this.verifyVisualChallenge =
+      deps.verifyVisualChallenge ??
+      ((input: VisualVerificationCheckInput): Promise<VisualVerificationCheckResult> =>
+        getDefaultBrowserVerificationVisualCheckService().check(input));
+  }
   /**
    * A-FR-10/F12: one automated attempt per account (and per session for
    * one-time/new card credentials) at a time. Keys are reserved
@@ -1335,9 +1356,8 @@ export class BrowserCredentialLoginService {
    * A-FR-09/E18/R-CAPTCHA-01: the handoff dialog reason matches the
    * failure — a rejected password is NOT a generic login wall; 2FA is
    * NOT a CAPTCHA; an unsolved human-verification widget in the form
-   * needs the USER, and the dialog must say so (the old code surfaced
-   * the site's later rejection as "the saved password was rejected",
-   * which reads as if the typed credential were wrong).
+   * needs the USER, and non-CAPTCHA form safety issues fall back to
+   * login_required instead of falsely asking the user to solve a CAPTCHA.
    */
   private static handoffReasonForFill(result: {
     readonly outcome: string;
@@ -1355,7 +1375,7 @@ export class BrowserCredentialLoginService {
     if (result.reasonCode === "challenge_2fa" || result.reasonCode === "otp") {
       return "login_required";
     }
-    return "captcha_sensitive_flow";
+    return "login_required";
   }
 
   /**
@@ -1391,6 +1411,52 @@ export class BrowserCredentialLoginService {
       siteId: site.siteId,
       domains: choice.domains,
       token: request.token,
+    });
+  }
+
+  private async fillLoginWithVisualCheck(
+    input: BrowserSignInInput,
+    site: SiteMatch,
+    recipe: ReturnType<typeof safeParseRecipe>,
+    credential: {
+      readonly username: string;
+      readonly password: string;
+      readonly email?: string;
+    }
+  ): Promise<{
+    outcome: "success" | "wrong_credential" | "challenge" | "unknown";
+    reasonCode: string | null;
+    filledFieldStamps: string[];
+    recipe: { formAction: string | null; usernameField: string; passwordField: string } | null;
+  }> {
+    const browserModule = getDefaultManagedBrowserModule();
+    const basePayload = {
+      mode: fillModeOf(input.intent),
+      allowedDomainSuffixes: [...site.allowedDomainSuffixes],
+      recipe,
+      username: credential.username,
+      password: credential.password,
+      ...(credential.email && credential.email.trim().length > 0
+        ? { email: credential.email }
+        : {}),
+    };
+    const result = await browserModule.fillLoginForm(input.sessionId, basePayload);
+    if (result.reasonCode !== "captcha_in_form") {
+      return result;
+    }
+    const visualCheck = await this.verifyVisualChallenge({
+      sessionId: input.sessionId,
+      reason: "captcha_in_form",
+      challengeKind: "captcha_in_form",
+      url: browserModule.getStatus(input.sessionId)?.currentOrigin ?? null,
+      signal: input.signal,
+    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+    if (visualCheck.verdict !== "not_present") {
+      return result;
+    }
+    return browserModule.fillLoginForm(input.sessionId, {
+      ...basePayload,
+      skipSiteVerificationCheck: true,
     });
   }
 
@@ -1453,16 +1519,12 @@ export class BrowserCredentialLoginService {
       // A credential card is the user choosing automated fill. A session
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
       await this.resumeHandoffBeforeFill(input.sessionId);
-      const result = await browserModule.fillLoginForm(input.sessionId, {
-        mode: fillModeOf(input.intent),
-        allowedDomainSuffixes: [...site.allowedDomainSuffixes],
+      const result = await this.fillLoginWithVisualCheck(
+        input,
+        site,
         recipe,
-        username: credential.username,
-        password: credential.password,
-        ...(credential.email && credential.email.trim().length > 0
-          ? { email: credential.email }
-          : {}),
-      });
+        credential
+      );
       // R-VERIFY-01 (worker-side): the worker re-checks an unclassified
       // outcome with the site adapter before reporting — see
       // WorkerSession.fillLoginForm. A verified authentication arrives

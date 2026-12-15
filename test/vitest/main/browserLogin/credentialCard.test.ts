@@ -1049,4 +1049,94 @@ describe("password-field sign-in card", () => {
       });
     }
   });
+
+  it("retries login submission with skipSiteVerificationCheck when visual screenshot check sees no verification", async (): Promise<void> => {
+    fillLoginFormMock.mockReset();
+    fillLoginFormMock
+      .mockResolvedValueOnce({
+        outcome: "unknown",
+        reasonCode: "captcha_in_form",
+        filledFieldStamps: ["username", "password"],
+        recipe: null,
+      })
+      .mockResolvedValueOnce({
+        outcome: "success",
+        reasonCode: null,
+        filledFieldStamps: ["username", "password"],
+        recipe: null,
+      });
+    requestHandoffMock.mockClear();
+    const verifyVisualChallenge = vi.fn(async () => ({
+      verdict: "not_present" as const,
+      detail: "no visible captcha",
+    }));
+    const service = new BrowserCredentialLoginService({ verifyVisualChallenge });
+    const reg = getCredentialCardWaitRegistry();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-visual-skip",
+      intent: "login",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-visual-skip");
+    reg
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-visual-skip",
+      })!
+      .resolve({
+        username: "human@example.test",
+        email: "",
+        password: "sentinel-visual-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("signed_in");
+    expect(verifyVisualChallenge).toHaveBeenCalledTimes(1);
+    expect(fillLoginFormMock).toHaveBeenCalledTimes(2);
+    expect(fillLoginFormMock.mock.calls[1]![1]).toMatchObject({
+      skipSiteVerificationCheck: true,
+    });
+    expect(requestHandoffMock).not.toHaveBeenCalled();
+  });
+
+  it("maps non-captcha form safety handoffs to login_required instead of captcha_sensitive_flow", async (): Promise<void> => {
+    fillLoginFormMock.mockReset();
+    fillLoginFormMock.mockResolvedValueOnce({
+      outcome: "unknown",
+      reasonCode: "password_field_unsafe",
+      filledFieldStamps: [],
+      recipe: null,
+    });
+    requestHandoffMock.mockClear();
+    const service = new BrowserCredentialLoginService();
+    const reg = getCredentialCardWaitRegistry();
+    const pendingPromise = service.signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-safety-login",
+      intent: "login",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = reg.listForConversation("conv-safety-login");
+    reg
+      .consume({
+        requestId: pending[0]!.requestId,
+        conversationId: "conv-safety-login",
+      })!
+      .resolve({
+        username: "human@example.test",
+        email: "",
+        password: "sentinel-safety-password",
+        save: false,
+        cancelled: false,
+      });
+    const result = await pendingPromise;
+    expect(result.status).toBe("handoff_required");
+    expect(result.reasonCode).toBe("password_field_unsafe");
+    expect(requestHandoffMock).toHaveBeenCalledWith(
+      "mb_signin0001",
+      "login_required"
+    );
+  });
 });

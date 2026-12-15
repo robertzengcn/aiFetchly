@@ -444,6 +444,7 @@ function makeHarness(
     useDefaultCachePolicy?: boolean;
     startError?: Error;
     idleTimeoutMs?: number;
+    verifyChallengeWithScreenshot?: ManagedBrowserModuleDeps["verifyChallengeWithScreenshot"];
   } = {}
 ): Harness {
   const lease = new FakeLease();
@@ -483,6 +484,9 @@ function makeHarness(
   const module = new ManagedBrowserModule({
     ...(overrides.idleTimeoutMs !== undefined
       ? { idleTimeoutMs: overrides.idleTimeoutMs }
+      : {}),
+    ...(overrides.verifyChallengeWithScreenshot !== undefined
+      ? { verifyChallengeWithScreenshot: overrides.verifyChallengeWithScreenshot }
       : {}),
     settings: {
       getEffectiveSettings: async () => settings,
@@ -2596,5 +2600,99 @@ describe("ManagedBrowserModule idle session auto-close", () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe("Screenshot confirmation before captcha_sensitive_flow handoff", () => {
+  it("dismisses false-positive challenge and restores ready without opening handoff when screenshot shows no verification", async () => {
+    const verifyChallengeWithScreenshot = vi.fn(async () => ({
+      verdict: "not_present" as const,
+      detail: "normal page",
+    }));
+    let activeSessionId = "";
+    const h = makeHarness({
+      verifyChallengeWithScreenshot,
+      startScript: {
+        DISMISS_FALSE_CHALLENGE: () =>
+          stateChangedReply(activeSessionId, "ready", "false_challenge_cleared"),
+      },
+    });
+    const status = await h.module.start({ accountId: ACCOUNT_ID, purpose: "t" });
+    activeSessionId = status.sessionId;
+
+    h.clients[0].deps.onEvent({
+      ...replyBase(status.sessionId),
+      type: "CHALLENGE_DETECTED",
+      challengeId: "ch_false00001",
+      origin: "https://example.test",
+      kind: "captcha_image",
+      flowClassification: "login",
+      evidenceCodes: ["url_captcha_marker"],
+      providerInputAvailable: false,
+    } as unknown as OutboundEvent);
+    h.clients[0].deps.onEvent({
+      ...replyBase(status.sessionId),
+      type: "HANDOFF_REQUIRED",
+      reason: "captcha_sensitive_flow",
+      challenge: {
+        challengeId: "ch_false00001",
+        kind: "captcha_image",
+        evidenceCodes: ["url_captcha_marker"],
+      },
+    } as unknown as OutboundEvent);
+
+    await vi.waitFor(() => {
+      expect(h.module.getStatus(status.sessionId)?.state).toBe("ready");
+    });
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(noticeTypes(h.notices)).not.toContain("challenge_detected");
+    expect(h.module.getStatus(status.sessionId)?.handoffReason).toBeNull();
+    expect(
+      h.clients[0].sent.some((msg) => msg.type === "DISMISS_FALSE_CHALLENGE")
+    ).toBe(true);
+    expect(
+      h.statuses.some(
+        (s) => s.state === "handoff" && s.handoffReason === "captcha_sensitive_flow"
+      )
+    ).toBe(false);
+  });
+
+  it("opens captcha_sensitive_flow handoff and publishes challenge_detected notice when screenshot confirms verification", async () => {
+    const verifyChallengeWithScreenshot = vi.fn(async () => ({
+      verdict: "confirmed" as const,
+      detail: "Turnstile widget visible",
+    }));
+    const h = makeHarness({ verifyChallengeWithScreenshot });
+    const status = await h.module.start({ accountId: ACCOUNT_ID, purpose: "t" });
+
+    h.clients[0].deps.onEvent({
+      ...replyBase(status.sessionId),
+      type: "CHALLENGE_DETECTED",
+      challengeId: "ch_real000001",
+      origin: "https://example.test",
+      kind: "captcha_image",
+      flowClassification: "login",
+      evidenceCodes: ["captcha_text_present"],
+      providerInputAvailable: false,
+    } as unknown as OutboundEvent);
+    h.clients[0].deps.onEvent({
+      ...replyBase(status.sessionId),
+      type: "HANDOFF_REQUIRED",
+      reason: "captcha_sensitive_flow",
+      challenge: {
+        challengeId: "ch_real000001",
+        kind: "captcha_image",
+        evidenceCodes: ["captcha_text_present"],
+      },
+    } as unknown as OutboundEvent);
+
+    await vi.waitFor(() => {
+      expect(h.module.getStatus(status.sessionId)?.state).toBe("handoff");
+    });
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(noticeTypes(h.notices)).toContain("challenge_detected");
+    expect(h.module.getStatus(status.sessionId)?.handoffReason).toBe(
+      "captcha_sensitive_flow"
+    );
   });
 });
