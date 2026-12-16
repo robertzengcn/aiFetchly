@@ -80,6 +80,27 @@ export class WorkspaceModel extends BaseDb {
   }
 
   /**
+   * Sidebar project actions (PRD FR-04): the authoritative on-disk folder for
+   * a workspace key, resolved from the DB — never from a renderer-supplied
+   * path. Newest row wins (`createdAt` has second precision, so `id` breaks
+   * ties). A row's canonical root is preferred over its raw pick path; when
+   * no row carries one, the newest non-revoked row's pick path is used.
+   */
+  async findCanonicalPathByWorkspaceKey(
+    workspaceKey: string
+  ): Promise<string | null> {
+    const entities = await this.repository.find({
+      where: { workspaceKey },
+      order: { createdAt: "DESC", id: "DESC" },
+    });
+    if (entities.length === 0) return null;
+    const canonical = entities.find((e) => e.canonicalRootPath);
+    if (canonical?.canonicalRootPath) return canonical.canonicalRootPath;
+    const active = entities.find((e) => e.approvalState !== "revoked");
+    return active?.rootPath ?? entities[0].rootPath ?? null;
+  }
+
+  /**
    * Find a workspace by its database ID.
    */
   async findById(id: number): Promise<WorkspaceRecord | null> {

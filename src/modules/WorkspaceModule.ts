@@ -67,6 +67,18 @@ export class WorkspaceModule extends BaseModule {
     return record;
   }
 
+  /**
+   * Sidebar project actions (PRD FR-04): resolve a workspace key's
+   * authoritative folder path for the OS file manager. Null when no binding
+   * row carries the key.
+   */
+  async resolveCanonicalPathByWorkspaceKey(
+    workspaceKey: string
+  ): Promise<string | null> {
+    await this.ensureConnection();
+    return this.model().findCanonicalPathByWorkspaceKey(workspaceKey);
+  }
+
   async approveWorkspace(id: number): Promise<WorkspaceRecord | null> {
     await this.ensureConnection();
     const record = await this.model().setApprovalState(id, "approved");
