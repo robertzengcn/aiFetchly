@@ -3893,6 +3893,20 @@ export default {
       expand: "展开项目",
       workspace: "工作区",
       needsAttentionCount: "{count} 个会话需要关注",
+      // 侧边栏项目操作（project-folder-actions PRD FR-08）
+      pinned: "已固定",
+      collapsePinned: "收起已固定项目",
+      expandPinned: "展开已固定项目",
+      newChatInProject: "在 {project} 中新建聊天",
+      newChatInProjectUnavailable: "此项目在磁盘上没有文件夹，无法在其中新建聊天。",
+      projectActions: "{project} 的项目操作",
+      showInFileExplorer: "在文件资源管理器中显示",
+      pinProject: "固定项目",
+      unpinProject: "取消固定项目",
+      deleteProject: "删除项目",
+      openFolderNotFound: "在磁盘上找不到项目文件夹。",
+      openFolderFailed: "无法在文件资源管理器中打开项目文件夹。",
+      newChatInProjectFailed: "无法在此项目中新建聊天。",
     },
     status: {
       running: "运行中",
@@ -3928,6 +3942,16 @@ export default {
       export: "导出会话",
       duplicate: "复制会话",
       deleteConfirm: "删除该会话？所有消息和生成的产物都将被移除，且无法恢复。",
+    },
+    deleteProjectDialog: {
+      title: "删除项目",
+      description:
+        "从 AiFetchly 删除“{project}”及其 {count} 个聊天？此操作无法撤销。",
+      diskSafetyNotice: "磁盘上的本地文件和文件夹不会被删除。",
+      cancel: "取消",
+      confirm: "删除项目",
+      errorBusy: "此项目中有一个聊天正在运行。请先停止该聊天，再删除项目。",
+      errorFailed: "无法删除此项目。请重试。",
     },
     renameDialog: {
       title: "重命名聊天",

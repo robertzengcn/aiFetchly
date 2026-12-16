@@ -4027,6 +4027,24 @@ export default {
       expand: "プロジェクトを展開",
       workspace: "ワークスペース",
       needsAttentionCount: "{count} 件の会話に注意が必要です",
+      // サイドバーのプロジェクト操作 (project-folder-actions PRD FR-08)
+      pinned: "ピン留め",
+      collapsePinned: "ピン留めプロジェクトを折りたたむ",
+      expandPinned: "ピン留めプロジェクトを展開",
+      newChatInProject: "{project} で新しいチャット",
+      newChatInProjectUnavailable:
+        "このプロジェクトにはディスク上のフォルダがないため、新しいチャットを開始できません。",
+      projectActions: "{project} のプロジェクト操作",
+      showInFileExplorer: "ファイルマネージャーで表示",
+      pinProject: "プロジェクトをピン留め",
+      unpinProject: "ピン留めを解除",
+      deleteProject: "プロジェクトを削除",
+      openFolderNotFound:
+        "プロジェクトフォルダがディスク上で見つかりませんでした。",
+      openFolderFailed:
+        "ファイルマネージャーでプロジェクトフォルダを開けませんでした。",
+      newChatInProjectFailed:
+        "このプロジェクトで新しいチャットを開始できませんでした。",
     },
     status: {
       running: "実行中",
@@ -4063,6 +4081,19 @@ export default {
       duplicate: "会話を複製",
       deleteConfirm:
         "この会話を削除しますか？すべてのメッセージと生成済みアーティファクトが削除され、元に戻せません。",
+    },
+    deleteProjectDialog: {
+      title: "プロジェクトを削除",
+      description:
+        "AiFetchly から「{project}」とその {count} 件のチャットを削除しますか？この操作は元に戻せません。",
+      diskSafetyNotice:
+        "ディスク上のローカルファイルとフォルダは削除されません。",
+      cancel: "キャンセル",
+      confirm: "プロジェクトを削除",
+      errorBusy:
+        "このプロジェクトのチャットが実行中です。プロジェクトを削除する前に停止してください。",
+      errorFailed:
+        "このプロジェクトを削除できませんでした。もう一度お試しください。",
     },
     renameDialog: {
       title: "チャットの名前を変更",

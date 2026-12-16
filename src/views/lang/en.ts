@@ -4104,6 +4104,21 @@ export default {
       expand: "Expand projects",
       workspace: "Workspace",
       needsAttentionCount: "{count} conversations need attention",
+      // Sidebar project actions (project-folder-actions PRD FR-08)
+      pinned: "Pinned",
+      collapsePinned: "Collapse pinned projects",
+      expandPinned: "Expand pinned projects",
+      newChatInProject: "New chat in {project}",
+      newChatInProjectUnavailable:
+        "This project has no folder on disk, so a new chat can't be started in it.",
+      projectActions: "Project actions for {project}",
+      showInFileExplorer: "Show in File Explorer",
+      pinProject: "Pin Project",
+      unpinProject: "Unpin Project",
+      deleteProject: "Delete project",
+      openFolderNotFound: "Project folder could not be found on disk.",
+      openFolderFailed: "Could not open project folder in File Explorer.",
+      newChatInProjectFailed: "Could not start a new chat in this project.",
     },
     status: {
       running: "Running",
@@ -4140,6 +4155,18 @@ export default {
       duplicate: "Duplicate conversation",
       deleteConfirm:
         "Delete this conversation? All messages and generated artifacts will be removed. This cannot be undone.",
+    },
+    deleteProjectDialog: {
+      title: "Delete project",
+      description:
+        'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.',
+      diskSafetyNotice:
+        "Your local files and folders on disk will not be deleted.",
+      cancel: "Cancel",
+      confirm: "Delete project",
+      errorBusy:
+        "A conversation in this project is currently running. Stop it before deleting the project.",
+      errorFailed: "Could not delete this project. Please try again.",
     },
     renameDialog: {
       title: "Rename chat",

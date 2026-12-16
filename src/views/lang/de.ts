@@ -4114,6 +4114,24 @@ export default {
       expand: "Projekte ausklappen",
       workspace: "Arbeitsbereich",
       needsAttentionCount: "{count} Unterhaltungen erfordern Aufmerksamkeit",
+      // Projektaktionen in der Seitenleiste (project-folder-actions PRD FR-08)
+      pinned: "Angeheftet",
+      collapsePinned: "Angeheftete Projekte einklappen",
+      expandPinned: "Angeheftete Projekte ausklappen",
+      newChatInProject: "Neuer Chat in {project}",
+      newChatInProjectUnavailable:
+        "Dieses Projekt hat keinen Ordner auf dem Datenträger, daher kann kein neuer Chat darin gestartet werden.",
+      projectActions: "Projektaktionen für {project}",
+      showInFileExplorer: "Im Datei-Explorer anzeigen",
+      pinProject: "Projekt anheften",
+      unpinProject: "Projekt lösen",
+      deleteProject: "Projekt löschen",
+      openFolderNotFound:
+        "Der Projektordner wurde auf dem Datenträger nicht gefunden.",
+      openFolderFailed:
+        "Der Projektordner konnte nicht im Datei-Explorer geöffnet werden.",
+      newChatInProjectFailed:
+        "In diesem Projekt konnte kein neuer Chat gestartet werden.",
     },
     status: {
       running: "Läuft",
@@ -4150,6 +4168,19 @@ export default {
       deleteConfirm:
         "Diese Unterhaltung löschen? Alle Nachrichten und generierten Artefakte werden entfernt. Dies kann nicht rückgängig gemacht werden.",
       delete: "Chat löschen",
+    },
+    deleteProjectDialog: {
+      title: "Projekt löschen",
+      description:
+        '„{project}" und seine {count} Chat(s) aus AiFetchly löschen? Dies kann nicht rückgängig gemacht werden.',
+      diskSafetyNotice:
+        "Ihre lokalen Dateien und Ordner auf dem Datenträger werden nicht gelöscht.",
+      cancel: "Abbrechen",
+      confirm: "Projekt löschen",
+      errorBusy:
+        "Ein Chat in diesem Projekt läuft gerade. Stoppen Sie ihn, bevor Sie das Projekt löschen.",
+      errorFailed:
+        "Dieses Projekt konnte nicht gelöscht werden. Bitte erneut versuchen.",
     },
     renameDialog: {
       title: "Chat umbenennen",

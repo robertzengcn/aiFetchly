@@ -4117,6 +4117,22 @@ export default {
       expand: "Expandir proyectos",
       workspace: "Espacio de trabajo",
       needsAttentionCount: "{count} conversaciones requieren atención",
+      // Acciones de proyecto en la barra lateral (project-folder-actions PRD FR-08)
+      pinned: "Fijados",
+      collapsePinned: "Contraer proyectos fijados",
+      expandPinned: "Expandir proyectos fijados",
+      newChatInProject: "Nuevo chat en {project}",
+      newChatInProjectUnavailable:
+        "Este proyecto no tiene una carpeta en el disco, así que no se puede iniciar un chat nuevo en él.",
+      projectActions: "Acciones del proyecto {project}",
+      showInFileExplorer: "Mostrar en el explorador de archivos",
+      pinProject: "Fijar proyecto",
+      unpinProject: "Desfijar proyecto",
+      deleteProject: "Eliminar proyecto",
+      openFolderNotFound: "No se encontró la carpeta del proyecto en el disco.",
+      openFolderFailed:
+        "No se pudo abrir la carpeta del proyecto en el explorador de archivos.",
+      newChatInProjectFailed: "No se pudo iniciar un chat nuevo en este proyecto.",
     },
     status: {
       running: "En ejecución",
@@ -4153,6 +4169,18 @@ export default {
       deleteConfirm:
         "¿Eliminar esta conversación? Se quitarán todos los mensajes y artefactos generados. No se puede deshacer.",
       delete: "Eliminar chat",
+    },
+    deleteProjectDialog: {
+      title: "Eliminar proyecto",
+      description:
+        '¿Eliminar "{project}" y sus {count} chat(s) de AiFetchly? Esto no se puede deshacer.',
+      diskSafetyNotice:
+        "Los archivos y carpetas locales del disco no se eliminarán.",
+      cancel: "Cancelar",
+      confirm: "Eliminar proyecto",
+      errorBusy:
+        "Una conversación de este proyecto se está ejecutando. Deténla antes de eliminar el proyecto.",
+      errorFailed: "No se pudo eliminar este proyecto. Inténtalo de nuevo.",
     },
     renameDialog: {
       title: "Cambiar nombre del chat",

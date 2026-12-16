@@ -4098,6 +4098,24 @@ export default {
       expand: "Développer les projets",
       workspace: "Espace de travail",
       needsAttentionCount: "{count} conversations nécessitent votre attention",
+      // Actions de projet dans la barre latérale (project-folder-actions PRD FR-08)
+      pinned: "Épinglés",
+      collapsePinned: "Replier les projets épinglés",
+      expandPinned: "Déplier les projets épinglés",
+      newChatInProject: "Nouvelle discussion dans {project}",
+      newChatInProjectUnavailable:
+        "Ce projet n'a pas de dossier sur le disque ; impossible d'y démarrer une nouvelle discussion.",
+      projectActions: "Actions du projet {project}",
+      showInFileExplorer: "Afficher dans l'explorateur de fichiers",
+      pinProject: "Épingler le projet",
+      unpinProject: "Désépingler le projet",
+      deleteProject: "Supprimer le projet",
+      openFolderNotFound:
+        "Le dossier du projet est introuvable sur le disque.",
+      openFolderFailed:
+        "Impossible d'ouvrir le dossier du projet dans l'explorateur de fichiers.",
+      newChatInProjectFailed:
+        "Impossible de démarrer une nouvelle discussion dans ce projet.",
     },
     status: {
       running: "En cours",
@@ -4134,6 +4152,19 @@ export default {
       duplicate: "Dupliquer la conversation",
       deleteConfirm:
         "Supprimer cette conversation ? Tous les messages et artefacts générés seront supprimés. Action irréversible.",
+    },
+    deleteProjectDialog: {
+      title: "Supprimer le projet",
+      description:
+        "Supprimer « {project} » et ses {count} discussion(s) dans AiFetchly ? Cette action est irréversible.",
+      diskSafetyNotice:
+        "Vos fichiers et dossiers locaux sur le disque ne seront pas supprimés.",
+      cancel: "Annuler",
+      confirm: "Supprimer le projet",
+      errorBusy:
+        "Une discussion de ce projet est en cours. Arrêtez-la avant de supprimer le projet.",
+      errorFailed:
+        "Impossible de supprimer ce projet. Veuillez réessayer.",
     },
     renameDialog: {
       title: "Renommer la conversation",
