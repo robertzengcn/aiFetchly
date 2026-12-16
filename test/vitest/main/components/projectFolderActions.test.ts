@@ -1,0 +1,346 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+
+const openProjectFolderMock = vi.hoisted(() => vi.fn());
+const deleteProjectMock = vi.hoisted(() => vi.fn());
+const bootstrapWorkspaceMock = vi.hoisted(() => vi.fn());
+const setWorkspaceMock = vi.hoisted(() => vi.fn());
+const approveWorkspaceMock = vi.hoisted(() => vi.fn());
+const loadSelectionMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/views/api/aiChatWorkspace", () => ({
+  openProjectFolder: openProjectFolderMock,
+  deleteProject: deleteProjectMock,
+  bootstrapWorkspace: bootstrapWorkspaceMock,
+  createWorkspaceConversationId: vi.fn(() => "v2-new"),
+  subscribeSummaryEvents: vi.fn().mockReturnValue(() => undefined),
+  subscribeTitleEvents: vi.fn().mockReturnValue(() => undefined),
+}));
+
+vi.mock("@/views/api/workspace", () => ({
+  setWorkspace: setWorkspaceMock,
+  approveWorkspace: approveWorkspaceMock,
+}));
+
+vi.mock("@/views/store/selectedConversation", () => ({
+  useSelectedConversationStore: (): { loadSelection: typeof loadSelectionMock } => ({
+    loadSelection: loadSelectionMock,
+  }),
+}));
+
+vi.mock("@/views/store/chatModels", () => ({
+  useChatModelsStore: (): { requestRefresh: () => void } => ({
+    requestRefresh: (): void => undefined,
+  }),
+}));
+
+import {
+  useProjectFolderActions,
+  type ProjectFolderActions,
+  type ProjectFolderActionsHost,
+} from "@/views/composables/projectFolderActions";
+import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
+import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
+import type {
+  WorkspaceConversationSummary,
+  WorkspaceGroupSummary,
+} from "@/entityTypes/aiChatWorkspaceTypes";
+
+type Mock = ReturnType<typeof vi.fn>;
+
+function conversation(
+  conversationId: string,
+  workspaceKey: string
+): WorkspaceConversationSummary {
+  return {
+    conversationId,
+    workspaceKey,
+    title: `Chat ${conversationId}`,
+    titleRevision: 0,
+    preview: "",
+    lastActivityAt: "2026-12-09T00:00:00.000Z",
+    unread: false,
+    attention: "none",
+    runtimeStatus: "idle",
+    activeRunId: null,
+  };
+}
+
+function projectGroup(
+  workspaceKey: string,
+  conversationIds: readonly string[],
+  rootPath: string | null = "/tmp/project"
+): WorkspaceGroupSummary {
+  return {
+    workspaceKey,
+    displayName: "",
+    canonicalRootPath: rootPath,
+    approvalState: "approved",
+    conversations: conversationIds.map((id) => conversation(id, workspaceKey)),
+  };
+}
+
+function bindingRecord(): WorkspaceRecord {
+  return {
+    id: 7,
+    conversationId: "v2-new",
+    rootPath: "/tmp/project",
+    label: null,
+    approvalState: "approved",
+    workspaceKey: "ws_a",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    approvedAt: null,
+    revokedAt: null,
+  };
+}
+
+interface Harness {
+  readonly actions: ProjectFolderActions;
+  readonly store: ReturnType<typeof useChatWorkspaceStore>;
+  readonly notices: string[];
+  readonly ensureChatRoute: Mock;
+}
+
+function setup(): Harness {
+  const notices: string[] = [];
+  const ensureChatRoute = vi.fn().mockResolvedValue(undefined);
+  const host: ProjectFolderActionsHost = {
+    ensureChatRoute: (): Promise<void> => ensureChatRoute(),
+    showNotice: (text: string): void => {
+      notices.push(text);
+    },
+    // Key-as-text: assertions name the i18n key the layout will translate.
+    t: (key: string): string => key,
+  };
+  const actions = useProjectFolderActions(host);
+  return { actions, store: useChatWorkspaceStore(), notices, ensureChatRoute };
+}
+
+beforeEach(() => {
+  window.localStorage?.clear();
+  setActivePinia(createPinia());
+  openProjectFolderMock.mockReset();
+  deleteProjectMock.mockReset();
+  bootstrapWorkspaceMock.mockReset();
+  bootstrapWorkspaceMock.mockResolvedValue({
+    workspaces: [],
+    unassigned: [],
+    selectedConversationId: null,
+  });
+  setWorkspaceMock.mockReset();
+  setWorkspaceMock.mockResolvedValue(bindingRecord());
+  approveWorkspaceMock.mockReset();
+  approveWorkspaceMock.mockResolvedValue(bindingRecord());
+  loadSelectionMock.mockReset();
+  loadSelectionMock.mockResolvedValue(undefined);
+});
+
+describe("useProjectFolderActions — new chat in project (FR-02)", () => {
+  it("routes to chat, binds the canonical path, approves, and tracks the in-flight key", async () => {
+    const { actions, store, ensureChatRoute } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+
+    const pending = actions.onNewChatInProject("ws_a");
+    expect(actions.creatingChatWorkspaceKey.value).toBe("ws_a");
+    await pending;
+
+    expect(ensureChatRoute).toHaveBeenCalledTimes(1);
+    expect(setWorkspaceMock).toHaveBeenCalledWith({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project",
+      label: null,
+    });
+    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
+    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(
+      store.workspaces.find((g) => g.workspaceKey === "ws_a")?.conversations.map(
+        (c) => c.conversationId
+      )
+    ).toEqual(["v2-new", "v2-a1"]);
+  });
+
+  it("ignores a repeated click on the same folder while in flight (FR-02.4)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", [])];
+    let release: (record: WorkspaceRecord) => void = () => undefined;
+    setWorkspaceMock.mockImplementation(
+      () =>
+        new Promise<WorkspaceRecord>((resolve) => {
+          release = resolve;
+        })
+    );
+
+    const first = actions.onNewChatInProject("ws_a");
+    await actions.onNewChatInProject("ws_a"); // dropped — same key in flight
+    expect(setWorkspaceMock).toHaveBeenCalledTimes(1);
+
+    release(bindingRecord());
+    await first;
+    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+  });
+
+  it("shows the unavailable notice and routes nowhere for a folder without a path", async () => {
+    const { actions, store, notices, ensureChatRoute } = setup();
+    store.workspaces = [projectGroup("ws_a", [], null)];
+    await actions.onNewChatInProject("ws_a");
+    expect(ensureChatRoute).not.toHaveBeenCalled();
+    expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectUnavailable"]);
+    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+  });
+
+  it("shows the failure notice and clears the in-flight key when binding fails (FR-02.3)", async () => {
+    const { actions, store, notices } = setup();
+    store.workspaces = [projectGroup("ws_a", [])];
+    setWorkspaceMock.mockResolvedValue(null);
+    await actions.onNewChatInProject("ws_a");
+    expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectFailed"]);
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+  });
+});
+
+describe("useProjectFolderActions — show in file explorer (FR-04.5)", () => {
+  it("shows nothing on success", async () => {
+    const { actions, notices } = setup();
+    openProjectFolderMock.mockResolvedValue({ opened: true, workspaceKey: "ws_a" });
+    await actions.onOpenProjectFolder("ws_a");
+    expect(openProjectFolderMock).toHaveBeenCalledWith("ws_a");
+    expect(notices).toEqual([]);
+  });
+
+  it.each([
+    ["project_folder_not_found", "workspaceChat.sidebar.openFolderNotFound"],
+    ["project_folder_unavailable", "workspaceChat.sidebar.openFolderNotFound"],
+    ["project_folder_not_directory", "workspaceChat.sidebar.openFolderNotFound"],
+    ["project_folder_invalid_path", "workspaceChat.sidebar.openFolderNotFound"],
+    ["project_folder_open_failed", "workspaceChat.sidebar.openFolderFailed"],
+    [
+      "Error invoking remote method 'ai-chat-workspace:open-project-folder': Error: x",
+      "workspaceChat.sidebar.openFolderFailed",
+    ],
+  ])("maps %s to %s", async (message, notice) => {
+    const { actions, notices } = setup();
+    openProjectFolderMock.mockRejectedValue(new Error(message));
+    await actions.onOpenProjectFolder("ws_a");
+    expect(notices).toEqual([notice]);
+  });
+});
+
+describe("useProjectFolderActions — delete project (FR-06)", () => {
+  it("captures the target: name derived from the folder path, full chat count", () => {
+    const { actions, store } = setup();
+    store.workspaces = [
+      projectGroup("ws_a", ["v2-a1", "v2-a2"], "/home/me/aiFetchly"),
+    ];
+    actions.onRequestDeleteProject("ws_a", null);
+    expect(actions.deleteTarget.value).toEqual({
+      workspaceKey: "ws_a",
+      displayName: "aiFetchly",
+      conversationCount: 2,
+    });
+    expect(actions.deleteProjectError.value).toBeNull();
+  });
+
+  it("ignores an unknown folder key", () => {
+    const { actions } = setup();
+    actions.onRequestDeleteProject("ws_missing", null);
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+
+  it("confirm deletes, clears prefs and the active selection, refreshes, closes (FR-06.5)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    store.pinWorkspace("ws_a");
+    store.collapseWorkspace("ws_a");
+    store.setSelected("v2-a1");
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: ["v2-a1"],
+      deletedCount: 1,
+    });
+    actions.onRequestDeleteProject("ws_a", null);
+
+    await actions.onConfirmDeleteProject();
+
+    expect(deleteProjectMock).toHaveBeenCalledWith("ws_a");
+    expect(store.pinnedWorkspaceKeys).toEqual([]);
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
+    expect(loadSelectionMock).toHaveBeenCalledWith(null);
+    expect(bootstrapWorkspaceMock).toHaveBeenCalledTimes(1);
+    expect(actions.deleteTarget.value).toBeNull();
+    expect(actions.deleteProjectError.value).toBeNull();
+    expect(actions.deleteProjectLoading.value).toBe(false);
+  });
+
+  it("keeps the selection when the active chat belongs to another project", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    store.setSelected("v2-other");
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: ["v2-a1"],
+      deletedCount: 1,
+    });
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open with the busy error and untouched prefs on an atomic denial (FR-06.6, AC-10)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    store.pinWorkspace("ws_a");
+    deleteProjectMock.mockRejectedValue(
+      new Error("project_delete_busy: durable run active")
+    );
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+    expect(actions.deleteProjectError.value).toBe("busy");
+    expect(actions.deleteTarget.value?.workspaceKey).toBe("ws_a");
+    expect(store.pinnedWorkspaceKeys).toEqual(["ws_a"]);
+    expect(bootstrapWorkspaceMock).not.toHaveBeenCalled();
+    expect(actions.deleteProjectLoading.value).toBe(false);
+  });
+
+  it("reports any other failure as failed", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", [])];
+    deleteProjectMock.mockRejectedValue(new Error("disk I/O error"));
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+    expect(actions.deleteProjectError.value).toBe("failed");
+  });
+
+  it("cancel closes without deleting and is ignored while deleting", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", [])];
+    actions.onRequestDeleteProject("ws_a", null);
+    actions.onCancelDeleteProject();
+    expect(actions.deleteTarget.value).toBeNull();
+    expect(deleteProjectMock).not.toHaveBeenCalled();
+
+    let release: () => void = () => undefined;
+    deleteProjectMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = (): void =>
+            resolve({
+              deleted: true,
+              workspaceKey: "ws_a",
+              deletedConversationIds: [],
+              deletedCount: 0,
+            });
+        })
+    );
+    actions.onRequestDeleteProject("ws_a", null);
+    const inFlight = actions.onConfirmDeleteProject();
+    actions.onCancelDeleteProject();
+    expect(actions.deleteTarget.value?.workspaceKey).toBe("ws_a");
+    release();
+    await inFlight;
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+});
