@@ -11666,31 +11666,6 @@
       "expiresOn": "2027-01-31"
     },
     {
-      "path": "src/views/components/aiChatWorkspace/AiChatWorkspaceSidebar.vue",
-      "ruleId": "@typescript-eslint/explicit-function-return-type",
-      "maxCount": 1,
-      "reason": "Reviewed migration (F14): explicit return types became a blocking rule on 2026-10-24; 1 pre-existing violation(s) on this file are pinned — annotate new or moved functions; the count may only shrink; re-pinned at the 2026-10-26 dev merge",
-      "owner": "maintainer",
-      "expiresOn": "2027-01-31"
-    },
-    {
-      "path": "src/views/components/aiChatWorkspace/AiChatWorkspaceSidebar.vue",
-      "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 28, total 28) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
-      "owner": "maintainer",
-      "expiresOn": "2027-01-31",
-      "maxComplexity": 28,
-      "maxTotalComplexity": 28,
-      "functions": [
-        {
-          "line": 467,
-          "column": 10,
-          "maxComplexity": 28
-        }
-      ]
-    },
-    {
       "path": "src/views/components/aiChatWorkspace/AiChatWorkspaceTranscript.vue",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,

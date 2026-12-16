@@ -1,0 +1,379 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { createI18n } from "vue-i18n";
+
+const { push, route } = vi.hoisted(() => ({
+  push: vi.fn(),
+  route: { path: "/aiworkspace", name: "AI_Chat_Workspace" },
+}));
+
+vi.mock("vue-router", () => ({
+  useRouter: (): { push: typeof push } => ({ push }),
+  useRoute: (): { path: string; name: string } => route,
+}));
+
+vi.mock("@/views/api/aiChatWorkspace", () => ({
+  bootstrapWorkspace: vi.fn().mockResolvedValue({
+    workspaces: [],
+    unassigned: [],
+    selectedConversationId: null,
+  }),
+  subscribeSummaryEvents: vi.fn().mockReturnValue(() => undefined),
+  subscribeTitleEvents: vi.fn().mockReturnValue(() => undefined),
+}));
+
+import AiChatWorkspaceSidebar from "@/views/components/aiChatWorkspace/AiChatWorkspaceSidebar.vue";
+import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
+import type { VisibleWorkspaceGroup } from "@/views/store/chatWorkspace";
+import type { WorkspaceConversationSummary } from "@/entityTypes/aiChatWorkspaceTypes";
+
+const i18n = createI18n({
+  legacy: false,
+  locale: "en",
+  messages: {
+    en: {
+      workspaceChat: {
+        newChat: "New chat",
+        renameDialog: {
+          renameAction: "Rename chat",
+          menuButtonLabel: "Conversation actions",
+        },
+        status: { completedUnread: "Completed, unread" },
+        automations: "Automations",
+        insights: "Insights",
+        knowledgeLibrary: "Knowledge Library",
+        plugins: "Plugins",
+        search: { placeholder: "Search conversations" },
+        sidebar: {
+          region: "Chat workspaces",
+          loadError: "Failed to load workspaces",
+          empty: "No conversations yet",
+          unassigned: "Other chats",
+          projects: "Project",
+          refresh: "Refresh projects",
+          collapse: "Collapse projects",
+          expand: "Expand projects",
+          workspace: "Workspace",
+          needsAttentionCount: "{count} conversations need attention",
+          pinned: "Pinned",
+          collapsePinned: "Collapse pinned projects",
+          expandPinned: "Expand pinned projects",
+          newChatInProject: "New chat in {project}",
+          newChatInProjectUnavailable: "This project has no folder on disk.",
+          projectActions: "Project actions for {project}",
+          showInFileExplorer: "Show in File Explorer",
+          pinProject: "Pin Project",
+          unpinProject: "Unpin Project",
+          deleteProject: "Delete project",
+        },
+      },
+    },
+  },
+});
+
+function summary(
+  conversationId: string,
+  workspaceKey: string | null
+): WorkspaceConversationSummary {
+  return {
+    conversationId,
+    workspaceKey,
+    title: `Chat ${conversationId}`,
+    titleRevision: 0,
+    preview: "Preview",
+    runtimeStatus: "idle",
+    attention: "none",
+    unread: false,
+    lastActivityAt: "2026-12-09T00:00:00.000Z",
+    activeRunId: null,
+  };
+}
+
+function projectGroup(
+  workspaceKey: string,
+  title: string,
+  conversationIds: readonly string[]
+): VisibleWorkspaceGroup {
+  return {
+    workspaceKey,
+    displayName: title,
+    canonicalRootPath: `/tmp/${workspaceKey}`,
+    approvalState: "approved",
+    conversations: conversationIds.map((id) => summary(id, workspaceKey)),
+    totalCount: conversationIds.length,
+    collapsed: false,
+  };
+}
+
+/**
+ * `attachToBody` is required for focus-based (keyboard) tests: VTU mounts
+ * detached from the document by default, so `element.focus()` would never
+ * move `document.activeElement`.
+ */
+function mountSidebar(
+  props: Record<string, unknown> = {},
+  attachToBody = false
+): ReturnType<typeof mount> {
+  return mount(AiChatWorkspaceSidebar, {
+    props,
+    attachTo: attachToBody ? document.body : undefined,
+    global: {
+      plugins: [i18n],
+      stubs: {
+        AccountMenu: { template: '<div data-testid="account-menu-stub" />' },
+        "v-menu": {
+          template:
+            '<div class="menu-stub"><slot name="activator" :props="{ }" /><slot /></div>',
+        },
+        "v-list": { template: '<div role="menu"><slot /></div>' },
+        "v-list-item": {
+          template:
+            '<div role="menuitem" @click="$emit(\'click\')"><slot />{{ title }}</div>',
+          props: ["title", "prependIcon", "disabled"],
+          emits: ["click"],
+        },
+        "v-divider": { template: "<hr />" },
+        "v-icon": { template: "<i />" },
+      },
+    },
+  });
+}
+
+/** Two projects (Alpha: pa1, Beta: pb1) + one unassigned chat, Other chats expanded. */
+async function mountSeeded(attachToBody = false): Promise<ReturnType<typeof mount>> {
+  const store = useChatWorkspaceStore();
+  store.workspaces = [
+    projectGroup("ws_a", "Alpha", ["pa1"]),
+    projectGroup("ws_b", "Beta", ["pb1"]),
+  ];
+  store.unassigned = [summary("u1", null)];
+  const wrapper = mountSidebar({}, attachToBody);
+  await wrapper.get('[data-nav-row="unassigned"]').trigger("click");
+  await flushPromises();
+  return wrapper;
+}
+
+interface RowLike {
+  attributes(name: string): string | undefined;
+}
+
+/** VTU types `.element` loosely; focus-based assertions need the HTMLElement. */
+function html(row: { readonly element: unknown }): HTMLElement {
+  return row.element as HTMLElement;
+}
+
+/** Stable row label: folder key, else the row test id, else the unassigned header. */
+function rowLabel(row: RowLike): string {
+  return (
+    row.attributes("data-workspace-key") ??
+    row.attributes("data-testid") ??
+    "unassigned"
+  );
+}
+
+beforeEach(() => {
+  push.mockClear();
+  route.path = "/aiworkspace";
+  route.name = "AI_Chat_Workspace";
+  window.localStorage?.clear();
+  setActivePinia(createPinia());
+});
+
+afterEach(() => {
+  // Attached mounts live in document.body — drop them between tests.
+  document.body.innerHTML = "";
+});
+
+describe("AiChatWorkspaceSidebar — Pinned section (FR-05, AC-06/AC-07)", () => {
+  it("renders a pinned folder exactly once, in Pinned directly above Project", async () => {
+    const wrapper = await mountSeeded();
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(
+      false
+    );
+
+    useChatWorkspaceStore().pinWorkspace("ws_b");
+    await flushPromises();
+
+    const pinned = wrapper.get('[data-testid="workspace-pinned-section"]');
+    expect(
+      wrapper.get('[data-testid="workspace-pinned-header"]').text()
+    ).toContain("Pinned");
+    // Exactly once, inside Pinned — never duplicated under Project.
+    expect(wrapper.findAll('[data-testid="workspace-group-ws_b"]')).toHaveLength(1);
+    expect(pinned.find('[data-testid="workspace-group-ws_b"]').exists()).toBe(true);
+    expect(pinned.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(true);
+    // DOM order: the Pinned header precedes the Project header.
+    const pinnedHeader = wrapper.get('[data-testid="workspace-pinned-header"]').element;
+    const projectHeader = wrapper.get('[data-testid="workspace-tree-header"]').element;
+    expect(
+      pinnedHeader.compareDocumentPosition(projectHeader) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      wrapper.get('[data-testid="workspace-pinned-collapse"]').attributes(
+        "aria-expanded"
+      )
+    ).toBe("true");
+  });
+
+  it("hides the Pinned section when the last pinned folder is unpinned (AC-07)", async () => {
+    const wrapper = await mountSeeded();
+    const store = useChatWorkspaceStore();
+    store.pinWorkspace("ws_a");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(true);
+
+    store.unpinWorkspace("ws_a");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(
+      false
+    );
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(true);
+  });
+
+  it("the menu's Pin Project item pins through the store and flips to Unpin Project", async () => {
+    const wrapper = await mountSeeded();
+    expect(wrapper.get('[data-testid="workspace-group-pin-ws_a"]').text()).toBe(
+      "Pin Project"
+    );
+    await wrapper.get('[data-testid="workspace-group-pin-ws_a"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="workspace-group-pin-ws_a"]').text()).toBe(
+      "Unpin Project"
+    );
+
+    await wrapper.get('[data-testid="workspace-group-pin-ws_a"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(
+      false
+    );
+  });
+
+  it("collapses Pinned independently, and the Project fold leaves pinned folders visible (FR-05.3)", async () => {
+    const wrapper = await mountSeeded();
+    useChatWorkspaceStore().pinWorkspace("ws_a");
+    await flushPromises();
+
+    await wrapper.get('[data-testid="workspace-pinned-collapse"]').trigger("click");
+    await flushPromises();
+    expect(
+      wrapper.get('[data-testid="workspace-pinned-collapse"]').attributes("aria-expanded")
+    ).toBe("false");
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="workspace-group-ws_b"]').exists()).toBe(true);
+
+    // Re-open Pinned, then fold the Project tree: only Project folds.
+    await wrapper.get('[data-testid="workspace-pinned-collapse"]').trigger("click");
+    await wrapper.get('[data-testid="workspace-tree-collapse"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="workspace-group-ws_b"]').exists()).toBe(false);
+    expect(wrapper.find('[data-nav-row="unassigned"]').exists()).toBe(false);
+  });
+});
+
+describe("AiChatWorkspaceSidebar — folder action intents (FR-01/FR-03)", () => {
+  it("bubbles new-chat-in-project, open-project-folder and delete-project with the key", async () => {
+    const wrapper = await mountSeeded();
+    await wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').trigger("click");
+    await wrapper.get('[data-testid="workspace-group-open-folder-ws_a"]').trigger("click");
+    await wrapper.get('[data-testid="workspace-group-delete-ws_b"]').trigger("click");
+    expect(wrapper.emitted("new-chat-in-project")).toEqual([["ws_a"]]);
+    expect(wrapper.emitted("open-project-folder")).toEqual([["ws_a"]]);
+    expect(wrapper.emitted("delete-project")).toEqual([["ws_b"]]);
+    // A folder action never fires the global New chat intent.
+    expect(wrapper.emitted("new-chat")).toBeUndefined();
+  });
+
+  it("disables + only on the folder whose chat is being created (FR-02.4)", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [
+      projectGroup("ws_a", "Alpha", []),
+      projectGroup("ws_b", "Beta", []),
+    ];
+    const wrapper = mountSidebar({ creatingChatWorkspaceKey: "ws_a" });
+    await flushPromises();
+    expect(
+      wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').attributes("disabled")
+    ).toBeDefined();
+    expect(
+      wrapper.get('[data-testid="workspace-group-new-chat-ws_b"]').attributes("disabled")
+    ).toBeUndefined();
+  });
+
+  it("Other chats renders no project action buttons (FR-01.4, AC-11)", async () => {
+    const wrapper = await mountSeeded();
+    const section = wrapper.get('[data-nav-row="unassigned"]').element.closest("section");
+    expect(section).not.toBeNull();
+    const container = section as HTMLElement;
+    expect(
+      container.querySelectorAll('[data-testid^="workspace-group-new-chat-"]').length
+    ).toBe(0);
+    expect(
+      container.querySelectorAll('[data-testid^="workspace-group-menu-"]').length
+    ).toBe(0);
+    expect(wrapper.find('[data-testid="workspace-group-unassigned"]').exists()).toBe(
+      false
+    );
+  });
+});
+
+describe("AiChatWorkspaceSidebar — roving keyboard navigation (FR-07.3, AC-12)", () => {
+  it("walks pinned → project → other chats in DOM order; action buttons are never rows", async () => {
+    const wrapper = await mountSeeded(true);
+    useChatWorkspaceStore().pinWorkspace("ws_b");
+    await flushPromises();
+
+    const rows = wrapper.findAll("button[data-nav-row]");
+    expect(rows.map(rowLabel)).toEqual([
+      "ws_b",
+      "workspace-conversation-pb1",
+      "ws_a",
+      "workspace-conversation-pa1",
+      "unassigned",
+      "workspace-conversation-u1",
+    ]);
+    expect(
+      wrapper.find('[data-testid="workspace-group-new-chat-ws_b"]').attributes("data-nav-row")
+    ).toBeUndefined();
+
+    html(rows[2]).focus(); // Alpha header (Project)
+    expect(document.activeElement).toBe(html(rows[2]));
+    await rows[2].trigger("keydown", { key: "ArrowUp" });
+    expect(document.activeElement).toBe(html(rows[1])); // pb1 (Pinned folder's chat)
+
+    await rows[1].trigger("keydown", { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(html(rows[0])); // Beta header (Pinned)
+
+    await rows[0].trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(html(rows[1])); // pb1 again
+
+    // ArrowDown crosses seamlessly from the Pinned section into Project.
+    await rows[1].trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(html(rows[2])); // Alpha header
+  });
+
+  it("ArrowRight expands a collapsed folder and ArrowLeft collapses it (never toggles)", async () => {
+    const wrapper = await mountSeeded(true);
+    const store = useChatWorkspaceStore();
+    store.collapseWorkspace("ws_a");
+    await flushPromises();
+    const header = wrapper.get('[data-workspace-key="ws_a"]');
+    expect(header.attributes("aria-expanded")).toBe("false");
+
+    html(header).focus();
+    await header.trigger("keydown", { key: "ArrowRight" });
+    await flushPromises();
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
+
+    await wrapper.get('[data-workspace-key="ws_a"]').trigger("keydown", { key: "ArrowRight" });
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false); // stays expanded
+
+    await wrapper.get('[data-workspace-key="ws_a"]').trigger("keydown", { key: "ArrowLeft" });
+    await flushPromises();
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(true);
+  });
+});
