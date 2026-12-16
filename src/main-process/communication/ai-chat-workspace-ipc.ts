@@ -78,11 +78,11 @@ import type {
 } from "@/entityTypes/aiChatWorkspaceTypes";
 import type { ChatV2MessageView } from "@/entityTypes/aiChatV2Types";
 
-function denied<T>(msg: string): CommonMessage<T> {
+export function denied<T>(msg: string): CommonMessage<T> {
   return { status: false, msg, data: undefined };
 }
 
-function ok<T>(data: T): CommonMessage<T> {
+export function ok<T>(data: T): CommonMessage<T> {
   return { status: true, msg: "", data };
 }
 
@@ -1023,7 +1023,7 @@ export function registerAiChatWorkspaceIpcHandlers(): void {
   });
 }
 
-function parsePayload(data: unknown): unknown {
+export function parsePayload(data: unknown): unknown {
   if (typeof data === "string" && data.length > 0) {
     try {
       return JSON.parse(data);

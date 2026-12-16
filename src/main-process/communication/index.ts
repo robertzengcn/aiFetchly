@@ -22,6 +22,7 @@ import { registerAiChatV2IpcHandlers } from "@/main-process/communication/ai-cha
 import { registerGeneratedImageExportIpcHandlers } from "@/main-process/communication/generatedImageExportIpc";
 import { registerAiFileOpenIpcHandlers } from "@/main-process/communication/ai-file-open-ipc";
 import { registerAiChatWorkspaceIpcHandlers } from "@/main-process/communication/ai-chat-workspace-ipc";
+import { registerAiChatWorkspaceProjectActionsIpcHandlers } from "@/main-process/communication/ai-chat-workspace-project-actions-ipc";
 import { registerAiChatRendererMetricsIpcHandlers } from "@/main-process/communication/aiChatRendererMetricsIpc";
 import { registerAiChatWorkspaceActionCountIpcHandlers } from "@/main-process/communication/aiChatWorkspaceActionCountIpc";
 import { registerAiChatAtMentionIpcHandlers } from "@/main-process/communication/ai-chat-at-mention-ipc";
@@ -159,6 +160,8 @@ export function registerCommunicationIpcHandlers(
     registerGeneratedImageExportIpcHandlers();
     registerAiFileOpenIpcHandlers();
     registerAiChatWorkspaceIpcHandlers();
+    // Sidebar project actions: open a project folder / delete a project's chats.
+    registerAiChatWorkspaceProjectActionsIpcHandlers();
     // Audit R2 G01: renderer projection aggregates → main telemetry merge.
     registerAiChatRendererMetricsIpcHandlers();
     // R8 §2: renderer-originated workspace action counts.
