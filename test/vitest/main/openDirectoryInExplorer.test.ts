@@ -9,30 +9,41 @@ vi.mock("electron", () => ({
   shell: { openPath: vi.fn().mockResolvedValue("") },
 }));
 
+import type { Mock } from "vitest";
 import {
   openDirectoryInExplorer,
   type OpenDirectoryDeps,
 } from "@/utils/openDirectoryInExplorer";
 
+interface StatLike {
+  isDirectory(): boolean;
+}
+
 interface Spies {
-  stat: ReturnType<typeof vi.fn>;
-  openWindows: ReturnType<typeof vi.fn>;
-  openWindowsFromWsl: ReturnType<typeof vi.fn>;
-  openMac: ReturnType<typeof vi.fn>;
-  openLinux: ReturnType<typeof vi.fn>;
-  wslPathToWindows: ReturnType<typeof vi.fn>;
+  stat: Mock<(targetPath: string) => Promise<StatLike>>;
+  openWindows: Mock<(winPath: string) => Promise<string>>;
+  openWindowsFromWsl: Mock<(winPath: string) => Promise<void>>;
+  openMac: Mock<(dirPath: string) => Promise<string>>;
+  openLinux: Mock<(dirPath: string) => Promise<void>>;
+  wslPathToWindows: Mock<(linuxPath: string) => string | null>;
 }
 
 function makeDeps(
   overrides: Partial<OpenDirectoryDeps> = {}
 ): { deps: OpenDirectoryDeps; spies: Spies } {
   const spies: Spies = {
-    stat: vi.fn().mockResolvedValue({ isDirectory: () => true }),
-    openWindows: vi.fn().mockResolvedValue(""),
-    openWindowsFromWsl: vi.fn().mockResolvedValue(undefined),
-    openMac: vi.fn().mockResolvedValue(""),
-    openLinux: vi.fn().mockResolvedValue(undefined),
-    wslPathToWindows: vi.fn().mockReturnValue("C:\\wsl\\project"),
+    stat: vi.fn<(targetPath: string) => Promise<StatLike>>().mockResolvedValue({
+      isDirectory: (): boolean => true,
+    }),
+    openWindows: vi.fn<(winPath: string) => Promise<string>>().mockResolvedValue(""),
+    openWindowsFromWsl: vi
+      .fn<(winPath: string) => Promise<void>>()
+      .mockResolvedValue(undefined),
+    openMac: vi.fn<(dirPath: string) => Promise<string>>().mockResolvedValue(""),
+    openLinux: vi.fn<(dirPath: string) => Promise<void>>().mockResolvedValue(undefined),
+    wslPathToWindows: vi
+      .fn<(linuxPath: string) => string | null>()
+      .mockReturnValue("C:\\wsl\\project"),
   };
   const deps: OpenDirectoryDeps = {
     stat: spies.stat,
