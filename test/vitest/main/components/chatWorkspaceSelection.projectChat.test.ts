@@ -1,0 +1,174 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+
+const setWorkspaceMock = vi.hoisted(() => vi.fn());
+const approveWorkspaceMock = vi.hoisted(() => vi.fn());
+const loadSelectionMock = vi.hoisted(() => vi.fn());
+const requestRefreshMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/views/api/workspace", () => ({
+  setWorkspace: setWorkspaceMock,
+  approveWorkspace: approveWorkspaceMock,
+}));
+
+vi.mock("@/views/api/aiChatWorkspace", () => ({
+  createWorkspaceConversationId: vi.fn(() => "v2-new"),
+  bootstrapWorkspace: vi.fn().mockResolvedValue({
+    workspaces: [],
+    unassigned: [],
+    selectedConversationId: null,
+  }),
+  subscribeSummaryEvents: vi.fn().mockReturnValue(() => undefined),
+  subscribeTitleEvents: vi.fn().mockReturnValue(() => undefined),
+}));
+
+vi.mock("@/views/store/selectedConversation", () => ({
+  useSelectedConversationStore: (): { loadSelection: typeof loadSelectionMock } => ({
+    loadSelection: loadSelectionMock,
+  }),
+}));
+
+vi.mock("@/views/store/chatModels", () => ({
+  useChatModelsStore: (): { requestRefresh: typeof requestRefreshMock } => ({
+    requestRefresh: requestRefreshMock,
+  }),
+}));
+
+import {
+  createAndSelectWorkspaceChat,
+  type CreateProjectChatTarget,
+} from "@/views/composables/chatWorkspaceSelection";
+import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
+import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
+import type { WorkspaceGroupSummary } from "@/entityTypes/aiChatWorkspaceTypes";
+
+const TARGET: CreateProjectChatTarget = {
+  workspaceKey: "ws_a",
+  rootPath: "/tmp/project-a",
+  label: "Alpha",
+  approvalState: "approved",
+};
+
+function bindingRecord(overrides: Partial<WorkspaceRecord> = {}): WorkspaceRecord {
+  return {
+    id: 7,
+    conversationId: "v2-new",
+    rootPath: "/tmp/project-a",
+    label: "Alpha",
+    approvalState: "pending",
+    workspaceKey: "ws_a",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    approvedAt: null,
+    revokedAt: null,
+    ...overrides,
+  };
+}
+
+function seedGroup(): WorkspaceGroupSummary {
+  const group: WorkspaceGroupSummary = {
+    workspaceKey: "ws_a",
+    displayName: "Alpha",
+    canonicalRootPath: "/tmp/project-a",
+    approvalState: "approved",
+    conversations: [],
+  };
+  const store = useChatWorkspaceStore();
+  store.workspaces = [group];
+  return group;
+}
+
+beforeEach(() => {
+  window.localStorage?.clear();
+  setActivePinia(createPinia());
+  setWorkspaceMock.mockReset();
+  approveWorkspaceMock.mockReset();
+  loadSelectionMock.mockReset();
+  loadSelectionMock.mockResolvedValue(undefined);
+  requestRefreshMock.mockReset();
+  setWorkspaceMock.mockResolvedValue(bindingRecord());
+  approveWorkspaceMock.mockResolvedValue(
+    bindingRecord({ approvalState: "approved", approvedAt: "2026-12-09T00:00:01.000Z" })
+  );
+});
+
+describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
+  it("binds AND approves an approved project before selecting the new chat", async () => {
+    seedGroup();
+    const store = useChatWorkspaceStore();
+    store.toggleWorkspaceCollapsed("ws_a"); // collapsed folder
+
+    const id = await createAndSelectWorkspaceChat(TARGET);
+
+    expect(id).toBe("v2-new");
+    expect(requestRefreshMock).toHaveBeenCalledTimes(1);
+    expect(setWorkspaceMock).toHaveBeenCalledWith({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project-a",
+      label: "Alpha",
+    });
+    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    // Bind + approve happen BEFORE the selection handshake (no refresh race).
+    expect(setWorkspaceMock.mock.invocationCallOrder[0]).toBeLessThan(
+      loadSelectionMock.mock.invocationCallOrder[0]
+    );
+    expect(approveWorkspaceMock.mock.invocationCallOrder[0]).toBeLessThan(
+      loadSelectionMock.mock.invocationCallOrder[0]
+    );
+    expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
+    // The folder expanded and the row landed inside it.
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
+    expect(
+      store.workspaces[0].conversations.map((c) => c.conversationId)
+    ).toEqual(["v2-new"]);
+    expect(store.unassigned).toEqual([]);
+  });
+
+  it("leaves a pending project pending (no approval call)", async () => {
+    seedGroup();
+    await createAndSelectWorkspaceChat({ ...TARGET, approvalState: "pending" });
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
+  });
+
+  it("falls back to the target key when the binding row carries none", async () => {
+    seedGroup();
+    setWorkspaceMock.mockResolvedValue(bindingRecord({ workspaceKey: null }));
+    await createAndSelectWorkspaceChat({ ...TARGET, approvalState: "pending" });
+    expect(useChatWorkspaceStore().workspaces[0].conversations[0].conversationId).toBe(
+      "v2-new"
+    );
+  });
+
+  it("throws on binding failure and selects nothing (no phantom chat)", async () => {
+    seedGroup();
+    setWorkspaceMock.mockResolvedValue(null);
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "Failed to bind workspace for new chat"
+    );
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    const store = useChatWorkspaceStore();
+    expect(store.workspaces[0].conversations).toEqual([]);
+    expect(store.unassigned).toEqual([]);
+  });
+
+  it("throws on approval failure and selects nothing", async () => {
+    seedGroup();
+    approveWorkspaceMock.mockResolvedValue(null);
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "Failed to approve workspace for new chat"
+    );
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    expect(useChatWorkspaceStore().unassigned).toEqual([]);
+  });
+
+  it("without a target keeps the global New chat behaviour (unassigned)", async () => {
+    const id = await createAndSelectWorkspaceChat();
+    expect(id).toBe("v2-new");
+    expect(setWorkspaceMock).not.toHaveBeenCalled();
+    const store = useChatWorkspaceStore();
+    expect(store.unassigned.map((c) => c.conversationId)).toEqual(["v2-new"]);
+    expect(store.unassigned[0].workspaceKey).toBeNull();
+    expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
+  });
+});
