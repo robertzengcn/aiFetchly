@@ -3495,20 +3495,15 @@
     {
       "path": "src/modules/AIChatConversationModule.ts",
       "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 2,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline)",
+      "maxCount": 1,
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the sidebar project actions change (getWorkspaceSidebar dropped below the limit once the newest-binding rule became a shared helper; the remaining function moved 414 -> 455 unchanged)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 67,
-      "maxTotalComplexity": 85,
+      "maxTotalComplexity": 67,
       "functions": [
         {
-          "line": 218,
-          "column": 9,
-          "maxComplexity": 18
-        },
-        {
-          "line": 414,
+          "line": 455,
           "column": 9,
           "maxComplexity": 67
         }

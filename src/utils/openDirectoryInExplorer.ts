@@ -141,7 +141,8 @@ function resolveOpeners(deps: OpenDirectoryDeps): PlatformOpeners {
     openMac: deps.openMac ?? openMacFile,
     openLinux:
       deps.openLinux ??
-      ((linuxPath: string) => launchDetachedProcess("xdg-open", [linuxPath])),
+      ((linuxPath: string): Promise<void> =>
+        launchDetachedProcess("xdg-open", [linuxPath])),
   };
 }
 
@@ -149,7 +150,10 @@ export async function openDirectoryInExplorer(
   dirPath: string,
   deps: OpenDirectoryDeps = {}
 ): Promise<OpenDirectoryResult> {
-  const stat: StatFn = deps.stat ?? ((targetPath: string) => fs.stat(targetPath));
+  const stat: StatFn =
+    deps.stat ??
+    ((targetPath: string): Promise<{ isDirectory(): boolean }> =>
+      fs.stat(targetPath));
   const failure = await validateDirectory(dirPath, stat);
   if (failure) return failure;
   try {
