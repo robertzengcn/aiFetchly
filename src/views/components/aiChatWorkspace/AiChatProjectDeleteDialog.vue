@@ -1,0 +1,180 @@
+<template>
+  <v-dialog
+    :model-value="modelValue"
+    max-width="440"
+    @update:model-value="onToggle"
+  >
+    <v-card
+      v-if="modelValue"
+      data-testid="delete-project-dialog"
+      :aria-label="title"
+    >
+      <v-card-title class="d-flex align-center gap-2">
+        <v-icon icon="mdi-delete-outline" size="20" aria-hidden="true" />
+        {{ title }}
+      </v-card-title>
+      <v-card-text>
+        <p
+          class="delete-project-description"
+          data-testid="delete-project-description"
+        >
+          {{ description }}
+        </p>
+        <!-- Anti-goal guard (PRD §4): the user must know disk files survive. -->
+        <p
+          class="delete-project-notice"
+          role="note"
+          data-testid="delete-project-disk-notice"
+        >
+          <v-icon icon="mdi-information-outline" size="16" aria-hidden="true" />
+          {{ diskSafetyNotice }}
+        </p>
+        <p
+          v-if="errorText"
+          role="alert"
+          class="text-caption text-error mt-2"
+          data-testid="delete-project-error"
+        >
+          {{ errorText }}
+        </p>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn
+          variant="text"
+          :disabled="deleting"
+          data-testid="delete-project-cancel"
+          @click="onCancel"
+        >
+          {{ cancelLabel }}
+        </v-btn>
+        <v-btn
+          color="error"
+          variant="flat"
+          :loading="deleting"
+          :disabled="deleting"
+          data-testid="delete-project-confirm"
+          @click="onConfirm"
+        >
+          {{ confirmLabel }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import type { DeleteProjectErrorCode } from "./projectFolderActionTypes";
+
+/**
+ * Confirmation dialog for deleting a project from AiFetchly (project-folder
+ * actions PRD FR-06.1). The target is captured by the PARENT when opening;
+ * this dialog only owns copy, the loading state and the inline error. The
+ * disk-safety notice is mandatory copy — project deletion never touches the
+ * user's files.
+ */
+
+const props = defineProps<{
+  modelValue: boolean;
+  projectName: string;
+  conversationCount: number;
+  /** True while the parent is deleting; disables both actions. */
+  deleting: boolean;
+  /** External failure hint shown inline (dialog stays open). */
+  error: DeleteProjectErrorCode | null;
+}>();
+
+const emit = defineEmits<{
+  (e: "update:modelValue", value: boolean): void;
+  (e: "confirm"): void;
+  (e: "cancel"): void;
+}>();
+
+const { t } = useI18n();
+
+const title = computed<string>(
+  () => t("workspaceChat.deleteProjectDialog.title") || "Delete project"
+);
+
+const description = computed<string>(
+  () =>
+    (
+      t("workspaceChat.deleteProjectDialog.description", {
+        project: props.projectName,
+        count: props.conversationCount,
+      }) ||
+      'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.'
+    )
+      .replace("{project}", props.projectName)
+      .replace("{count}", String(props.conversationCount))
+);
+
+const diskSafetyNotice = computed<string>(
+  () =>
+    t("workspaceChat.deleteProjectDialog.diskSafetyNotice") ||
+    "Your local files and folders on disk will not be deleted."
+);
+
+const cancelLabel = computed<string>(
+  () => t("workspaceChat.deleteProjectDialog.cancel") || "Cancel"
+);
+
+const confirmLabel = computed<string>(
+  () => t("workspaceChat.deleteProjectDialog.confirm") || "Delete project"
+);
+
+const errorText = computed<string | null>(() => {
+  if (props.error === "busy") {
+    return (
+      t("workspaceChat.deleteProjectDialog.errorBusy") ||
+      "A conversation in this project is currently running. Stop it before deleting the project."
+    );
+  }
+  if (props.error === "failed") {
+    return (
+      t("workspaceChat.deleteProjectDialog.errorFailed") ||
+      "Could not delete this project. Please try again."
+    );
+  }
+  return null;
+});
+
+function onConfirm(): void {
+  if (props.deleting) return;
+  emit("confirm");
+}
+
+/** Cancel / Escape / backdrop: ignored while the deletion is in flight. */
+function onCancel(): void {
+  if (props.deleting) return;
+  emit("cancel");
+  emit("update:modelValue", false);
+}
+
+function onToggle(value: boolean): void {
+  if (!value) {
+    onCancel();
+    return;
+  }
+  emit("update:modelValue", true);
+}
+</script>
+
+<style scoped>
+.delete-project-description {
+  margin-bottom: 8px;
+}
+
+.delete-project-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+  font-size: 13px;
+}
+</style>

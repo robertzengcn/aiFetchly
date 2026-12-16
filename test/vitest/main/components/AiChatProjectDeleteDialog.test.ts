@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { createI18n } from "vue-i18n";
+import AiChatProjectDeleteDialog from "@/views/components/aiChatWorkspace/AiChatProjectDeleteDialog.vue";
+
+const i18n = createI18n({
+  legacy: false,
+  locale: "en",
+  messages: {
+    en: {
+      workspaceChat: {
+        deleteProjectDialog: {
+          title: "Delete project",
+          description:
+            'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.',
+          diskSafetyNotice:
+            "Your local files and folders on disk will not be deleted.",
+          cancel: "Cancel",
+          confirm: "Delete project",
+          errorBusy:
+            "A conversation in this project is currently running. Stop it before deleting the project.",
+          errorFailed: "Could not delete this project. Please try again.",
+        },
+      },
+    },
+  },
+});
+
+function mountDialog(
+  props: Record<string, unknown> = {}
+): ReturnType<typeof mount> {
+  return mount(AiChatProjectDeleteDialog, {
+    props: {
+      modelValue: true,
+      projectName: "aiFetchly",
+      conversationCount: 3,
+      deleting: false,
+      error: null,
+      ...props,
+    },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        // The stub's button stands in for the dialog's Escape / backdrop path.
+        "v-dialog": {
+          template:
+            '<div v-if="modelValue"><button class="dialog-close-stub" @click="$emit(\'update:modelValue\', false)" /><slot /></div>',
+          props: ["modelValue"],
+          emits: ["update:modelValue"],
+        },
+        "v-card": { template: "<div><slot /></div>" },
+        "v-card-title": { template: "<h2><slot /></h2>" },
+        "v-card-text": { template: "<div><slot /></div>" },
+        "v-card-actions": { template: "<div><slot /></div>" },
+        "v-spacer": { template: "<span />" },
+        "v-icon": { template: "<i />" },
+        "v-btn": {
+          props: ["disabled", "loading"],
+          emits: ["click"],
+          template:
+            '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+        },
+      },
+    },
+  });
+}
+
+describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
+  it("states the project name, the chat count and the disk-safety notice", () => {
+    const wrapper = mountDialog();
+    expect(wrapper.get('[data-testid="delete-project-dialog"]').text()).toContain(
+      "Delete project"
+    );
+    const description = wrapper.get('[data-testid="delete-project-description"]').text();
+    expect(description).toContain("aiFetchly");
+    expect(description).toContain("3");
+    expect(
+      wrapper.get('[data-testid="delete-project-disk-notice"]').text()
+    ).toContain("Your local files and folders on disk will not be deleted.");
+    expect(wrapper.find('[data-testid="delete-project-error"]').exists()).toBe(false);
+  });
+
+  it("renders nothing while closed", () => {
+    const wrapper = mountDialog({ modelValue: false });
+    expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(false);
+  });
+
+  it("cancel closes without confirming; cancel changes nothing", async () => {
+    const wrapper = mountDialog();
+    await wrapper.get('[data-testid="delete-project-cancel"]').trigger("click");
+    expect(wrapper.emitted("confirm")).toBeUndefined();
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
+  });
+
+  it("confirm emits confirm exactly once (the parent performs the deletion)", async () => {
+    const wrapper = mountDialog();
+    await wrapper.get('[data-testid="delete-project-confirm"]').trigger("click");
+    expect(wrapper.emitted("confirm")).toHaveLength(1);
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+  });
+
+  it("disables both actions and ignores Escape while deleting", async () => {
+    const wrapper = mountDialog({ deleting: true });
+    expect(
+      wrapper.get('[data-testid="delete-project-confirm"]').attributes("disabled")
+    ).toBeDefined();
+    expect(
+      wrapper.get('[data-testid="delete-project-cancel"]').attributes("disabled")
+    ).toBeDefined();
+    await wrapper.get(".dialog-close-stub").trigger("click");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    expect(wrapper.emitted("confirm")).toBeUndefined();
+  });
+
+  it("shows the busy-run message inline as an alert (AC-10) and keeps the dialog open", () => {
+    const wrapper = mountDialog({ error: "busy" });
+    const alert = wrapper.get('[data-testid="delete-project-error"]');
+    expect(alert.attributes("role")).toBe("alert");
+    expect(alert.text()).toContain("currently running");
+    expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(true);
+  });
+
+  it("shows the generic failure message for other errors", () => {
+    const wrapper = mountDialog({ error: "failed" });
+    expect(wrapper.get('[data-testid="delete-project-error"]').text()).toContain(
+      "Could not delete this project"
+    );
+  });
+
+  it("closes on Escape when idle", async () => {
+    const wrapper = mountDialog();
+    await wrapper.get(".dialog-close-stub").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
+  });
+});
