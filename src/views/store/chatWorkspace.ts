@@ -21,8 +21,23 @@ import {
 
 export type WorkspaceInspectorTab = "artifacts" | "activity" | "context";
 
+/**
+ * Sidebar project actions FR-05: one project folder as the tree renders it —
+ * the authoritative group plus the search/collapse projection.
+ */
+export interface VisibleWorkspaceGroup extends WorkspaceGroupSummary {
+  readonly totalCount: number;
+  readonly collapsed: boolean;
+}
+
 const INSPECTOR_PREFS_KEY = "aiChatWorkspace.inspector";
 const COLLAPSED_PREFS_KEY = "aiChatWorkspace.collapsedWorkspaces";
+/**
+ * Sidebar project actions FR-05.4: pinned project folders, persisted as a
+ * window preference exactly like the collapsed-folder list. Keys that no
+ * longer match a loaded workspace are ignored at render time (no ghost rows).
+ */
+const PINNED_PREFS_KEY = "aiChatWorkspace.pinnedWorkspaces";
 /**
  * Audit R7-03: the selected conversation survives a renderer reload/crash
  * through this pointer. It stores ONLY an id — the authoritative content
@@ -82,6 +97,28 @@ function loadCollapsedKeys(): Set<string> {
   return new Set();
 }
 
+function loadPinnedKeys(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_PREFS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>();
+      const keys: string[] = [];
+      for (const item of parsed) {
+        if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+          seen.add(item);
+          keys.push(item);
+        }
+      }
+      return keys;
+    }
+  } catch {
+    // Storage unavailable or malformed JSON — fall back to an empty list.
+  }
+  return [];
+}
+
 function readSelectedPointer(): string | null {
   try {
     const raw = localStorage.getItem(SELECTED_POINTER_KEY);
@@ -124,6 +161,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   // -----------------------------------------------------------------------
   const inspectorPrefs = ref<InspectorPrefs>(loadInspectorPrefs());
   const collapsedWorkspaceKeys = ref<Set<string>>(loadCollapsedKeys());
+  const pinnedWorkspaceKeys = ref<string[]>(loadPinnedKeys());
 
   let summaryUnsubscribe: (() => void) | null = null;
   let titleUnsubscribe: (() => void) | null = null;
@@ -452,10 +490,26 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       });
       return;
     }
-    unassigned.value = [
-      { ...conversation, titleRevision: conversation.titleRevision ?? 0 },
-      ...unassigned.value,
-    ];
+    // Sidebar project actions FR-02: a row created for a KNOWN project goes
+    // straight into its folder (never a flash under "Other chats"); unseen or
+    // unassigned rows keep the unassigned placement and the debounced
+    // grouping refresh reconciles new folders.
+    const row: WorkspaceConversationSummary = {
+      ...conversation,
+      titleRevision: conversation.titleRevision ?? 0,
+    };
+    if (
+      row.workspaceKey !== null &&
+      workspaces.value.some((g) => g.workspaceKey === row.workspaceKey)
+    ) {
+      workspaces.value = workspaces.value.map((g) =>
+        g.workspaceKey === row.workspaceKey
+          ? { ...g, conversations: [row, ...g.conversations] }
+          : g
+      );
+    } else {
+      unassigned.value = [row, ...unassigned.value];
+    }
     rebuildConversationIndex();
   }
 
@@ -584,16 +638,80 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     }
   }
 
+  function persistCollapsedKeys(keys: Set<string>): void {
+    collapsedWorkspaceKeys.value = keys;
+    try {
+      localStorage.setItem(COLLAPSED_PREFS_KEY, JSON.stringify([...keys]));
+    } catch {
+      // ignore
+    }
+  }
+
   function toggleWorkspaceCollapsed(workspaceKey: string): void {
     const next = new Set(collapsedWorkspaceKeys.value);
     if (next.has(workspaceKey)) next.delete(workspaceKey);
     else next.add(workspaceKey);
-    collapsedWorkspaceKeys.value = next;
+    persistCollapsedKeys(next);
+  }
+
+  /** FR-07: ArrowLeft on an expanded folder collapses it (never toggles). */
+  function collapseWorkspace(workspaceKey: string): void {
+    if (collapsedWorkspaceKeys.value.has(workspaceKey)) return;
+    const next = new Set(collapsedWorkspaceKeys.value);
+    next.add(workspaceKey);
+    persistCollapsedKeys(next);
+  }
+
+  /** FR-02: a collapsed folder opens when a new chat is created inside it. */
+  function expandWorkspace(workspaceKey: string): void {
+    if (!collapsedWorkspaceKeys.value.has(workspaceKey)) return;
+    const next = new Set(collapsedWorkspaceKeys.value);
+    next.delete(workspaceKey);
+    persistCollapsedKeys(next);
+  }
+
+  // -----------------------------------------------------------------------
+  // Pinned projects (sidebar project actions FR-05)
+  // -----------------------------------------------------------------------
+  function persistPinnedKeys(): void {
     try {
-      localStorage.setItem(COLLAPSED_PREFS_KEY, JSON.stringify([...next]));
+      localStorage.setItem(
+        PINNED_PREFS_KEY,
+        JSON.stringify(pinnedWorkspaceKeys.value)
+      );
     } catch {
-      // ignore
+      // Storage unavailable — session-only fallback.
     }
+  }
+
+  function isWorkspacePinned(workspaceKey: string): boolean {
+    return pinnedWorkspaceKeys.value.includes(workspaceKey);
+  }
+
+  function pinWorkspace(workspaceKey: string): void {
+    if (isWorkspacePinned(workspaceKey)) return;
+    pinnedWorkspaceKeys.value = [...pinnedWorkspaceKeys.value, workspaceKey];
+    persistPinnedKeys();
+  }
+
+  function unpinWorkspace(workspaceKey: string): void {
+    pinnedWorkspaceKeys.value = pinnedWorkspaceKeys.value.filter(
+      (key) => key !== workspaceKey
+    );
+    persistPinnedKeys();
+  }
+
+  function toggleWorkspacePinned(workspaceKey: string): void {
+    if (isWorkspacePinned(workspaceKey)) unpinWorkspace(workspaceKey);
+    else pinWorkspace(workspaceKey);
+  }
+
+  /** FR-06.5: drop every local preference of a deleted project. */
+  function removeWorkspacePrefs(workspaceKey: string): void {
+    if (collapsedWorkspaceKeys.value.has(workspaceKey)) {
+      expandWorkspace(workspaceKey);
+    }
+    if (isWorkspacePinned(workspaceKey)) unpinWorkspace(workspaceKey);
   }
 
   function teardown(): void {
@@ -647,7 +765,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   );
 
   /** Flatten groups honoring collapse + search (sidebar rendering input). */
-  const visibleWorkspaceGroups = computed(() => {
+  const visibleWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
     const query = searchQuery.value.trim().toLowerCase();
     return workspaces.value.map((group) => {
       const collapsed = collapsedWorkspaceKeys.value.has(group.workspaceKey);
@@ -665,6 +783,27 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
         collapsed: query ? false : collapsed,
       };
     });
+  });
+
+  /** FR-05.3: pinned folders in pin order; stale keys silently drop. */
+  const pinnedWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
+    const byKey = new Map(
+      visibleWorkspaceGroups.value.map((g) => [g.workspaceKey, g])
+    );
+    const pinned: VisibleWorkspaceGroup[] = [];
+    for (const key of pinnedWorkspaceKeys.value) {
+      const candidate = byKey.get(key);
+      if (candidate) pinned.push(candidate);
+    }
+    return pinned;
+  });
+
+  /** FR-05.3: every visible folder that is not pinned — the two lists partition. */
+  const unpinnedWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
+    const pinned = new Set(pinnedWorkspaceKeys.value);
+    return visibleWorkspaceGroups.value.filter(
+      (g) => !pinned.has(g.workspaceKey)
+    );
   });
 
   const visibleUnassigned = computed(() => {
@@ -704,6 +843,16 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     visibleUnassigned,
     collapsedWorkspaceKeys,
     toggleWorkspaceCollapsed,
+    pinnedWorkspaceKeys,
+    pinnedWorkspaceGroups,
+    unpinnedWorkspaceGroups,
+    isWorkspacePinned,
+    pinWorkspace,
+    unpinWorkspace,
+    toggleWorkspacePinned,
+    collapseWorkspace,
+    expandWorkspace,
+    removeWorkspacePrefs,
     inspectorOpen: computed(() => inspectorPrefs.value.open),
     inspectorTab: computed(() => inspectorPrefs.value.tab),
     inspectorWidth: computed(() => inspectorPrefs.value.width),
