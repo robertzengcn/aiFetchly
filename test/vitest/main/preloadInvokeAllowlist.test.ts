@@ -122,3 +122,13 @@ describe("preload invoke allowlist", () => {
     }
   });
 });
+
+describe("preload invoke allowlist — sidebar project actions", () => {
+  it("allows AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER and AI_CHAT_WORKSPACE_DELETE_PROJECT", () => {
+    // A missing entry makes windowInvoke silently return undefined and the
+    // sidebar action no-op (same bug class as RAG_IMPORT_WEBSITE above).
+    const src = preloadInvokeWhitelistSource();
+    expect(src).toContain("AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER");
+    expect(src).toContain("AI_CHAT_WORKSPACE_DELETE_PROJECT");
+  });
+});
