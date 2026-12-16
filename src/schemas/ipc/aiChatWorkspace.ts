@@ -309,3 +309,39 @@ export const workspaceFlagSetRequestSchema = z
 export type WorkspaceFlagSetRequestPayload = z.infer<
   typeof workspaceFlagSetRequestSchema
 >;
+
+// ---------------------------------------------------------------------------
+// sidebar project folder actions (project-folder-actions design §3.3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Workspace keys are derived by WorkspaceKeyService (`ws_<32-hex>`), while
+ * test fixtures may use short alphanumeric/underscore/hyphen keys.
+ */
+const workspaceKeySchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[a-zA-Z0-9_-]+$/, "workspaceKey has invalid characters");
+
+/** Key-only request: main resolves the canonical path from the DB (never a renderer path). */
+export const openProjectFolderRequestSchema = z
+  .object({
+    workspaceKey: workspaceKeySchema,
+  })
+  .strict();
+
+/** Confirmed destructive project deletion — deletes AiFetchly chats only, never disk files. */
+export const deleteProjectRequestSchema = z
+  .object({
+    workspaceKey: workspaceKeySchema,
+    confirm: z.literal(true),
+  })
+  .strict();
+
+export type OpenProjectFolderRequestPayload = z.infer<
+  typeof openProjectFolderRequestSchema
+>;
+export type DeleteProjectRequestPayload = z.infer<
+  typeof deleteProjectRequestSchema
+>;

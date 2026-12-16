@@ -288,3 +288,30 @@ export interface RenameConversationRequest {
   readonly conversationId: string;
   readonly title: string;
 }
+
+// ---------------------------------------------------------------------------
+// Sidebar project folder actions (project-folder-actions PRD FR-04 / FR-06)
+// ---------------------------------------------------------------------------
+
+/** Renderer → main: open a project's canonical folder (key only — never a path). */
+export interface OpenProjectFolderRequest {
+  readonly workspaceKey: string;
+}
+
+export interface OpenProjectFolderResponse {
+  readonly opened: true;
+  readonly workspaceKey: string;
+}
+
+/** Confirmed destructive project deletion — deletes AiFetchly chats only, never disk files. */
+export interface DeleteProjectRequest {
+  readonly workspaceKey: string;
+  readonly confirm: true;
+}
+
+export interface DeleteProjectResponse {
+  readonly deleted: true;
+  readonly workspaceKey: string;
+  readonly deletedConversationIds: readonly string[];
+  readonly deletedCount: number;
+}

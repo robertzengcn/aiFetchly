@@ -570,6 +570,19 @@ export const AI_CHAT_WORKSPACE_DELETE = "ai-chat-workspace:delete";
 export const AI_CHAT_WORKSPACE_DUPLICATE = "ai-chat-workspace:duplicate";
 export const AI_CHAT_WORKSPACE_EXPORT = "ai-chat-workspace:export";
 export const AI_CHAT_WORKSPACE_ACTIVITY = "ai-chat-workspace:activity";
+/**
+ * Sidebar project actions (project-folder-actions PRD FR-04): open a project's
+ * authoritative folder in the OS file manager. The renderer sends ONLY the
+ * workspace key — main resolves the path from the database.
+ */
+export const AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER =
+  "ai-chat-workspace:open-project-folder";
+/**
+ * Sidebar project actions (PRD FR-06): delete every AiFetchly conversation in
+ * a project. Deletes database rows only — never files on disk.
+ */
+export const AI_CHAT_WORKSPACE_DELETE_PROJECT =
+  "ai-chat-workspace:delete-project";
 /** Main→Renderer: redacted sidebar projection updates (no content bodies). */
 export const AI_CHAT_WORKSPACE_SUMMARY_EVENT =
   "ai-chat-workspace:summary-event";
