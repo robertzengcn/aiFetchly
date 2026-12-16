@@ -1,7 +1,6 @@
-import { spawnSync } from "child_process";
 import { platform } from "os";
-import { readFileSync } from "fs";
 import { openMacFile } from "@/utils/macOpenWith";
+import { isWsl, wslPathToWindows } from "@/utils/wslPath";
 import {
   launchDetachedProcess,
   openWindowsFile,
@@ -12,46 +11,6 @@ import {
   registerValidatedHandler,
 } from "@/main-process/communication/_shared/registerValidatedHandler";
 import { aiChatFileOpenInputSchema } from "@/schemas/ipc/aiChat";
-
-// WSL detection is memoized — /proc/sys/kernel/osrelease only changes on
-// kernel upgrade, so we read it once per process lifetime.
-let _isWSLCached: boolean | undefined;
-
-function isWSL(): boolean {
-  if (_isWSLCached !== undefined) return _isWSLCached;
-  if (platform() !== "linux") {
-    _isWSLCached = false;
-    return _isWSLCached;
-  }
-  try {
-    const release = readFileSync(
-      "/proc/sys/kernel/osrelease",
-      "utf8"
-    ).toLowerCase();
-    _isWSLCached =
-      release.includes("microsoft") || release.includes("wsl");
-  } catch {
-    _isWSLCached = false;
-  }
-  return _isWSLCached;
-}
-
-// Translate a WSL/Linux absolute path to a Windows UNC path that the
-// Windows shell can open (e.g. \\wsl.localhost\<distro>\home\...).
-// Returns null if the translation fails — callers fall back to xdg-open.
-function wslPathToWindows(linuxPath: string): string | null {
-  try {
-    const result = spawnSync("wslpath", ["-w", linuxPath], {
-      encoding: "utf8",
-    });
-    if (result.status === 0 && result.stdout) {
-      return result.stdout.trim();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 // Open the file in an external application.
 //
@@ -84,7 +43,7 @@ async function openFileInDefaultApp(filePath: string): Promise<void> {
   // Linux fallback: no portable "Open With" dialog exists natively.
   // On WSL, open via the Windows host default association.
   // Falls through to xdg-open on plain Linux or if path translation fails.
-  if (isWSL()) {
+  if (isWsl()) {
     const winPath = wslPathToWindows(filePath);
     if (winPath) {
       await openWindowsFileFromWsl(winPath);
