@@ -275,6 +275,10 @@ function stateChangedReply(
 
 class FakeWorkerClient {
   public readonly sent: WorkerRequestEnvelope[] = [];
+  public readonly sentRequests: Array<{
+    message: WorkerRequestEnvelope;
+    timeoutMs: number;
+  }> = [];
   public readonly deps: WorkerClientDeps;
   private readonly script: Map<string, ReplyFn>;
 
@@ -336,9 +340,11 @@ class FakeWorkerClient {
   }
 
   public async request(
-    message: WorkerRequestEnvelope
+    message: WorkerRequestEnvelope,
+    timeoutMs = 10_000
   ): Promise<ManagedBrowserOutboundMessage> {
     this.sent.push(message);
+    this.sentRequests.push({ message, timeoutMs });
     const reply = this.script.get(message.type);
     if (!reply) {
       throw new Error("worker_request_timeout");
@@ -2693,6 +2699,23 @@ describe("Screenshot confirmation before captcha_sensitive_flow handoff", () => 
     expect(noticeTypes(h.notices)).toContain("challenge_detected");
     expect(h.module.getStatus(status.sessionId)?.handoffReason).toBe(
       "captcha_sensitive_flow"
+    );
+  });
+});
+
+describe("start URL navigation timeout headroom", () => {
+  it("budgets IPC timeout above navigationActionMs so worker page.goto timeouts still return ACTION_RESULT", async () => {
+    const h = makeHarness();
+    await h.module.start({
+      purpose: "open example",
+      requestedStartUrl: "https://example.test/",
+    });
+    const navRequest = h.clients[0].sentRequests.find(
+      (req) => req.message.type === "RUN_ACTIONS"
+    );
+    expect(navRequest).toBeDefined();
+    expect(navRequest!.timeoutMs).toBeGreaterThan(
+      MANAGED_BROWSER_TIMEOUTS.navigationActionMs
     );
   });
 });

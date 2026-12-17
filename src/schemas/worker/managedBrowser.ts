@@ -743,6 +743,7 @@ const observationSchema = z.strictObject({
   policyUrl: z.string().max(2048).optional(),
   origin: z.string().max(512),
   title: z.string().max(300),
+  language: z.string().max(32).optional(),
   state: z.enum(["ready", "loading", "dialog", "handoff"]),
   elements: z
     .array(elementSummarySchema)

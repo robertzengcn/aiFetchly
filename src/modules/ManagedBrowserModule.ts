@@ -3288,7 +3288,7 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
           actions: [{ type: "navigate", url: input.requestedStartUrl }],
         },
       },
-      MANAGED_BROWSER_TIMEOUTS.navigationActionMs,
+      MANAGED_BROWSER_TIMEOUTS.navigationActionMs + MANAGED_BROWSER_TIMEOUTS.observeMs,
       (m) => m.type === "ACTION_RESULT" || m.type === "HANDOFF_REQUIRED"
     );
     if (
