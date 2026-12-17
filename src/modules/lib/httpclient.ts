@@ -8,7 +8,7 @@ export type HttpClientOptions = {
 import type FormDataLib from "form-data";
 import { TOKENNAME, REFRESHTOKEN } from "@/config/usersetting";
 import { RefreshTokenInvalidError } from "@/modules/tokenRefresh";
-import { resolveViteLoginBase } from "@/config/viteLoginUrl";
+import { resolveBackendApiBase } from "@/config/backendApiUrl";
 import { assertFirstPartyHubUrl } from "@/config/pluginHubUrl";
 import { userSecretKeyService } from "@/modules/fieldCipher";
 import { log } from "@/modules/Logger";
@@ -75,23 +75,7 @@ export class HttpClient {
   private _tokenInitPromise: Promise<void>;
   private _hasExplicitAuthHeader = false;
   constructor() {
-    const resolved = resolveViteLoginBase();
-    let loginUrl: string | undefined = resolved?.value;
-
-    // Validate and ensure we have a valid URL
-    if (!loginUrl || loginUrl.trim() === "") {
-      loginUrl = "http://localhost:3000";
-    }
-
-    // Validate URL format
-    try {
-      new URL(loginUrl);
-    } catch (error) {
-      log.warn(`Invalid VITE_LOGIN_URL: ${loginUrl}, falling back to default`);
-      loginUrl = "http://localhost:3000";
-    }
-
-    this.baseUrl = loginUrl + "/apis";
+    this.baseUrl = resolveBackendApiBase().value;
 
     // Worker processes don't have access to Electron APIs (app, safeStorage, etc.)
     // so Token/ElectronStoreService cannot be instantiated. Instead, use the

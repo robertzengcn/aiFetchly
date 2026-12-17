@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+env:
+  VITE_API_BASE_URL_TEST: ${{ vars.VITE_API_BASE_URL_TEST || secrets.VITE_API_BASE_URL_TEST || '' }}
+  VITE_API_BASE_URL_PROD: ${{ vars.VITE_API_BASE_URL_PROD || secrets.VITE_API_BASE_URL_PROD || '' }}
+
 jobs:
   build-windows:
     # Native modules in this Electron build still rely on node-gyp versions
@@ -114,9 +118,12 @@ jobs:
           if [[ "$hub_url" == http://* ]] && [ -z "$allow_http" ]; then
             allow_http="1"
           fi
+          api_url="$VITE_API_BASE_URL_TEST"
+          if [ "$node_env" = production ]; then api_url="$VITE_API_BASE_URL_PROD"; fi
           {
             echo "NODE_ENV=$node_env"
             echo "VITE_LOGIN_URL=$login_url"
+            if [ -n "$api_url" ]; then echo "VITE_API_BASE_URL=$api_url"; fi
             if [ -n "$hub_url" ]; then
               echo "VITE_PLUGIN_HUB_URL=$hub_url"
             fi
@@ -376,9 +383,12 @@ jobs:
           if [[ "$hub_url" == http://* ]] && [ -z "$allow_http" ]; then
             allow_http="1"
           fi
+          api_url="$VITE_API_BASE_URL_TEST"
+          if [ "$node_env" = production ]; then api_url="$VITE_API_BASE_URL_PROD"; fi
           {
             echo "NODE_ENV=$node_env"
             echo "VITE_LOGIN_URL=$login_url"
+            if [ -n "$api_url" ]; then echo "VITE_API_BASE_URL=$api_url"; fi
             if [ -n "$hub_url" ]; then
               echo "VITE_PLUGIN_HUB_URL=$hub_url"
             fi
@@ -614,6 +624,7 @@ jobs:
           {
             echo "NODE_ENV=production"
             echo "VITE_LOGIN_URL=$VITE_LOGIN_URL_PROD"
+            if [ -n "$VITE_API_BASE_URL_PROD" ]; then echo "VITE_API_BASE_URL=$VITE_API_BASE_URL_PROD"; fi
             if [ -n "$hub_url" ]; then
               echo "VITE_PLUGIN_HUB_URL=$hub_url"
             fi

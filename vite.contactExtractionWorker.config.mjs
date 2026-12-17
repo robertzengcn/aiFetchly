@@ -56,6 +56,9 @@ export default ({ mode }) => {
             // build-time-inlined literal). Without this define the packaged
             // worker fell back to http://localhost:3000 and every AI contact
             // extraction failed with ECONNREFUSED ("AI extraction error: {}").
+            'process.env.VITE_API_BASE_URL': JSON.stringify(
+                process.env.VITE_API_BASE_URL || ''
+            ),
             'process.env.VITE_LOGIN_URL': JSON.stringify(
                 process.env.VITE_LOGIN_URL || process.env.VITE_LOGIN_URL_TEST || ''
             ),

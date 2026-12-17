@@ -11,7 +11,7 @@ import {
 import { User } from "@/modules/user";
 import { CommonApiresp } from "@/entityTypes/commonType";
 import { log } from "@/modules/Logger";
-import { resolveViteLoginBase } from "@/config/viteLoginUrl";
+import { resolveBackendApiBase } from "@/config/backendApiUrl";
 
 /**
  * Token refresh response data interface
@@ -143,25 +143,7 @@ export class TokenRefreshService {
 
   // --- Refresh-success listener registry (FR-5.1) ---
   constructor() {
-    const resolved = resolveViteLoginBase();
-    let loginUrl: string | undefined = resolved?.value;
-
-    // Validate and ensure we have a valid URL
-    if (!loginUrl || loginUrl.trim() === "") {
-      loginUrl = "http://localhost:3000";
-    }
-
-    // Validate URL format
-    try {
-      new URL(loginUrl);
-    } catch (error) {
-      log.warn(
-        `Invalid VITE_LOGIN_URL: ${loginUrl}, falling back to default`
-      );
-      loginUrl = "http://localhost:3000";
-    }
-
-    this._baseUrl = loginUrl + "/apis";
+    this._baseUrl = resolveBackendApiBase().value;
     this._tokenService = new Token();
   }
 

@@ -67,6 +67,7 @@ export default defineConfig({
     MAIN_WINDOW_VITE_NAME: JSON.stringify("main_window"),
     // The E2E suite must never contact the production login backend.
     "process.env.VITE_LOGIN_URL": JSON.stringify(""),
+    "process.env.VITE_API_BASE_URL": JSON.stringify(""),
   },
   build: {
     outDir: ".vite/e2e/build",

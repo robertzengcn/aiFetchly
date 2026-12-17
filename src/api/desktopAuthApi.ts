@@ -1,5 +1,5 @@
 "use strict";
-import { resolveViteLoginBase } from "@/config/viteLoginUrl";
+import { buildBackendApiUrl } from "@/config/backendApiUrl";
 
 /**
  * Request body for POST /api/desktop-auth/exchange.
@@ -101,19 +101,12 @@ export type ExchangeResult =
 /**
  * Resolve the absolute exchange endpoint URL.
  *
- * HttpClient prefixes its baseUrl with `${VITE_LOGIN_URL}/apis`, so the
- * exchange endpoint is at `${origin}/apis/api/desktop-auth/exchange`. We
- * construct the same URL here without HttpClient so we can read the
+ * Use the shared API resolver, including the legacy website fallback.
+ * Construct the URL without HttpClient so we can read the
  * response body on non-2xx (HttpClient throws on !res.ok).
  */
 function resolveExchangeUrl(): string {
-  const resolved = resolveViteLoginBase();
-  let origin = resolved?.value;
-  if (!origin || origin.trim() === "") {
-    origin = "http://localhost:3000";
-  }
-  // Normalize: ensure no trailing slash before appending.
-  return origin.replace(/\/+$/, "") + "/apis/api/desktop-auth/exchange";
+  return buildBackendApiUrl("/api/desktop-auth/exchange");
 }
 
 /**

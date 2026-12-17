@@ -1,3 +1,5 @@
+import { resolveConfiguredBackendApiBase } from "@/config/backendApiUrl";
+import { resolveViteLoginBase } from "@/config/viteLoginUrl";
 import * as path from "path";
 
 export function getPackagedWorkerNodePath(
@@ -205,8 +207,12 @@ export function buildPackagedWorkerEnv(
     ? getPackagedWorkerNodePath(resourcesPath, existingNodePath)
     : existingNodePath;
 
+  const configuredApi = options.processEnv ? undefined : resolveConfiguredBackendApiBase();
+  const configuredLogin = options.processEnv ? undefined : resolveViteLoginBase()?.value;
   const env: NodeJS.ProcessEnv = {
     ...processEnv,
+    ...(configuredApi ? { VITE_API_BASE_URL: configuredApi } : {}),
+    ...(configuredLogin ? { VITE_LOGIN_URL: configuredLogin } : {}),
     ...options.extraEnv,
     NODE_OPTIONS: "",
     NODE_PATH: packagedNodePath,

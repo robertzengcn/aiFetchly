@@ -32,7 +32,7 @@ import {
   getOrCreateInstallId,
   newSessionId,
 } from "@/modules/diagnostics/DiagnosticIdentity";
-import { resolveViteLoginBase } from "@/config/viteLoginUrl";
+import { resolveBackendApiBase } from "@/config/backendApiUrl";
 import { Token } from "@/modules/token";
 import { TOKENNAME } from "@/config/usersetting";
 import { log } from "@/modules/Logger";
@@ -62,8 +62,8 @@ const STORAGE_BUDGET_BYTES = 200 * 1024 * 1024;
 
 /** Resolve the backend base URL via the same helper HttpClient uses. */
 function getRemoteBase(): string | null {
-  const resolved = resolveViteLoginBase();
-  return resolved?.value ?? null;
+  const resolved = resolveBackendApiBase();
+  return resolved.source === "development-fallback" ? null : resolved.value;
 }
 
 /** Path of the .debug-enabled flag file inside the diagnostics directory. */
@@ -248,7 +248,7 @@ async function buildAndUploadCrash(crashId: string): Promise<UploadResult> {
     return { reportId: null, error: "Crash record not found." };
   }
   const client = new DiagnosticUploadClient({
-    endpoint: `${base}/apis/api/crash-reports`,
+    endpoint: `${base}/api/crash-reports`,
     http: fetchHttp,
     authToken: getAuthToken(),
   });
@@ -388,7 +388,7 @@ export function registerDiagnosticsIpcHandlers(): void {
       return { reportId: null, error: "Crash record not found." };
     }
     const client = new DiagnosticUploadClient({
-      endpoint: `${base}/apis/api/crash-reports`,
+      endpoint: `${base}/api/crash-reports`,
       http: fetchHttp,
       authToken: getAuthToken(),
     });

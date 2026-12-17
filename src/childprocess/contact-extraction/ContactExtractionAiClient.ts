@@ -1,3 +1,4 @@
+import { resolveBackendApiBase } from "@/config/backendApiUrl";
 import type {
   ContactExtractionRequest,
   ContactExtractionResponse,
@@ -10,8 +11,7 @@ type ApiResponse = {
 };
 
 function getApiBaseUrl(): string {
-  const configured = process.env.VITE_LOGIN_URL?.trim();
-  return `${configured && configured.length > 0 ? configured : "http://localhost:3000"}/apis`;
+  return resolveBackendApiBase().value;
 }
 
 export async function extractContactInfoWithWorkerAi(

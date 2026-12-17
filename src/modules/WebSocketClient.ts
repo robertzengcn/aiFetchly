@@ -3,7 +3,7 @@ import { Token } from "@/modules/token";
 import { TOKENNAME } from "@/config/usersetting";
 import { BrowserWindow } from "electron";
 import { log } from "@/modules/Logger";
-import { resolveViteLoginBase } from "@/config/viteLoginUrl";
+import { buildBackendWebSocketUrl, resolveBackendApiBase } from "@/config/backendApiUrl";
 import WebSocket from "ws";
 import { SubscriptionEntitlementService } from "@/service/SubscriptionEntitlementService";
 import type {
@@ -84,31 +84,11 @@ export class WebSocketClient {
   private readonly QUEUE_MESSAGE_TTL = 5 * 60 * 1000; // 5 minutes
 
   private constructor() {
-    // Same resolution as UserController.getLoginPageUrl (process + Vite-inlined env).
-    let loginUrl: string | undefined = resolveViteLoginBase()?.value;
-
-    if (!loginUrl || loginUrl.trim() === "") {
-      // In production, fail fast if URL is not configured
-      if (process.env.NODE_ENV === "production") {
-        throw new Error("VITE_LOGIN_URL must be set in production environment");
-      }
-      // In development, use localhost as fallback
-      loginUrl = "http://localhost:3000";
-      log.warn(
-        "VITE_LOGIN_URL not set, using localhost fallback for development"
-      );
+    const resolved = resolveBackendApiBase();
+    if (resolved.source === "development-fallback" && process.env.NODE_ENV === "production") {
+      throw new Error("VITE_LOGIN_URL must be set in production environment, or configure VITE_API_BASE_URL");
     }
-
-    // Convert HTTP URL to WebSocket URL
-    // http:// -> ws://, https:// -> wss://
-    if (loginUrl.startsWith("https://")) {
-      this.baseUrl = loginUrl.replace("https://", "wss://");
-    } else {
-      this.baseUrl = loginUrl.replace("http://", "ws://");
-    }
-
-    // Append the WebSocket endpoint path (through the /apis proxy)
-    this.baseUrl = this.baseUrl + "/apis/api/ws/connect";
+    this.baseUrl = buildBackendWebSocketUrl();
   }
 
   /**
