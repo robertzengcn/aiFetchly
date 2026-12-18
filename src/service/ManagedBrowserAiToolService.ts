@@ -1394,42 +1394,12 @@ export class ManagedBrowserAiToolService {
     );
     const controlService = getDefaultAgentTaskControlService();
     controlService.register(handoffTaskId, context?.conversationId ?? "");
-    // E04: the model's `reason` is honored when it maps to a schema-valid
-    // handoff reason; everything else stays user_requested.
-    const REASON_MAP: Record<string, "login_required" | "captcha_sensitive_flow"> = {
-      login_required: "login_required",
-      login: "login_required",
-      login_wall: "login_required",
-      captcha: "captcha_sensitive_flow",
-      captcha_sensitive_flow: "captcha_sensitive_flow",
-      challenge: "captcha_sensitive_flow",
-    };
-    const requestedReason = parsed.data.reason?.toLowerCase();
-    const handoffReason =
-      requestedReason != null ? (REASON_MAP[requestedReason] ?? "user_requested") : "user_requested";
-    const skippedHandoff = await this.skipSignedInLoginHandoff(
+    const handoffReason = await this.prepareModelHandoff(
       parsed.data.session_id,
-      handoffReason
-    );
-    if (skippedHandoff !== null) {
-      return skippedHandoff;
-    }
-    const automatedSignIn = await this.tryAutomatedSignInBeforeHandoff(
-      parsed.data.session_id,
-      handoffReason,
+      parsed.data.reason ?? "",
       context
     );
-    if (automatedSignIn !== null) {
-      return automatedSignIn;
-    }
-    const skippedCaptcha = await this.skipUnverifiedCaptchaHandoff(
-      parsed.data.session_id,
-      handoffReason,
-      context?.signal
-    );
-    if (skippedCaptcha !== null) {
-      return skippedCaptcha;
-    }
+    if (typeof handoffReason !== "string") return handoffReason;
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
       reason: handoffReason,
@@ -2732,62 +2702,67 @@ export class ManagedBrowserAiToolService {
     return cached.advertised;
   }
 
-  /**
-   * A login takeover is for a real sign-in form or a challenge. A page the
-   * user is already signed into must not open the "log in yourself" card.
-   */
-  private async skipUnverifiedCaptchaHandoff(
+  /** A model-supplied reason is a hint, never proof that the user must intervene. */
+  private async prepareModelHandoff(
     sessionId: string,
-    handoffReason: string,
-    signal?: AbortSignal
-  ): Promise<Record<string, unknown> | null> {
-    if (handoffReason !== "captcha_sensitive_flow") {
-      return null;
+    reason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<"login_required" | "captcha_sensitive_flow" | "user_requested" | Record<string, unknown>> {
+    const initial = this.browserModule.getStatus(sessionId);
+    // Join an existing user wait without capturing a screenshot of user input.
+    if (initial?.state === "handoff") return "user_requested";
+    if (initial?.state === "user_login_in_progress" || initial?.state === "verifying_manual_login") {
+      return { sessionId, handoff_skipped: true, reason: "user_has_control" };
     }
-    const liveStatus = this.browserModule.getStatus(sessionId);
-    const visualCheck = await this.verifyChallengeWithScreenshot({
-      sessionId,
-      reason: handoffReason,
-      url: liveStatus?.currentOrigin ?? null,
-      signal,
-    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
-    if (visualCheck.verdict !== "not_present") {
-      return null;
+    const live = await this.browserModule.observe(sessionId).catch(() => null);
+    const current = this.browserModule.getStatus(sessionId);
+    if (current?.state === "handoff") return "user_requested";
+    if (current && STOP_CHALLENGE_STATES.has(current.state)) {
+      return this.unconfirmedVerification(sessionId);
     }
+    const challenge = /captcha|challenge|verif|turnstile|2fa|mfa|otp|two.factor|验证|驗證/i.test(reason);
+    const login = /log[ _-]?in|sign[ _-]?in|登录|登入/i.test(reason);
+    if (!challenge && recordIsLoginWall(live) && (login || this.hasPasswordPrompt(live))) {
+      const result = await this.tryAutomatedSignInBeforeHandoff(sessionId, "login_required", context);
+      return result ?? (login ? "login_required" : "user_requested");
+    }
+    if (login && !challenge && live) {
+      return { sessionId, handoff_skipped: true, reason: "already_signed_in", message: ALREADY_SIGNED_IN_GUIDANCE };
+    }
+    return this.checkModelChallenge(sessionId, context?.signal);
+  }
+
+  private hasPasswordPrompt(live: Record<string, unknown> | null): boolean {
+    return recordIsLoginWall({ notices: live?.notices });
+  }
+
+  private unconfirmedVerification(sessionId: string): Record<string, unknown> {
     return {
-      ...(liveStatus ?? { sessionId }),
       sessionId,
       handoff_skipped: true,
-      reason: "no_verification_detected",
-      message:
-        "Screenshot check confirmed there is no verification or CAPTCHA visible on the page. Continue the task without requesting a verification handoff.",
+      reason: "verification_unconfirmed",
+      message: "Vision could not confirm a challenge. Observe the page again. Do not ask the user to solve a verification or bypass it.",
     };
   }
 
-  private async skipSignedInLoginHandoff(
+  private async checkModelChallenge(
     sessionId: string,
-    handoffReason: string
-  ): Promise<Record<string, unknown> | null> {
-    if (handoffReason === "captcha_sensitive_flow") {
-      return null;
+    signal?: AbortSignal
+  ): Promise<"captcha_sensitive_flow" | Record<string, unknown>> {
+    const visualCheck = await this.verifyChallengeWithScreenshot({
+      sessionId,
+      reason: "captcha_sensitive_flow",
+      signal,
+    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+    if (signal?.aborted || visualCheck.verdict === "inconclusive") {
+      return this.unconfirmedVerification(sessionId);
     }
-    const live = await this.browserModule.observe(sessionId).catch(() => null);
-    const liveStatus = this.browserModule.getStatus(sessionId);
-    const challenged =
-      liveStatus?.state === "challenge_detected" ||
-      liveStatus?.state === "challenge_resolving";
-    if (challenged || live === null) {
-      return null;
-    }
-    if (recordIsLoginWall(live)) {
-      return null;
-    }
+    if (visualCheck.verdict === "confirmed") return "captcha_sensitive_flow";
     return {
-      ...(liveStatus ?? {}),
       sessionId,
       handoff_skipped: true,
-      reason: "already_signed_in",
-      message: ALREADY_SIGNED_IN_GUIDANCE,
+      reason: "no_verification_detected",
+      message: "No interactive verification is visible. Continue the task. On a sign-in form use browser_sign_in.",
     };
   }
 
@@ -2834,6 +2809,12 @@ export class ManagedBrowserAiToolService {
         ...(result.siteId !== undefined ? { siteId: result.siteId } : {}),
         ...(result.reasonCode !== undefined ? { reason: result.reasonCode } : {}),
       };
+    }
+    if (result.reasonCode === "verification_unconfirmed") {
+      return this.unconfirmedVerification(sessionId);
+    }
+    if (result.reasonCode === "login_outcome_unconfirmed") {
+      return { sessionId, handoff_skipped: true, reason: result.reasonCode, message: "Observe the page before taking another action. Do not resubmit credentials." };
     }
     if (result.status === "failed" && result.reasonCode === "cancelled") {
       return {

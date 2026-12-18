@@ -1,3 +1,5 @@
+import { AiChatApi } from "@/api/aiChatApi";
+import { AIProviderResolver } from "@/service/aiProvider/AIProviderResolver";
 import { describe, expect, it, vi } from "vitest";
 import {
   BrowserVerificationVisualCheckService,
@@ -46,7 +48,7 @@ describe("parseVisualVerificationVerdict", (): void => {
     });
   });
 
-  it("extracts embedded JSON or falls back to boolean regex", (): void => {
+  it("extracts embedded JSON but rejects incomplete and contradictory verdicts", (): void => {
     expect(
       parseVisualVerificationVerdict(
         'Based on the image: {"has_verification": false, "reason": "no widget"}'
@@ -58,9 +60,8 @@ describe("parseVisualVerificationVerdict", (): void => {
 
     expect(
       parseVisualVerificationVerdict('Result: "has_verification": true')
-    ).toEqual({
-      hasVerification: true,
-    });
+    ).toBeNull();
+    expect(parseVisualVerificationVerdict('{"has_verification":true} {"has_verification":false}')).toBeNull();
   });
 
   it("returns null for empty or unparseable output", (): void => {
@@ -70,6 +71,35 @@ describe("parseVisualVerificationVerdict", (): void => {
 });
 
 describe("BrowserVerificationVisualCheckService", (): void => {
+  it("uses the hosted streaming image route and joins only visible answer chunks", async (): Promise<void> => {
+    const provider = vi.spyOn(AIProviderResolver.prototype, "resolveForChat")
+      .mockReturnValue({ canUse: true, kind: "hosted" });
+    const stream = vi.spyOn(AiChatApi.prototype, "openAIChatCompletionStream")
+      .mockImplementation(async (request, onChunk): Promise<void> => {
+        expect(request.stream).toBe(true);
+        expect(request.model).toBeUndefined();
+        expect(JSON.stringify(request.messages)).not.toContain("private-token");
+        for (const content of ['{"has_verification":', 'false}']) {
+          onChunk({
+            id: "vision", object: "chat.completion.chunk", model: "vision", created: 1,
+            choices: [{ index: 0, delta: { content, reasoning_content: "ignore" }, finish_reason: null }],
+          });
+        }
+      });
+    try {
+      const service = new BrowserVerificationVisualCheckService({
+        isAiAvailable: (): boolean => true,
+        captureScreenshot: async (): Promise<{ mimeType: string; base64: string }> => ({ mimeType: "image/jpeg", base64: "ZmFrZQ==" }),
+      });
+      expect(await service.check({ sessionId: "mb_1", url: "https://example.org/?token=private-token" }))
+        .toMatchObject({ verdict: "not_present" });
+      expect(stream).toHaveBeenCalledTimes(1);
+    } finally {
+      stream.mockRestore();
+      provider.mockRestore();
+    }
+  });
+
   it("returns inconclusive without capturing screenshot when AI is unavailable", async (): Promise<void> => {
     const captureScreenshot = vi.fn();
     const completeChat = vi.fn();

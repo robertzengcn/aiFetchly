@@ -488,7 +488,8 @@ describe("account creation card", () => {
     expect(savedCredentials).toHaveLength(0);
   });
 
-  it("hands off to the CAPTCHA reason when the form carries an unsolved widget (R-CAPTCHA-01)", async (): Promise<void> => {
+  it.each(["confirmed", "inconclusive"] as const)(
+    "only opens the CAPTCHA dialog for a confirmed form challenge (%s)", async (verdict): Promise<void> => {
     fillLoginFormMock.mockClear();
     fillLoginFormMock.mockResolvedValueOnce({
       outcome: "unknown",
@@ -500,7 +501,9 @@ describe("account creation card", () => {
     failures.length = 0;
     requestHandoffMock.mockClear();
     const reg = getCredentialCardWaitRegistry();
-    const service = new BrowserCredentialLoginService();
+    const service = new BrowserCredentialLoginService({
+      verifyVisualChallenge: async (): Promise<{ verdict: typeof verdict }> => ({ verdict }),
+    });
     const pendingPromise = service.signIn({
       sessionId: "mb_signin0001",
       conversationId: "conv-captcha",
@@ -522,6 +525,13 @@ describe("account creation card", () => {
       });
     const result = await pendingPromise;
     // The widget blocks submission, so the credential has yet to be verified.
+    if (verdict === "inconclusive") {
+      expect(result).toMatchObject({ status: "failed", reasonCode: "verification_unconfirmed" });
+      expect(requestHandoffMock).not.toHaveBeenCalled();
+      expect(fillLoginFormMock).toHaveBeenCalledTimes(1);
+      expect(failures).toHaveLength(0);
+      return;
+    }
     expect(result.status).toBe("handoff_required");
     expect(result.reasonCode).toBe("captcha_in_form");
     expect(requestHandoffMock).toHaveBeenCalledWith(
@@ -794,6 +804,30 @@ describe("BrowserCredentialLoginService multi-account picker path (B02)", () => 
     });
     expect(result.reasonCode).toBe("user_cancelled");
   });
+
+  it.each(["confirmed", "not_present"] as const)(
+    "checks inferred post-submit 2FA without submitting twice (%s)", async (verdict): Promise<void> => {
+      fakeAccounts.push({ id: 205, user: "solo@example.test" });
+      fakeCredential = { ok: true, username: "solo@example.test", password: "test-value" };
+      fillLoginFormMock.mockClear().mockResolvedValueOnce({
+        outcome: "challenge", reasonCode: "challenge_2fa", filledFieldStamps: ["password"], recipe: null,
+      });
+      requestHandoffMock.mockClear();
+      const service = new BrowserCredentialLoginService({
+        verifyVisualChallenge: async (): Promise<{ verdict: typeof verdict }> => ({ verdict }),
+      });
+      const result = await service.signIn({
+        sessionId: "mb_signin0001", conversationId: "conv-2fa", intent: "login",
+      });
+      expect(fillLoginFormMock).toHaveBeenCalledTimes(1);
+      if (verdict === "confirmed") {
+        expect(requestHandoffMock).toHaveBeenCalledWith("mb_signin0001", "mfa_prompt");
+      } else {
+        expect(result).toMatchObject({ status: "failed", reasonCode: "login_outcome_unconfirmed" });
+        expect(requestHandoffMock).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   it("a cancelled picker opens the handoff instead of signing in", async () => {
     fakeAccounts.push(

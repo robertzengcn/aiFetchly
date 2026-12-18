@@ -1320,6 +1320,9 @@ export class BrowserCredentialLoginService {
     "form_not_found",
     "ambiguous_password_field",
     "captcha_in_form",
+    "cancelled",
+    "verification_unconfirmed",
+    "login_outcome_unconfirmed",
   ]);
 
   private fillOutcomeStartsCooldown(result: {
@@ -1349,30 +1352,17 @@ export class BrowserCredentialLoginService {
     );
   }
 
-  /**
-   * A-FR-09/E18/R-CAPTCHA-01: the handoff dialog reason matches the
-   * failure — a rejected password is NOT a generic login wall; 2FA is
-   * NOT a CAPTCHA; an unsolved human-verification widget in the form
-   * needs the USER, and non-CAPTCHA form safety issues fall back to
-   * login_required instead of falsely asking the user to solve a CAPTCHA.
-   */
+  /** Only visually confirmed challenges reach this handoff branch. */
   private static handoffReasonForFill(result: {
     readonly outcome: string;
     readonly reasonCode: string | null;
-  }): "login_required" | "captcha_sensitive_flow" {
-    if (result.reasonCode === "captcha_in_form") {
-      return "captcha_sensitive_flow";
-    }
-    if (
-      result.outcome === "wrong_credential" ||
-      result.reasonCode === "wrong_password"
-    ) {
-      return "login_required";
-    }
+  }): "login_required" | "captcha_sensitive_flow" | "mfa_prompt" {
     if (result.reasonCode === "challenge_2fa" || result.reasonCode === "otp") {
-      return "login_required";
+      return "mfa_prompt";
     }
-    return "login_required";
+    return result.reasonCode === "captcha_in_form" || result.outcome === "challenge"
+      ? "captcha_sensitive_flow"
+      : "login_required";
   }
 
   /**
@@ -1438,18 +1428,26 @@ export class BrowserCredentialLoginService {
         : {}),
     };
     const result = await browserModule.fillLoginForm(input.sessionId, basePayload);
-    if (result.reasonCode !== "captcha_in_form") {
-      return result;
-    }
+    const beforeSubmit = result.reasonCode === "captcha_in_form";
+    if (!beforeSubmit && result.outcome !== "challenge") return result;
     const visualCheck = await this.verifyVisualChallenge({
       sessionId: input.sessionId,
-      reason: "captcha_in_form",
-      challengeKind: "captcha_in_form",
+      reason: result.reasonCode,
+      challengeKind: result.reasonCode,
       url: browserModule.getStatus(input.sessionId)?.currentOrigin ?? null,
       signal: input.signal,
     }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
-    if (visualCheck.verdict !== "not_present") {
-      return result;
+    if (input.signal?.aborted) {
+      return { ...result, outcome: "unknown", reasonCode: "cancelled" };
+    }
+    if (visualCheck.verdict === "inconclusive") {
+      return { ...result, outcome: "unknown", reasonCode: "verification_unconfirmed" };
+    }
+    if (visualCheck.verdict === "confirmed") return result;
+    // A disappearing password field alone cannot establish 2FA or success.
+    // Never submit credentials twice after a possible navigation.
+    if (!beforeSubmit) {
+      return { ...result, outcome: "unknown", reasonCode: "login_outcome_unconfirmed" };
     }
     return browserModule.fillLoginForm(input.sessionId, {
       ...basePayload,

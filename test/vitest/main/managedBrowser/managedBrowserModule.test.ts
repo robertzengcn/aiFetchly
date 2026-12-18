@@ -2663,6 +2663,54 @@ describe("Screenshot confirmation before captcha_sensitive_flow handoff", () => 
     ).toBe(false);
   });
 
+  it("holds automation without asking the user on a vision failure and retries on observation", async (): Promise<void> => {
+    const verifyChallengeWithScreenshot = vi.fn()
+      .mockResolvedValueOnce({ verdict: "inconclusive" })
+      .mockResolvedValueOnce({ verdict: "not_present" });
+    let sessionId = "";
+    const h = makeHarness({
+      verifyChallengeWithScreenshot,
+      startScript: {
+        DISMISS_FALSE_CHALLENGE: () => stateChangedReply(sessionId, "ready", "false_challenge_cleared"),
+      },
+    });
+    sessionId = (await h.module.start({ accountId: ACCOUNT_ID, purpose: "t" })).sessionId;
+    h.clients[0].deps.onEvent({
+      ...replyBase(sessionId),
+      type: "HANDOFF_REQUIRED",
+      reason: "captcha_sensitive_flow",
+      challenge: { challengeId: "ch_retry0001", kind: "captcha_image", evidenceCodes: ["url_captcha_marker"] },
+    } as unknown as OutboundEvent);
+    await vi.waitFor((): void => {
+      expect(h.module.getStatus(sessionId)?.state).toBe("challenge_detected");
+    });
+    expect(h.module.getStatus(sessionId)?.handoffReason).toBeNull();
+    expect(h.clients[0].sent.some((m): boolean => m.type === "DISMISS_FALSE_CHALLENGE")).toBe(false);
+    await h.module.observe(sessionId);
+    expect(h.module.getStatus(sessionId)?.state).toBe("ready");
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(2);
+    expect(h.statuses.some((s): boolean => s.state === "handoff")).toBe(false);
+  });
+
+  it("still permits an explicit user takeover when vision is unavailable", async (): Promise<void> => {
+    const h = makeHarness({
+      verifyChallengeWithScreenshot: async (): Promise<{ verdict: "inconclusive" }> => ({ verdict: "inconclusive" }),
+    });
+    const { sessionId } = await h.module.start({ accountId: ACCOUNT_ID, purpose: "t" });
+    h.clients[0].deps.onEvent({
+      ...replyBase(sessionId),
+      type: "HANDOFF_REQUIRED",
+      reason: "captcha_sensitive_flow",
+      challenge: null,
+    } as unknown as OutboundEvent);
+    await vi.waitFor((): void => {
+      expect(h.module.getStatus(sessionId)?.state).toBe("challenge_detected");
+    });
+    expect(await h.module.requestHandoff(sessionId)).toMatchObject({
+      state: "handoff", handoffReason: "user_requested",
+    });
+  });
+
   it("opens captcha_sensitive_flow handoff and publishes challenge_detected notice when screenshot confirms verification", async () => {
     const verifyChallengeWithScreenshot = vi.fn(async () => ({
       verdict: "confirmed" as const,

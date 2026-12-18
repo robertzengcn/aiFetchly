@@ -321,7 +321,7 @@ export const browserCaptureScreenshotToolSchema = lazySchema(() =>
 export const browserRequestHandoffToolSchema = lazySchema(() =>
   z.strictObject({
     session_id: sessionIdSchema,
-    reason: z.string().max(64).optional(),
+    reason: z.string().max(400).optional(),
   })
 );
 

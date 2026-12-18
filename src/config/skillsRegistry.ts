@@ -5683,10 +5683,10 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_request_handoff",
       description:
-        "Pause AI control and hand the browser window to the user for a CAPTCHA or two-factor " +
-        "challenge. Do not use this to ask the user to log in. If the page is already signed in, " +
-        "or it is not a sign-in form, do not call this tool. Sign-in uses browser_sign_in, and " +
-        "only on a visible login or registration form. The session waits; the user confirms via the session card. " +
+        "Use browser_sign_in first for a login form. Request user control only for an active, visible " +
+        "CAPTCHA or two-factor prompt. A script, iframe, passive badge or loading page is insufficient. " +
+        "Wait for screenshot confirmation before telling the user a challenge exists. If handoff_skipped " +
+        "is true, follow the result and do not ask the user to take over. " +
         "Do NOT call browser_stop_session during or after requesting a handoff; keep the browser open for the user.",
       parameters: {
         type: "object",
@@ -5694,7 +5694,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           session_id: { type: "string", description: "Session id." },
           reason: {
             type: "string",
-            description: "Optional short reason recorded with the handoff.",
+            enum: ["captcha", "2fa", "login_required"],
+            description: "Use captcha or 2fa only for a visible interactive challenge. Login uses browser_sign_in first.",
           },
         },
         required: ["session_id"],

@@ -148,6 +148,7 @@ function makeService(overrides: {
   signInEnabled?: boolean;
   alwaysAllowActions?: boolean;
   aiEnabled?: boolean;
+  verifyChallengeWithScreenshot?: ManagedBrowserAiToolServiceDeps["verifyChallengeWithScreenshot"];
   cacheModule?: { clearCache: (input: unknown) => Promise<unknown> };
 }): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
@@ -159,6 +160,8 @@ function makeService(overrides: {
     ),
     classifier: new BrowserActionRiskClassifier(),
     isAiEnabled: () => overrides.aiEnabled ?? true,
+    verifyChallengeWithScreenshot: overrides.verifyChallengeWithScreenshot ??
+      (async (): Promise<{ verdict: "confirmed" }> => ({ verdict: "confirmed" })),
     cacheModule:
       overrides.cacheModule ??
       ({
@@ -1991,7 +1994,8 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     );
   });
 
-  it("attempts automated sign-in before manual handoff for login_required and skips handoff on success", async () => {
+  it.each(["login_required", undefined, "Please log in to continue"])(
+    "tries automated sign-in on a live password form before handoff (%s)", async (reason): Promise<void> => {
     const { getDefaultBrowserCredentialLoginService } = await import(
       "@/service/browserLogin/BrowserCredentialLoginService"
     );
@@ -2023,7 +2027,7 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
       defaultModuleHolder.current = module;
       const service = makeService({ module });
       const result = (await service.requestHandoff(
-        { session_id: SESSION_ID, reason: "login_required" },
+        { session_id: SESSION_ID, reason },
         AGENT_CTX
       )) as Record<string, unknown>;
       expect(signInSpy).toHaveBeenCalledWith(
@@ -2192,6 +2196,32 @@ describe("browser_stop_session user-control and challenge guards", () => {
     );
     expect(module.stop).toHaveBeenCalledWith(SESSION_ID, "user_stop");
     expect(result.state).toBe("stopped");
+  });
+
+  it.each([
+    undefined, "verification_required", "2FA",
+    "The signup form has a reCAPTCHA Enterprise frame. Please complete it and then continue.",
+  ])("requires visual evidence for a suggested challenge (%s)", async (reason): Promise<void> => {
+    const module = makeModule();
+    defaultModuleHolder.current = module;
+    const verifyChallengeWithScreenshot = vi.fn(async (): Promise<{ verdict: "not_present" }> => ({ verdict: "not_present" }));
+    const service = makeService({ module, verifyChallengeWithScreenshot });
+    const result = await service.requestHandoff({ session_id: SESSION_ID, reason }, CTX);
+    expect(result.reason).toBe("no_verification_detected");
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+  });
+
+  it("does not turn a vision error into a verification popup", async (): Promise<void> => {
+    const module = makeModule();
+    defaultModuleHolder.current = module;
+    const service = makeService({
+      module,
+      verifyChallengeWithScreenshot: async (): Promise<never> => { throw new Error("Bad Request"); },
+    });
+    const result = await service.requestHandoff({ session_id: SESSION_ID, reason: "captcha" }, CTX);
+    expect(result).toMatchObject({ handoff_skipped: true, reason: "verification_unconfirmed" });
+    expect(module.requestHandoff).not.toHaveBeenCalled();
   });
 
   it("skips captcha handoff when visual screenshot check confirms no verification is on screen", async (): Promise<void> => {

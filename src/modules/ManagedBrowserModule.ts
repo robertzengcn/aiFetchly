@@ -195,6 +195,7 @@ interface ActiveSessionRecord {
   pageTitle: string | null;
   pageRevision: number;
   authenticated: boolean | null;
+  unconfirmedChallenge?: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>;
   handoffReason: ManagedBrowserHandoffReason | null;
   handoffBaseAtEpochMs: number | null;
   handoffExpiresAtEpochMs: number | null;
@@ -1572,8 +1573,12 @@ export class ManagedBrowserModule {
   // -----------------------------------------------------------------------
 
   public async observe(sessionId: string): Promise<BrowserObservation> {
-    await this.awaitPendingChallengeConfirmation(sessionId);
     const record = this.requireSession(sessionId);
+    if (record.unconfirmedChallenge && record.state === "challenge_detected") {
+      record.state = "challenge_resolving";
+      this.startCaptchaVisualConfirmation(record, record.unconfirmedChallenge);
+    }
+    await this.awaitPendingChallengeConfirmation(sessionId);
     this.guard(record, "OBSERVE");
     const message = await this.requestWorker(
       record,
@@ -1805,13 +1810,20 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     reason: ManagedBrowserHandoffReason = "user_requested"
   ): Promise<SafeManagedBrowserStatus> {
     const record = this.requireSession(sessionId);
-    this.guard(record, "BEGIN_HANDOFF");
+    // On an inconclusive check the worker is already in handoff. The
+    // user can still explicitly take control from the session card.
+    const manual = reason === "user_requested" || reason === "user_paused";
+    if (!manual || !record.unconfirmedChallenge || record.state !== "challenge_detected") {
+      this.guard(record, "BEGIN_HANDOFF");
+    }
     await this.requestWorker(
       record,
       { type: "BEGIN_HANDOFF", reason },
       MANAGED_BROWSER_TIMEOUTS.singleActionMs,
       (m) => m.type === "SESSION_STATE_CHANGED"
     );
+    delete record.unconfirmedChallenge;
+    this.pendingChallengeEvents.delete(sessionId);
     record.state = "handoff";
     record.handoffReason = reason;
     // C04/M-FR-13: the window marker follows control — the takeover
@@ -3374,12 +3386,12 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     await this.awaitPendingChallengeConfirmation(record.sessionId);
-    if (record.state === "ready") {
+    if (record.state === "ready" || record.unconfirmedChallenge) {
       return {
         ...outbound,
         observation: {
           ...outbound.observation,
-          state: "ready",
+          state: record.state,
         },
       } as ManagedBrowserOutboundMessage;
     }
@@ -3420,6 +3432,16 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
       this.pendingChallengeEvents.delete(record.sessionId);
       return;
     }
+    if (record.state !== "challenge_resolving") return;
+    if (verdict === "inconclusive") {
+      // The worker stays paused. A fresh observation can retry without
+      // inventing a CAPTCHA or dismissing a potentially real challenge.
+      record.unconfirmedChallenge = event;
+      record.state = "challenge_detected";
+      this.pushStatus(record);
+      return;
+    }
+    delete record.unconfirmedChallenge;
     this.pendingChallengeEvents.delete(record.sessionId);
     if (verdict === "not_present") {
       await this.dismissFalseCaptchaHandoff(
