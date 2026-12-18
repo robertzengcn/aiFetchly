@@ -868,24 +868,23 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
   {
     name: "read_attachment_content",
     description:
-      "Read a file the user attached to this chat, or a saved tool result when attachment_ref is an out_ id. " +
-      "For an upload, copy attachment_ref from the Attached files block (timestamp-uuid, hyphens only). " +
-      "Do not pass a file path or file name. " +
-      "A saved tool-result id (out_...) is not an attachment: prefer tool_result_read with output_id. " +
-      "If an out_ id is passed here, this tool reads that saved result and returns its text plus next_cursor.",
+      "Read the converted Markdown of a document uploaded to this conversation when you need its contents to summarize, quote, or analyze it. " +
+      "Find the matching file_name in the staged attachments listed in the chat and copy its generated attachment_ref exactly. " +
+      "For files in the approved workspace, use file_read with path. For saved tool results (out_...), use tool_result_read with output_id.",
     parameters: {
       type: "object",
       properties: {
         attachment_ref: {
           type: "string",
           description:
-            "Exact attachment_ref from an Attached files block, or a saved tool-result id (out_...). " +
-            "Copy it verbatim. Not a file path or file name.",
+            "Required generated ID (timestamp followed by a UUID) from the matching staged attachment's attachment_ref field. " +
+            "Use file_name to identify the entry, then copy the attachment_ref value verbatim.",
         },
         max_length: {
           type: "number",
           description:
-            "Optional maximum characters to return to avoid overly large tool results.",
+            "Optional character limit for the beginning of the staged Markdown (1,000 to 300,000). Use a smaller value for a preview. " +
+            "If truncated is true, use a larger value when more of the document is needed.",
           default: 120000,
         },
       },

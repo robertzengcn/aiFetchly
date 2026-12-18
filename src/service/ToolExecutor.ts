@@ -1780,24 +1780,22 @@ export class ToolExecutor {
         ? toolParams.attachment_ref.trim()
         : "";
 
-    if (!attachmentRef) {
-      return {
-        success: false,
-        error:
-          "attachment_ref parameter is required and must be a non-empty string",
-      };
-    }
-
-    // Staged attachment ids are timestamp-uuid (letters, digits, hyphens).
-    // Reject other shapes here so a bad ref does not throw a stack into the
-    // model transcript. `out_` ids are saved tool results, not attachments.
     if (!/^[a-zA-Z0-9-]+$/.test(attachmentRef)) {
-      const savedOutput = attachmentRef.startsWith("out_");
+      if (attachmentRef.startsWith("out_")) {
+        return {
+          success: false,
+          error:
+            "attachment_ref is a saved tool-result id (out_...), not a chat attachment. Call tool_result_read with output_id set to that value.",
+        };
+      }
       return {
         success: false,
-        error: savedOutput
-          ? "attachment_ref is a saved tool-result id (out_...), not a chat attachment. Call tool_result_read with output_id set to that value."
-          : "Invalid attachment reference. Use the attachment_ref from the Attached files block (letters, digits, and hyphens only).",
+        error: attachmentRef
+          ? "Invalid attachment reference. Use the generated attachment_ref from the matching Attached files entry."
+          : "attachment_ref parameter is required and must be a non-empty string",
+        recovery:
+          "For an upload, match its file_name in Attached files and retry with that entry's exact attachment_ref. " +
+          "For a file in the approved workspace, call file_read with path. If an intended upload has no attachment entry, ask the user to attach it.",
       };
     }
 

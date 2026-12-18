@@ -4,6 +4,10 @@ import {
   type StagedAttachmentReference,
 } from "@/service/DocumentService";
 import {
+  appendStagedAttachmentDisplayContext,
+  appendStagedAttachmentToolContext,
+} from "@/service/StagedAttachmentContext";
+import {
   GeneratedImageReferenceError,
   type GeneratedImageReferenceErrorCode,
 } from "@/entityTypes/generatedImageReferenceTypes";
@@ -271,32 +275,16 @@ export class AIChatPendingMessagePreparationService {
       // Documents that failed staging are skipped (same as engine path).
     }
 
-    let displayContent = request.message || "";
-    if (stagedRefs.length > 0) {
-      const enrichLines = [
-        "",
-        `Attached ${stagedRefs.length} file(s) are staged locally and available below.`,
-        "A `read_attachment_content` tool is available to load their contents.",
-        ...stagedRefs.map(
-          (ref, i) =>
-            `${i + 1}. file_name="${ref.fileName}" attachment_ref="${
-              ref.refId
-            }" file_path="${
-              ref.filePath
-            }" → call \`read_attachment_content\` with attachment_ref="${
-              ref.refId
-            }" to load this file. For local shell tools, use file_path to access the file directly on disk.`
-        ),
-      ];
-      displayContent = displayContent
-        ? `${displayContent}\n\n${enrichLines.join("\n")}`
-        : enrichLines.join("\n");
-    }
+    const originalMessage = request.message || "";
+    let displayContent = appendStagedAttachmentDisplayContext(
+      originalMessage,
+      stagedRefs
+    );
 
     // 3. Resolve pasted-text placeholders, then @-mentions.
     const pastedTextResolution =
       await new PastedTextResolutionService().resolveMessage(
-        displayContent,
+        originalMessage,
         request.pastedContents
       );
     const atMentionResolution =
@@ -304,7 +292,10 @@ export class AIChatPendingMessagePreparationService {
         conversationId,
         pastedTextResolution.modelMessage
       );
-    let modelContent = atMentionResolution.modelMessage;
+    let modelContent = appendStagedAttachmentToolContext(
+      atMentionResolution.modelMessage,
+      stagedRefs
+    );
 
     // 4. Resolve generated-image edit references into durable image bytes.
     let generatedRefMetadata: ChatV2MessageMetadata["generatedImageReferences"] =
