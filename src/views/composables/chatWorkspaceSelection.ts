@@ -2,7 +2,10 @@ import { inject, type InjectionKey } from "vue";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
 import { useSelectedConversationStore } from "@/views/store/selectedConversation";
 import { useChatModelsStore } from "@/views/store/chatModels";
-import { createWorkspaceConversationId } from "@/views/api/aiChatWorkspace";
+import {
+  createWorkspaceConversationId,
+  deleteConversation,
+} from "@/views/api/aiChatWorkspace";
 import { approveWorkspace, setWorkspace } from "@/views/api/workspace";
 import type { WorkspaceConversationSummary } from "@/entityTypes/aiChatWorkspaceTypes";
 
@@ -84,8 +87,12 @@ async function bindConversationToProject(
     throw new Error("Failed to bind workspace for new chat");
   }
   if (target.approvalState === "approved") {
-    const approved = await approveWorkspace(created.id);
+    const approved = await approveWorkspace(created.id).catch(() => null);
     if (!approved) {
+      // FR-02.3: the binding + projection row already exist — remove them so
+      // no empty "phantom" chat lingers in the folder after the next
+      // bootstrap (best effort; the approval failure is what the user sees).
+      await deleteConversation(conversationId).catch(() => undefined);
       throw new Error("Failed to approve workspace for new chat");
     }
   }

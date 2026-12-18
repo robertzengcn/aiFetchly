@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 const setWorkspaceMock = vi.hoisted(() => vi.fn());
 const approveWorkspaceMock = vi.hoisted(() => vi.fn());
 const loadSelectionMock = vi.hoisted(() => vi.fn());
+const deleteConversationMock = vi.hoisted(() => vi.fn());
 const requestRefreshMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/views/api/workspace", () => ({
@@ -13,6 +14,7 @@ vi.mock("@/views/api/workspace", () => ({
 
 vi.mock("@/views/api/aiChatWorkspace", () => ({
   createWorkspaceConversationId: vi.fn(() => "v2-new"),
+  deleteConversation: deleteConversationMock,
   bootstrapWorkspace: vi.fn().mockResolvedValue({
     workspaces: [],
     unassigned: [],
@@ -84,6 +86,8 @@ beforeEach(() => {
   approveWorkspaceMock.mockReset();
   loadSelectionMock.mockReset();
   loadSelectionMock.mockResolvedValue(undefined);
+  deleteConversationMock.mockReset();
+  deleteConversationMock.mockResolvedValue({ deleted: true });
   requestRefreshMock.mockReset();
   setWorkspaceMock.mockResolvedValue(bindingRecord());
   approveWorkspaceMock.mockResolvedValue(
@@ -152,14 +156,36 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
     expect(store.unassigned).toEqual([]);
   });
 
-  it("throws on approval failure and selects nothing", async () => {
+  it("throws on approval failure, removes the orphan row, and selects nothing (FR-02.3)", async () => {
     seedGroup();
     approveWorkspaceMock.mockResolvedValue(null);
     await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
       "Failed to approve workspace for new chat"
     );
+    // The binding + projection row already existed — they are cleaned up so
+    // no empty "phantom" chat lingers in the folder after the next bootstrap.
+    expect(deleteConversationMock).toHaveBeenCalledWith("v2-new");
     expect(loadSelectionMock).not.toHaveBeenCalled();
     expect(useChatWorkspaceStore().unassigned).toEqual([]);
+  });
+
+  it("cleans up and still throws when the approval IPC itself fails", async () => {
+    seedGroup();
+    approveWorkspaceMock.mockRejectedValue(new Error("ipc down"));
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "Failed to approve workspace for new chat"
+    );
+    expect(deleteConversationMock).toHaveBeenCalledWith("v2-new");
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+  });
+
+  it("does not delete anything when the bind itself fails", async () => {
+    seedGroup();
+    setWorkspaceMock.mockResolvedValue(null);
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "Failed to bind workspace for new chat"
+    );
+    expect(deleteConversationMock).not.toHaveBeenCalled();
   });
 
   it("without a target keeps the global New chat behaviour (unassigned)", async () => {
