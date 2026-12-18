@@ -105,10 +105,14 @@ import {
   USERSDBPATH,
   USERID,
 } from "@/config/usersetting";
-import { registerAiChatWorkspaceIpcHandlers } from "@/main-process/communication/ai-chat-workspace-ipc";
+import {
+  registerAiChatWorkspaceIpcHandlers,
+  resetAiChatWorkspaceCoordinatorForScopeChange,
+} from "@/main-process/communication/ai-chat-workspace-ipc";
 import {
   getQueryEngine,
   getQueueService,
+  resetAiChatV2RuntimeForDatabaseSwitch,
 } from "@/main-process/communication/ai-chat-v2-ipc";
 import { AIChatV2EventBroadcaster } from "@/service/AIChatV2EventBroadcaster";
 
@@ -219,6 +223,14 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
   });
 
   beforeEach(async () => {
+    // The queue, engine, and coordinator are process singletons. This file
+    // replaces the SQLite file at the same path, so the path check does not
+    // drop them. Drop them before the file is deleted so the next case
+    // claims and promotes on the new connection.
+    resetAiChatV2RuntimeForDatabaseSwitch();
+    resetAiChatWorkspaceCoordinatorForScopeChange();
+    AIChatV2EventBroadcaster.getInstance().clearWindows();
+
     cleanDbFiles();
     (SqliteDb as unknown as { instance: unknown }).instance = null;
     (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath = null;

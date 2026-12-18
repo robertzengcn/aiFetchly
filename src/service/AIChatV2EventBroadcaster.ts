@@ -40,6 +40,11 @@ export class AIChatV2EventBroadcaster {
     return AIChatV2EventBroadcaster.instance;
   }
 
+  /** Drop every broadcast target. The next register starts from an empty set. */
+  clearWindows(): void {
+    this.windows.clear();
+  }
+
   /** Register a window as a broadcast target (wired at IPC registration). */
   register(win: BrowserWindow): void {
     const view = win as unknown as BroadcastWindow;

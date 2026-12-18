@@ -56,6 +56,7 @@ import {
   serializeHistoryTimestamp,
   validateAndStageGeneratedImageFields,
 } from "@/main-process/communication/ai-chat-v2-ipc";
+import { registerAiChatScopeChangeHook } from "@/main-process/communication/aiChatScopeChangeHook";
 import { userSafeError, pendingErrorCode } from "@/service/AIChatErrorMapper";
 import { aiChatQueueCounters } from "@/service/AIChatQueueCounters";
 import { Token } from "@/modules/token";
@@ -246,6 +247,15 @@ let backfillInFlight: Promise<void> | null = null;
 export function resetWorkspaceBackfillForScopeChange(): void {
   backfillStarted = false;
   backfillInFlight = null;
+}
+
+/**
+ * Drop the workspace coordinator so the next use binds a new engine to the
+ * current database. Same-path SqliteDb replacement does not change
+ * USERSDBPATH, so the engine's path check will not rebuild this singleton.
+ */
+export function resetAiChatWorkspaceCoordinatorForScopeChange(): void {
+  coordinatorInstance = null;
 }
 
 function toMessageView(row: {
@@ -1022,6 +1032,11 @@ export function registerAiChatWorkspaceIpcHandlers(): void {
     }
   });
 }
+
+registerAiChatScopeChangeHook(() => {
+  resetWorkspaceBackfillForScopeChange();
+  resetAiChatWorkspaceCoordinatorForScopeChange();
+});
 
 function parsePayload(data: unknown): unknown {
   if (typeof data === "string" && data.length > 0) {
