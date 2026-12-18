@@ -755,33 +755,44 @@ describe("BrowserCredentialLoginService multi-account picker path (B02)", () => 
     expect(JSON.stringify(result)).not.toContain("sentinel-picker-password");
   });
 
-  it("shows the account picker card (not credential card) when one saved account exists and login has no accountId", async () => {
+  it("uses the only eligible account without a picker or manual takeover", async (): Promise<void> => {
     fakeAccounts.push({ id: 205, user: "solo@example.test" });
     fakeCredential = {
-      ok: true as const,
+      ok: true,
       username: "solo@example.test",
       password: "sentinel-solo-password",
     };
-    const pickerReg = getAccountPickerWaitRegistry();
-    const credReg = getCredentialCardWaitRegistry();
-    const pickerSeen: Array<{ requestId: string; conversationId: string; candidates: unknown }> = [];
-    pickerReg.setSink((request) => pickerSeen.push(request));
-    const service = new BrowserCredentialLoginService();
-    const pendingPromise = service.signIn({
+    const picker = getAccountPickerWaitRegistry();
+    const offered = vi.fn();
+    picker.setSink((request): void => {
+      offered();
+      picker.consume(request)?.resolve({ accountId: null, cancelled: true });
+    });
+    requestHandoffMock.mockClear();
+    const result = await new BrowserCredentialLoginService().signIn({
       sessionId: "mb_signin0001",
       conversationId: "conv-picker-single",
       intent: "login",
     });
-    await vi.waitFor(() => expect(pickerSeen).toHaveLength(1));
-    expect(credReg.listForConversation("conv-picker-single")).toHaveLength(0);
-    expect(pickerSeen[0]!.candidates).toHaveLength(1);
-    pickerReg.consume({
-      requestId: pickerSeen[0]!.requestId,
-      conversationId: "conv-picker-single",
-    })!.resolve({ accountId: 205, cancelled: false });
-    const result = await pendingPromise;
-    expect(result.status).toBe("signed_in");
-    expect(result.accountId).toBe(205);
+    expect(result).toMatchObject({ status: "signed_in", accountId: 205 });
+    expect(offered).not.toHaveBeenCalled();
+    expect(requestHandoffMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("sentinel-solo-password");
+  });
+
+  it("asks before using a sole account that conflicts with the requested username", async (): Promise<void> => {
+    fakeAccounts.push({ id: 205, user: "solo@example.test" });
+    const picker = getAccountPickerWaitRegistry();
+    picker.setSink((request): void => {
+      picker.consume(request)?.resolve({ accountId: null, cancelled: true });
+    });
+    const result = await new BrowserCredentialLoginService().signIn({
+      sessionId: "mb_signin0001",
+      conversationId: "conv-picker-conflict",
+      usernameHint: "other@example.test",
+      intent: "login",
+    });
+    expect(result.reasonCode).toBe("user_cancelled");
   });
 
   it("a cancelled picker opens the handoff instead of signing in", async () => {

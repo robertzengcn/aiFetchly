@@ -629,15 +629,12 @@ export class BrowserCredentialLoginService {
       `[browser-sign-in-card] accounts=${candidates.length} conversation=${displayConversationOf(input)} domain=${site.registrableDomain}`
     );
 
+    const preferred = preferredLoginAccount(input, refreshed?.accountId ?? status.accountId, candidates);
     let chosen: { id: number; user: string } | null = null;
-    if (input.accountId) {
-      const found = candidates.find((c) => c.id === input.accountId);
-      if (!found) {
-        return { status: "failed", reasonCode: "account_not_eligible" };
-      }
-      chosen = found;
-    // When saved accounts exist for login without explicit accountId,
-    // show the account picker card so the user chooses which account to use.
+    if (preferred) {
+      chosen = preferred;
+    } else if (input.accountId) {
+      return { status: "failed", reasonCode: "account_not_eligible" };
     } else if (candidates.length === 0) {
       // A-FR-03/05: post a credential card and wait INSIDE the job.
       const { request, promise } = registry.create({
@@ -1809,4 +1806,20 @@ async function hasSavedAccountsForOrigin(origin: string): Promise<boolean> {
 
 function fillModeOf(intent: BrowserSignInInput["intent"]): "login" | "register" {
   return intent === "login" ? "login" : "register";
+}
+
+/** Never switch a bound session or override a conflicting username implicitly. */
+function preferredLoginAccount(
+  input: BrowserSignInInput,
+  boundId: number,
+  candidates: readonly { id: number; user: string }[]
+): { id: number; user: string } | undefined {
+  if (input.accountId) {
+    return candidates.find((candidate): boolean => candidate.id === input.accountId);
+  }
+  const preferred = boundId
+    ? candidates.find((candidate): boolean => candidate.id === boundId)
+    : candidates.length === 1 ? candidates[0] : undefined;
+  const hint = input.usernameHint?.trim();
+  return hint && hint !== preferred?.user ? undefined : preferred;
 }

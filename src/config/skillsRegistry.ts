@@ -6009,7 +6009,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
         "browser_evaluate_script. When saved accounts already exist for the site, choose " +
-        "intent \"login\" (shows only the account list card for the user to pick), " +
+        "intent \"login\" (tries the bound or only eligible saved account first, and asks if ambiguous), " +
         "intent \"register\" (shows the Secure credentials store card to create an account), or " +
         "intent \"update\" (shows the Secure credentials store card so the user can update credentials). " +
         "If no saved account exists, or intent is register/update, the app shows the Secure credentials " +
