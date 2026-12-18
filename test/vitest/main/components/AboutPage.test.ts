@@ -83,8 +83,9 @@ describe("AboutPage website URL", () => {
     vi.clearAllMocks();
   });
 
-  it("displays the website URL from VITE_LOGIN_URL (.env)", async () => {
-    vi.stubEnv("VITE_LOGIN_URL", "https://about-test.example.com");
+  it("displays the website URL from VITE_WEBSITE_URL (.env)", async () => {
+    vi.stubEnv("VITE_WEBSITE_URL", "https://about-test.example.com");
+    vi.stubEnv("VITE_LOGIN_URL", "https://api-host.example.com");
     appApiMocks.getAppInfoMock.mockResolvedValue(APP_INFO);
     appApiMocks.getUpdateStatusMock.mockResolvedValue(UPDATE_IDLE);
     appApiMocks.onUpdateStatusMock.mockImplementation(() => vi.fn());
@@ -93,11 +94,13 @@ describe("AboutPage website URL", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("https://about-test.example.com");
+    expect(wrapper.text()).not.toContain("https://api-host.example.com");
     wrapper.unmount();
   });
 
-  it("falls back to the default website when VITE_LOGIN_URL is empty", async () => {
-    vi.stubEnv("VITE_LOGIN_URL", "");
+  it("falls back to the default website when VITE_WEBSITE_URL is empty", async () => {
+    vi.stubEnv("VITE_WEBSITE_URL", "");
+    vi.stubEnv("VITE_LOGIN_URL", "https://api-host.example.com");
     appApiMocks.getAppInfoMock.mockResolvedValue(APP_INFO);
     appApiMocks.getUpdateStatusMock.mockResolvedValue(UPDATE_IDLE);
     appApiMocks.onUpdateStatusMock.mockImplementation(() => vi.fn());
@@ -106,6 +109,7 @@ describe("AboutPage website URL", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain(AIFETCHLY_WEBSITE_URL);
+    expect(wrapper.text()).not.toContain("https://api-host.example.com");
     wrapper.unmount();
   });
 });

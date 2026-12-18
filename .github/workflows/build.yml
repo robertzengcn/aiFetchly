@@ -80,6 +80,10 @@ jobs:
             echo "::error::secrets.VITE_LOGIN_URL_TEST is empty. Add it in repo Settings > Secrets, or fork PRs cannot use secrets."
             exit 1
           fi
+          if [ -z "${{ secrets.VITE_WEBSITE_URL_TEST }}" ]; then
+            echo "::error::secrets.VITE_WEBSITE_URL_TEST is empty. Add the public About-page website in repo Settings > Secrets."
+            exit 1
+          fi
           hub_url="${{ secrets.VITE_PLUGIN_HUB_URL_TEST || vars.VITE_PLUGIN_HUB_URL_TEST || secrets.VITE_PLUGIN_HUB_URL || vars.VITE_PLUGIN_HUB_URL || '' }}"
           allow_http="${{ secrets.AIFETCHLY_ALLOW_HTTP_HUB || vars.AIFETCHLY_ALLOW_HTTP_HUB || '' }}"
           if [[ "$hub_url" == http://* ]] && [ -z "$allow_http" ]; then
@@ -88,6 +92,7 @@ jobs:
           {
             echo "NODE_ENV=test"
             echo "VITE_LOGIN_URL=${{ secrets.VITE_LOGIN_URL_TEST }}"
+            echo "VITE_WEBSITE_URL=${{ secrets.VITE_WEBSITE_URL_TEST }}"
             if [ -n "$VITE_API_BASE_URL_TEST" ]; then echo "VITE_API_BASE_URL=$VITE_API_BASE_URL_TEST"; fi
             if [ -n "$hub_url" ]; then
               echo "VITE_PLUGIN_HUB_URL=$hub_url"
@@ -101,7 +106,11 @@ jobs:
             echo "::error::.env has empty VITE_LOGIN_URL after write"
             exit 1
           fi
-          echo "OK: .env and .env.test written (VITE_LOGIN_URL non-empty)"
+          if ! grep -qE '^VITE_WEBSITE_URL=.' .env; then
+            echo "::error::.env has empty VITE_WEBSITE_URL after write"
+            exit 1
+          fi
+          echo "OK: .env and .env.test written (VITE_LOGIN_URL and VITE_WEBSITE_URL non-empty)"
       - name: Install dependencies
         run: yarn install
       # - name: Run postinstall script
@@ -358,6 +367,10 @@ jobs:
             echo "::error::secrets.VITE_LOGIN_URL_TEST is empty. Add it in repo Settings > Secrets, or fork PRs cannot use secrets."
             exit 1
           fi
+          if [ -z "${{ secrets.VITE_WEBSITE_URL_TEST }}" ]; then
+            echo "::error::secrets.VITE_WEBSITE_URL_TEST is empty. Add the public About-page website in repo Settings > Secrets."
+            exit 1
+          fi
           hub_url="${{ secrets.VITE_PLUGIN_HUB_URL_TEST || vars.VITE_PLUGIN_HUB_URL_TEST || secrets.VITE_PLUGIN_HUB_URL || vars.VITE_PLUGIN_HUB_URL || '' }}"
           allow_http="${{ secrets.AIFETCHLY_ALLOW_HTTP_HUB || vars.AIFETCHLY_ALLOW_HTTP_HUB || '' }}"
           if [[ "$hub_url" == http://* ]] && [ -z "$allow_http" ]; then
@@ -366,6 +379,7 @@ jobs:
           {
             echo "NODE_ENV=test"
             echo "VITE_LOGIN_URL=${{ secrets.VITE_LOGIN_URL_TEST }}"
+            echo "VITE_WEBSITE_URL=${{ secrets.VITE_WEBSITE_URL_TEST }}"
             if [ -n "$VITE_API_BASE_URL_TEST" ]; then echo "VITE_API_BASE_URL=$VITE_API_BASE_URL_TEST"; fi
             if [ -n "$hub_url" ]; then
               echo "VITE_PLUGIN_HUB_URL=$hub_url"
@@ -379,7 +393,11 @@ jobs:
             echo "::error::.env has empty VITE_LOGIN_URL after write"
             exit 1
           fi
-          echo "OK: .env and .env.test written (VITE_LOGIN_URL non-empty)"
+          if ! grep -qE '^VITE_WEBSITE_URL=.' .env; then
+            echo "::error::.env has empty VITE_WEBSITE_URL after write"
+            exit 1
+          fi
+          echo "OK: .env and .env.test written (VITE_LOGIN_URL and VITE_WEBSITE_URL non-empty)"
       - name: Install setuptools
         run: |
             brew install python-setuptools

@@ -68,6 +68,8 @@ export default defineConfig({
     // The E2E suite must never contact the production login backend.
     "process.env.VITE_LOGIN_URL": JSON.stringify(""),
     "process.env.VITE_API_BASE_URL": JSON.stringify(""),
+    // About page must not open a developer-machine website during E2E.
+    "process.env.VITE_WEBSITE_URL": JSON.stringify(""),
   },
   build: {
     outDir: ".vite/e2e/build",

@@ -9,15 +9,15 @@
 /**
  * Fallback product / company website opened from the About page.
  *
- * The About page prefers `VITE_LOGIN_URL` (the marketing-site base configured
- * in `.env` at build time) and falls back to this constant when that variable
+ * The About page prefers `VITE_WEBSITE_URL` (the public site configured in
+ * `.env` at build time) and falls back to this constant when that variable
  * is missing or invalid. Keep this in sync with `.env.example` so packaged
  * builds without an embedded URL still open a sensible page.
  */
 export const AIFETCHLY_WEBSITE_URL = "https://www.sellart-online.com";
 
 /**
- * Resolve the About-page website URL from a raw `VITE_LOGIN_URL` value.
+ * Resolve the About-page website URL from a raw `VITE_WEBSITE_URL` value.
  *
  * Pure and safe to import from either the renderer or the main process
  * (no `import.meta` / `process.env` access here — callers supply the raw

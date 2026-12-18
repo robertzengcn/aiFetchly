@@ -61,7 +61,7 @@ validation MSI), but never publishes anything.
 - Variables (Partner Center → Product identity, see
   `docs/windows-store-publishing.md`): `WINDOWS_STORE_PACKAGE_IDENTITY`,
   `WINDOWS_STORE_PUBLISHER`, `WINDOWS_STORE_PUBLISHER_DISPLAY_NAME`.
-- Secrets: `VITE_LOGIN_URL_PROD` and the full Apple signing set
+- Secrets: `VITE_LOGIN_URL_PROD`, `VITE_WEBSITE_URL_PROD` (About-page website), and the full Apple signing set
   (`APPLE_DISTRIBUTION_CERTIFICATE_BASE64`,
   `MAC_INSTALLER_DISTRIBUTION_CERTIFICATE_BASE64`,
   `MAC_STORE_PROVISIONING_PROFILE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`,
@@ -95,6 +95,7 @@ This is the **release** path. The final `publish-github-release` job:
 ### Required secrets (production)
 
 - `VITE_LOGIN_URL_PROD`
+- `VITE_WEBSITE_URL_PROD` — public website opened from About aiFetchly
 - `VITE_PLUGIN_HUB_URL_PROD` (or `VITE_PLUGIN_HUB_URL`, optional: defaults to `https://plugins.aifetchly.com` if unset)
 - `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`,
   `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` (macOS signing/notarization —

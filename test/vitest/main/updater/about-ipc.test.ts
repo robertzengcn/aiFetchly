@@ -95,7 +95,7 @@ describe("createWindowStatusSink", () => {
 });
 
 describe("resolveAboutWebsiteUrl", () => {
-  it("passes through a valid VITE_LOGIN_URL value", () => {
+  it("passes through a valid website URL value", () => {
     expect(resolveAboutWebsiteUrl("https://example.com")).toBe(
       "https://example.com"
     );
@@ -131,40 +131,54 @@ describe("resolveAboutWebsiteUrl", () => {
 });
 
 describe("resolveAboutWebsiteUrlForMain", () => {
-  let saved: string | undefined;
-  let hadKey: boolean;
+  let savedWebsite: string | undefined;
+  let hadWebsite: boolean;
+  let savedLogin: string | undefined;
+  let hadLogin: boolean;
 
   beforeEach(() => {
-    hadKey = Object.prototype.hasOwnProperty.call(
+    hadWebsite = Object.prototype.hasOwnProperty.call(
+      process.env,
+      "VITE_WEBSITE_URL"
+    );
+    savedWebsite = process.env.VITE_WEBSITE_URL;
+    hadLogin = Object.prototype.hasOwnProperty.call(
       process.env,
       "VITE_LOGIN_URL"
     );
-    saved = process.env.VITE_LOGIN_URL;
+    savedLogin = process.env.VITE_LOGIN_URL;
   });
 
   afterEach(() => {
-    if (hadKey) {
-      process.env.VITE_LOGIN_URL = saved as string;
+    if (hadWebsite) {
+      process.env.VITE_WEBSITE_URL = savedWebsite as string;
+    } else {
+      delete process.env.VITE_WEBSITE_URL;
+    }
+    if (hadLogin) {
+      process.env.VITE_LOGIN_URL = savedLogin as string;
     } else {
       delete process.env.VITE_LOGIN_URL;
     }
   });
 
-  it("prefers VITE_LOGIN_URL from .env", () => {
-    process.env.VITE_LOGIN_URL = "https://env-configured.example.com";
+  it("prefers VITE_WEBSITE_URL and ignores the API login URL", () => {
+    process.env.VITE_WEBSITE_URL = "https://env-configured.example.com";
+    process.env.VITE_LOGIN_URL = "https://api-host.example.com";
     expect(resolveAboutWebsiteUrlForMain()).toBe(
       "https://env-configured.example.com"
     );
   });
 
-  it("falls back when VITE_LOGIN_URL is missing or invalid", () => {
-    delete process.env.VITE_LOGIN_URL;
+  it("falls back when VITE_WEBSITE_URL is missing or invalid", () => {
+    process.env.VITE_LOGIN_URL = "https://api-host.example.com";
+    delete process.env.VITE_WEBSITE_URL;
     expect(resolveAboutWebsiteUrlForMain()).toBe(AIFETCHLY_WEBSITE_URL);
 
-    process.env.VITE_LOGIN_URL = "";
+    process.env.VITE_WEBSITE_URL = "";
     expect(resolveAboutWebsiteUrlForMain()).toBe(AIFETCHLY_WEBSITE_URL);
 
-    process.env.VITE_LOGIN_URL = "not-a-url";
+    process.env.VITE_WEBSITE_URL = "not-a-url";
     expect(resolveAboutWebsiteUrlForMain()).toBe(AIFETCHLY_WEBSITE_URL);
   });
 });

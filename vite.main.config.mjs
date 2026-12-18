@@ -86,6 +86,11 @@ export default ({ mode }) => {
             'process.env.VITE_LOGIN_URL': JSON.stringify(
                 process.env.VITE_LOGIN_URL || process.env.VITE_LOGIN_URL_TEST || ''
             ),
+            // Public site shown on About aiFetchly. Independent of the API
+            // host in VITE_LOGIN_URL. Empty falls back to AIFETCHLY_WEBSITE_URL.
+            'process.env.VITE_WEBSITE_URL': JSON.stringify(
+                process.env.VITE_WEBSITE_URL || ''
+            ),
             // Plugin Hub (community catalog) base URL — first-party constant
             // consumed by src/config/pluginHubUrl.ts (see that file for why
             // process.env is used instead of import.meta.env).

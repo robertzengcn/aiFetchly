@@ -43,10 +43,12 @@ Push builds do **not** produce Windows Squirrel auto-update assets (`RELEASES` /
 Test builds require:
 
 - `VITE_LOGIN_URL_TEST`
+- `VITE_WEBSITE_URL_TEST` — public website shown on the About page
 
 Production builds require:
 
 - `VITE_LOGIN_URL_PROD`
+- `VITE_WEBSITE_URL_PROD` — public website shown on the About page
 - `MACOS_CERTIFICATE_BASE64`: base64-encoded Apple Developer ID `.p12` certificate
 - `MACOS_CERTIFICATE_PASSWORD`
 - `APPLE_ID`

@@ -285,6 +285,21 @@ describe("worker bundle VITE_* env inline guard", () => {
     expect(defineKeyRegex.test(mainConfig)).toBe(true);
   });
 
+  it("vite.main.config.mjs inlines VITE_WEBSITE_URL for the About page", () => {
+    // The About page opens this URL from the main process. Without the
+    // define, a packaged build has no runtime env and falls back to the
+    // hardcoded site even when CI wrote VITE_WEBSITE_URL into .env.
+    const mainConfig = fs.readFileSync(
+      path.join(PROJECT_ROOT, "vite.main.config.mjs"),
+      "utf8"
+    );
+    const variable = "VITE_WEBSITE_URL";
+    const defineKeyRegex = new RegExp(
+      `["']process\\.env\\.${variable}["']\\s*:`
+    );
+    expect(defineKeyRegex.test(mainConfig)).toBe(true);
+  });
+
   it("contact extraction spawn site still forwards the resolved login URL", () => {
     // The worker is spawned with nothing but what the main process passes;
     // buildWorkerLoginUrlEnv bridges the inlined-main-value to the

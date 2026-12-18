@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   SSR: boolean;
   readonly VITE_LOGIN_URL?: string;
   readonly VITE_LOGIN_URL_TEST?: string;
+  /** Public website opened from the About page. Independent of the API host. */
+  readonly VITE_WEBSITE_URL?: string;
 }
 
 interface ImportMeta {
