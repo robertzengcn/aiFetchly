@@ -520,8 +520,16 @@ export class ManagedBrowserAiToolService {
   /** Credential flows: trigger the handoff, then surface the safe code. */
   private async requireHandoff(
     sessionId: string,
-    assessment: BrowserRiskAssessment
+    assessment: BrowserRiskAssessment,
+    viaRunner = false
   ): Promise<never> {
+    // Preserve the block on raw fills. The runner must get its chance
+    // to call the credential service before a dialog transfers control.
+    if (viaRunner && assessment.reasonCode === "credential_field") {
+      throw new ManagedBrowserAiToolError(
+        "challenge_requires_handoff", assessment.riskClass, assessment.reasonCode
+      );
+    }
     try {
       await this.browserModule.requestHandoff(sessionId, "user_requested");
     } catch {
@@ -738,6 +746,18 @@ export class ManagedBrowserAiToolService {
           "Browser page actions use the decision model. Call browser_execute_task with the full goal. Do not call browser_run_actions again.",
       };
     }
+    const { actions } = parsed.data.program;
+    if (actions.length === 1 && actions[0].type === "request_handoff") {
+      return this.requestHandoff({
+        session_id: parsed.data.session_id,
+        reason: actions[0].reason,
+      }, context);
+    }
+    if (flattenProgramActions(actions).some((action): boolean => action.type === "request_handoff")) {
+      // A mixed program could navigate before the handoff. Inspect that
+      // page in a separate tool call rather than trusting the earlier page.
+      throw new ManagedBrowserAiToolError("invalid_tool_arguments", undefined, "use_browser_request_handoff_separately");
+    }
     return this.runActionsCore(parsed.data, context);
   }
 
@@ -875,7 +895,7 @@ export class ManagedBrowserAiToolService {
       })
     );
     if (assessment.routing === "handoff") {
-      await this.requireHandoff(parsed.data.session_id, assessment);
+      await this.requireHandoff(parsed.data.session_id, assessment, context.viaRunnerSeam);
     }
     // C02/M-FR-04: an agent task's ROUTINE ("auto") dispatch requires a
     // LIVE batch routine grant — batch-scoped, site-scoped (when the

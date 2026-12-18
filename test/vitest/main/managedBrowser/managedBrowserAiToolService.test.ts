@@ -444,6 +444,38 @@ describe("runAuthorizedForRunner (D-AC-05 runner seam)", () => {
 });
 
 describe("risk routing", () => {
+  it("returns a credential stop to the runner before opening a manual dialog", async (): Promise<void> => {
+    const module = makeModule({
+      getLastObservation: (): { elements: { ref: string; role: string; name: string }[] } => ({ elements: [{ ref: "e_pass", role: "textbox", name: "Password" }] }),
+    });
+    const result = await makeService({ module }).runAuthorizedForRunner(
+      SESSION_ID,
+      [{ type: "fill", ref: "e_pass", value: "blocked", pageRevision: 1 }],
+      CTX
+    );
+    expect(result).toMatchObject({ kind: "stop", stopCode: "handoff_required", reasonCode: "credential_field" });
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(module.runActions).not.toHaveBeenCalled();
+  });
+
+  it("checks a standalone handoff action and rejects a mixed program before dispatch", async (): Promise<void> => {
+    const module = makeModule();
+    const service = makeService({
+      module,
+      verifyChallengeWithScreenshot: async (): Promise<{ verdict: "not_present" }> => ({ verdict: "not_present" }),
+    });
+    const handoff = { type: "request_handoff", reason: "captcha" };
+    const args = { session_id: SESSION_ID, page_revision: 1 };
+    const result = await service.runActions({ ...args, program: { actions: [handoff] } }, CTX);
+    expect(result.reason).toBe("no_verification_detected");
+    await expect(service.runActions({
+      ...args,
+      program: { actions: [{ type: "reload" }, handoff] },
+    }, CTX)).rejects.toMatchObject({ code: "invalid_tool_arguments" });
+    expect(module.runActions).not.toHaveBeenCalled();
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+  });
+
   it("navigate to a credential challenge URL triggers handoff and returns challenge_requires_handoff", async () => {
     const module = makeModule();
     const service = makeService({ module });

@@ -2886,6 +2886,20 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
     uncertainty: { source: "unavailable" as const, confidence: null },
   });
 
+  it.each(["请帮我登录网站", "登录后查看主页", "Please sign in to the website"])(
+    "tries sign-in before the first model decision for %s", async (goal): Promise<void> => {
+      const deps = makeRunnerDeps([doneEntry()], loginWallObservation);
+      const signIn = vi.fn(async (): Promise<{ status: string }> => ({ status: "signed_in" }));
+      const runner = new BrowserTaskRunner({
+        sessionId: "mb_login_explicit", conversationId: "conv-1", goal,
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      }, { ...deps, signIn });
+      await runner.run();
+      expect(signIn).toHaveBeenCalledTimes(1);
+      expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ intent: "login" }));
+    }
+  );
+
   it("routes the login wall to the credential service and continues", async () => {
     const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     const signInCalls: Array<Record<string, unknown>> = [];
@@ -3246,7 +3260,8 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("falls back to awaitHandoff(login_required) when automated signIn after credential_field fails", async () => {
+  it.each(["handoff_required", "verification_unconfirmed"])(
+    "respects the credential service decision after a blocked fill (%s)", async (outcome): Promise<void> => {
     const fillEntry: BrowserDecisionResultWireLike = {
       status: "decided",
       action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
@@ -3271,7 +3286,8 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
       stopCode: "handoff_required",
       reasonCode: "credential_field",
     });
-    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "handoff_required" }));
+    const signInMock = vi.fn(async (): Promise<{ status: string; reasonCode?: string }> =>
+      outcome === "handoff_required" ? { status: outcome } : { status: "failed", reasonCode: outcome });
     const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
     (deps as unknown as {
       signIn: typeof signInMock;
@@ -3292,6 +3308,11 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     );
     const result = await runner.run();
     expect(signInMock).toHaveBeenCalledTimes(1);
+    if (outcome === "verification_unconfirmed") {
+      expect(awaitHandoffMock).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: "partial", reason: "verification_unconfirmed" });
+      return;
+    }
     expect(awaitHandoffMock).toHaveBeenCalledWith("login_required", expect.any(String));
     expect(result.status).toBe("completed");
   });

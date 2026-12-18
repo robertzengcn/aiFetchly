@@ -5534,7 +5534,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
               "wait_for {type:'wait_for', condition:'element'|'navigation'|'url'|'text'|'networkidle', timeoutMs?, ref?, url?, text?}; " +
               "extract {type:'extract', refs:[...]}; " +
               "go_back/go_forward/reload/screenshot/stop {type}; " +
-              "request_handoff {type:'request_handoff', reason?}; " +
+              "request_handoff {type:'request_handoff', reason?} only as a standalone action; " +
               "if {type:'if', condition, ref?, url?, text?, then:[...], else?:[...]}; " +
               "repeat {type:'repeat', condition, ref?, url?, text?, maxIterations, body:[...]}.",
             properties: {

@@ -2439,6 +2439,10 @@ export class BrowserTaskRunner {
       evidence.push(`sign_in:${signInResult.status}`);
       return { stop: null, resumedFromHandoff: true };
     }
+    if (signInResult.reasonCode === "verification_unconfirmed" ||
+        signInResult.reasonCode === "login_outcome_unconfirmed") {
+      return { stop: { status: "partial", reason: signInResult.reasonCode } };
+    }
     if (signal.aborted || signInResult.reasonCode === "cancelled") {
       return {
         stop: {
@@ -2587,6 +2591,9 @@ export class BrowserTaskRunner {
   private observedSignInIntent(observation: RunnerObservation): "login" | "register" | null {
     if (!this.deps.signIn || this.signInAttempts !== 0 || !observation.passwordFieldVisible ||
       observation.state === "handoff") return null;
+    if (/^(?:请|請)?(?:帮我|幫我)?(?:先|自动|自動)?(?:登录|登入|登錄)/u.test(this.input.goal.trim())) {
+      return "login";
+    }
     const explicit = /^(?:please\s+)?((?:sign|log)[\s-]*in(?:to)?|sign[\s-]*up|create\s+(?:an?\s+)?account|register\s+(?:on|with|an?\s+account)|authenticate)\b/i
       .exec(this.input.goal.trim())?.[1];
     return explicit ? signInIntentForGoal(explicit) : null;
