@@ -1763,6 +1763,10 @@ export default {
   system_settings: {
     "managed-browser-decision-enabled": "Accélération des décisions du navigateur",
     "managed-browser-decision-enabled-description": "activer le runner accéléré de décisions du navigateur",
+    "managed-browser-always-allow-actions": "Toujours autoriser les actions du navigateur",
+    "managed-browser-always-allow-actions-description": "ignorer la confirmation et autoriser automatiquement les actions du navigateur géré",
+    "managed-browser-decision-route": "Route de décision du navigateur",
+    "managed-browser-decision-route-description": "choisir le modèle et le profil utilisés pour les décisions du navigateur",
     "managed-browser-max-concurrent-sessions": "sessions navigateur simultanées max",
     "managed-browser-max-concurrent-sessions-description": "nombre de sessions gérées exécutées simultanément",
     "managed-browser-max-sessions-per-site": "sessions max par site",

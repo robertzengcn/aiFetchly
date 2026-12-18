@@ -1747,6 +1747,10 @@ export default {
   system_settings: {
     "managed-browser-decision-enabled": "ブラウザ判断アクセラレーション",
     "managed-browser-decision-enabled-description": "高速ブラウザ判断ランナーを有効化",
+    "managed-browser-always-allow-actions": "ブラウザ操作を常に許可",
+    "managed-browser-always-allow-actions-description": "確認を省略し、管理対象ブラウザの操作を自動で許可する",
+    "managed-browser-decision-route": "ブラウザ判断ルート",
+    "managed-browser-decision-route-description": "ブラウザ判断に使うモデルとプロファイルを選ぶ",
     "managed-browser-max-concurrent-sessions": "最大同時ブラウザセッション数",
     "managed-browser-max-concurrent-sessions-description": "同時に実行できる管理対象ブラウザセッションの上限",
     "managed-browser-max-sessions-per-site": "サイトごとの最大セッション数",

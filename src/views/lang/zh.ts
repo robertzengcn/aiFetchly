@@ -1694,6 +1694,10 @@ export default {
   system_settings: {
     "managed-browser-decision-enabled": "浏览器决策加速",
     "managed-browser-decision-enabled-description": "启用加速浏览器决策运行器",
+    "managed-browser-always-allow-actions": "始终允许浏览器操作",
+    "managed-browser-always-allow-actions-description": "跳过确认，自动允许受管浏览器操作",
+    "managed-browser-decision-route": "浏览器决策路由",
+    "managed-browser-decision-route-description": "选择浏览器决策使用的模型和配置",
     "managed-browser-max-concurrent-sessions": "最大并发浏览器会话数",
     "managed-browser-max-concurrent-sessions-description": "同时运行的受管浏览器会话数量上限",
     "managed-browser-max-sessions-per-site": "每站点最大会话数",
