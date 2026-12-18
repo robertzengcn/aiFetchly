@@ -345,6 +345,20 @@ export const browserStopSessionToolSchema = lazySchema(() =>
   })
 );
 
+// Text tool protocols can decode JSON-shaped descriptions (including "{}")
+// into objects. Restore the text before applying the same length limit.
+function normalizeScriptExpectedOutput(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    // Let the string validator reject non-serializable input.
+    return value;
+  }
+}
+
 export const browserEvaluateScriptToolSchema = lazySchema(() =>
   z.strictObject({
     session_id: sessionIdSchema,
@@ -352,7 +366,10 @@ export const browserEvaluateScriptToolSchema = lazySchema(() =>
     source: z.string().min(1).max(20_000),
     purpose: z.string().min(1).max(300),
     /** Declared expected output shape, shown in the approval (FR-SCRIPT-003). */
-    expected_output: z.string().min(1).max(300),
+    expected_output: z.preprocess(
+      normalizeScriptExpectedOutput,
+      z.string().min(1).max(300)
+    ),
     timeout_ms: z.number().int().min(100).max(10_000).optional(),
     page_revision: z.number().int().positive(),
   })

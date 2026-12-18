@@ -6078,7 +6078,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           expected_output: {
             type: "string",
             description:
-              "Declared expected output shape (shown in the approval), e.g. 'a number' or '{count: number}'.",
+              "Describe the expected result in a string (1-300 characters), e.g. 'An object with a link count and a list of URLs'.",
           },
           timeout_ms: {
             type: "number",

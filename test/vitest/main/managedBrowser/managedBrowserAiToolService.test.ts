@@ -6,6 +6,7 @@ import {
   type ManagedBrowserAiToolServiceDeps,
 } from "@/service/ManagedBrowserAiToolService";
 import { ManagedBrowserError } from "@/modules/ManagedBrowserModule";
+import { browserEvaluateScriptToolSchema } from "@/schemas/aiTools/managedBrowser";
 
 // B12: the HandoffCoordinator resolves the DEFAULT module singleton —
 // tests point that at the CURRENT test's module fixture.
@@ -1193,6 +1194,42 @@ describe("TODO-MSB-010 recursive classification", () => {
 
 
 describe("TODO-MSB-009 script hardening", () => {
+  it("routes an empty expected_output object through script approval", async (): Promise<void> => {
+    const module = makeModule();
+    const service = makeService({ module });
+    const err = await errorOf(
+      service.evaluateScript(
+        { ...SCRIPT_ARGS, expected_output: {}, page_revision: 14 },
+        CTX
+      )
+    );
+    expect(err.code).toBe("approval_required");
+    expect(err.riskClass).toBe("privileged_script");
+    expect(module.evaluateScript).not.toHaveBeenCalled();
+  });
+
+  it("preserves expected_output object fields as JSON text", (): void => {
+    const schema = browserEvaluateScriptToolSchema();
+    const parsed = schema.parse({
+      ...SCRIPT_ARGS,
+      expected_output: { resources: ["url"], html: "number" },
+    });
+    expect(parsed.expected_output).toBe(
+      '{"resources":["url"],"html":"number"}'
+    );
+  });
+
+  it("rejects invalid or oversized expected_output without throwing", (): void => {
+    const schema = browserEvaluateScriptToolSchema();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const oversized = { html: "x".repeat(300) };
+    for (const value of [null, [], false, 42, "", oversized, circular]) {
+      const result = schema.safeParse({ ...SCRIPT_ARGS, expected_output: value });
+      expect(result.success).toBe(false);
+    }
+  });
+
   it("forwards the page_revision binding to the module (fail-closed there)", async () => {
     const module = makeModule();
     (module.consumeApprovalForProgram as ReturnType<typeof vi.fn>).mockImplementation(
