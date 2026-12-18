@@ -432,6 +432,17 @@ export class BrowserTaskRunner {
   private advertisedDeadlineMs: number | null = null;
   private lastFailureKey: string | null = null;
   private consecutiveEquivalentFailures = 0;
+  /**
+   * Last action that completed on a page which then stayed put. A later
+   * decision that selects that same action against the same page is a
+   * repeat of the decision-model question, not a new step.
+   */
+  private lastStableFingerprint: string | null = null;
+  private lastStableActionKey: string | null = null;
+  /** One recovery is allowed for a repeated unchanged decision; a second repeat stops. */
+  private repeatedUnchangedRecoveryUsed = false;
+  /** Fingerprint of the page the in-flight action was chosen against. */
+  private pendingActionFingerprint: string | null = null;
   private readonly maxEquivalentFailures: number;
   /** T18: a bounded recovery decision awaiting execution. */
   private pendingRecovery: BrowserDecisionResult | null = null;
@@ -1258,9 +1269,27 @@ export class BrowserTaskRunner {
           }
           return this.terminal("partial", "escalated_by_decision", evidence, extracted, observation);
         }
+        const repeated = await this.rejectRepeatedUnchangedDecision(
+          action,
+          observation,
+          evidence,
+          extracted,
+          signal,
+          decisionFromRecovery
+        );
+        if (repeated.kind === "terminal") {
+          return repeated.result;
+        }
+        if (repeated.kind === "continue") {
+          observation = repeated.observation;
+          continue;
+        }
         if (action.operation === "WAIT") {
           await new Promise((resolve) => setTimeout(resolve, 250));
           observation = await this.observeTimed(this.input.sessionId);
+          if (observation) {
+            this.rememberStableAction(observation, action);
+          }
           continue;
         }
         if (
@@ -1611,6 +1640,12 @@ export class BrowserTaskRunner {
             // against.
             observation = untargetedProgress.observation;
           }
+          if (
+            observation &&
+            this.executionSucceeded(execution)
+          ) {
+            this.rememberStableAction(observation, action);
+          }
           continue;
         }
 
@@ -1908,6 +1943,9 @@ export class BrowserTaskRunner {
         }
         // R12: adopt the ONE BOUND snapshot the recovery decided against.
         observation = progress.observation;
+        if (this.executionSucceeded(execution)) {
+          this.rememberStableAction(observation, action);
+        }
       }
       return this.terminal(
         "partial",
@@ -2307,6 +2345,128 @@ export class BrowserTaskRunner {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Stable page identity for the repeat guard. Element refs are omitted:
+   * they are minted per observation and would hide an unchanged page.
+   */
+  private pageFingerprint(observation: RunnerObservation): string {
+    const formSignature = observation.elements
+      .slice(0, 60)
+      .map((element) => `${element.role}:${element.name}:${element.valueSummary ?? ""}`)
+      .join("|");
+    return `${observation.url}|${observation.visibleText.slice(0, 600)}|${formSignature}`;
+  }
+
+  private actionRepeatKey(action: BrowserProposedAction): string {
+    return `${action.operation}:${action.target_id ?? ""}:${action.url ?? ""}:${action.key ?? ""}`;
+  }
+
+  private executionSucceeded(execution: RunnerExecutionResult): boolean {
+    if (execution.effect === "unknown" || execution.stopCode) {
+      return false;
+    }
+    const step = execution.results[execution.results.length - 1];
+    return step === undefined || step.success !== false;
+  }
+
+  /**
+   * Remember an action only when the page it ran on did not change.
+   * A page that moved may receive the same operation again.
+   */
+  private rememberStableAction(
+    after: RunnerObservation,
+    action: BrowserProposedAction
+  ): void {
+    const afterFingerprint = this.pageFingerprint(after);
+    const beforeFingerprint = this.pendingActionFingerprint;
+    this.pendingActionFingerprint = null;
+    if (beforeFingerprint !== null && beforeFingerprint !== afterFingerprint) {
+      this.lastStableFingerprint = afterFingerprint;
+      this.lastStableActionKey = null;
+      this.repeatedUnchangedRecoveryUsed = false;
+      return;
+    }
+    this.lastStableFingerprint = afterFingerprint;
+    this.lastStableActionKey = this.actionRepeatKey(action);
+  }
+
+  /**
+   * The decision model was asked for the next step and returned the action
+   * it already completed on this same page. Execute that action once; a
+   * repeat gets one recovery decision, and a further repeat stops.
+   */
+  private async rejectRepeatedUnchangedDecision(
+    action: BrowserProposedAction,
+    observation: RunnerObservation,
+    evidence: string[],
+    extracted: readonly unknown[],
+    signal: AbortSignal,
+    decisionFromRecovery: boolean
+  ): Promise<
+    | { kind: "proceed" }
+    | { kind: "continue"; observation: RunnerObservation }
+    | { kind: "terminal"; result: BrowserTaskResult }
+  > {
+    // EXTRACT progress is the extracted payload, not the page. Repeated
+    // extracts stay on the 5-step progress check.
+    if (action.operation === "EXTRACT") {
+      this.pendingActionFingerprint = this.pageFingerprint(observation);
+      return { kind: "proceed" };
+    }
+    const fingerprint = this.pageFingerprint(observation);
+    const key = this.actionRepeatKey(action);
+    if (
+      this.lastStableFingerprint === null ||
+      this.lastStableActionKey === null ||
+      fingerprint !== this.lastStableFingerprint ||
+      key !== this.lastStableActionKey
+    ) {
+      this.pendingActionFingerprint = fingerprint;
+      return { kind: "proceed" };
+    }
+    evidence.push("repeated_unchanged_decision");
+    if (decisionFromRecovery || this.repeatedUnchangedRecoveryUsed) {
+      return {
+        kind: "terminal",
+        result: this.terminal("partial", "no_progress", evidence, extracted, observation),
+      };
+    }
+    const fresh = await this.observeTimed(this.input.sessionId);
+    if (!fresh) {
+      return {
+        kind: "terminal",
+        result: this.terminal("partial", "no_progress", evidence, extracted, observation),
+      };
+    }
+    if (this.pageFingerprint(fresh) !== fingerprint) {
+      return { kind: "continue", observation: fresh };
+    }
+    this.repeatedUnchangedRecoveryUsed = true;
+    const recovered = await this.recoverOnce(
+      this.buildDecisionInput(
+        fresh,
+        buildDecisionCandidates({
+          elements: fresh.elements,
+          maxCandidates: this.advertisedMaxCandidates ?? undefined,
+        })
+      ),
+      "the same action was selected again but the page did not change; choose a DIFFERENT operation or ESCALATE",
+      signal,
+      {
+        operation: action.operation,
+        error_code: "repeated_unchanged_decision",
+        target_descriptor: action.target_id,
+      }
+    );
+    if (!recovered) {
+      return {
+        kind: "terminal",
+        result: this.terminal("partial", "no_progress", evidence, extracted, fresh),
+      };
+    }
+    return { kind: "continue", observation: fresh };
   }
 
   /**

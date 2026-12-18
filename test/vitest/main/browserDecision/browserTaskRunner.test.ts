@@ -1520,7 +1520,7 @@ describe("BrowserTaskRunner R04 control-id adoption", () => {
 });
 
 describe("BrowserTaskRunner R12 recovery binding and parity", () => {
-  it("skips recovery when the no-progress reobserve FAILS — no mismatched input/cursor pair (R12)", async () => {
+  it("skips recovery when the repeated-action reobserve FAILS (R12)", async () => {
     const clickDecision: import("@/entityTypes/browserDecisionTypes").BrowserDecisionResult = {
       status: "decided",
       action: { operation: "CLICK", target_id: "e_bbb", option_id: null, key: null, url: null, text: null },
@@ -1531,10 +1531,9 @@ describe("BrowserTaskRunner R12 recovery binding and parity", () => {
     let observeCalls = 0;
     deps.observe = async (): Promise<RunnerObservation | null> => {
       observeCalls++;
-      // The reobserve INSIDE the second stall check (after 10 identical
-      // steps) fails: initial observe + 10 post-action observes precede
-      // it.
-      if (observeCalls >= 12) {
+      // initial observe + the post-action observe, then the repeat
+      // guard's reobserve fails. Recovery must not run without a page.
+      if (observeCalls >= 3) {
         return null;
       }
       return observation();
@@ -1550,11 +1549,10 @@ describe("BrowserTaskRunner R12 recovery binding and parity", () => {
       deps
     );
     const result = await runner.run();
-    // The stall is reported honestly and NO recovery decided on a
-    // mismatched pre-action input / post-action cursor pair.
     expect(result.status).toBe("partial");
     expect(result.reason).toBe("no_progress");
     expect(result.counts.recoveryCalls).toBe(0);
+    expect(result.evidence).toContain("repeated_unchanged_decision");
   });
 
   it("an untargeted operation exhausted of equivalent failures gets the SAME bounded recovery (R12/D-FR-25)", async () => {
@@ -2247,6 +2245,52 @@ describe("BrowserTaskRunner F15 progress and recovery", () => {
     const result = await runner.run();
     // 6 fills + DONE: form-state progress kept the task alive to DONE.
     expect(result.status).toBe("completed");
+  });
+
+  it("stops when the same action is chosen again on an unchanged page", async () => {
+    let decides = 0;
+    let dispatches = 0;
+    const fill = {
+      status: "decided" as const,
+      action: {
+        operation: "FILL" as const,
+        target_id: "e_aaa",
+        option_id: null,
+        key: null,
+        url: null,
+        text: "Post title",
+      },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([]);
+    deps.decisionClient = {
+      getCapabilities: async () => ({}) as never,
+      decide: async () => {
+        decides++;
+        return fill;
+      },
+    } as unknown as typeof deps.decisionClient;
+    deps.runActions = async (): Promise<RunnerExecutionResult> => {
+      dispatches++;
+      return {
+        effect: "known",
+        pageRevision: 3,
+        results: [{ success: true, errorCode: null }],
+      };
+    };
+    const runner = new BrowserTaskRunner(
+      { sessionId: "mb_repeat_fill", conversationId: "conv-1", goal: "fill the post title" },
+      deps
+    );
+    const result = await runner.run();
+    expect(result.status).toBe("partial");
+    expect(result.reason).toBe("no_progress");
+    expect(result.evidence).toContain("repeated_unchanged_decision");
+    // The first FILL runs. The second identical choice is not executed.
+    // One recovery call is allowed, and that same FILL is not executed either.
+    expect(dispatches).toBe(1);
+    expect(decides).toBe(3);
+    expect(result.counts.leafSteps).toBe(1);
   });
 
   it("5+ steps that change NOTHING end as no_progress", async () => {

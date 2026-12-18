@@ -19698,24 +19698,24 @@
       "path": "src/service/browserDecision/BrowserTaskRunner.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 3,
-      "reason": "Re-pinned 2026-12-13: sign-in handling moved out of run() (observed 534, ceiling stays 564). Other identities only shifted lines.",
+      "reason": "Re-pinned 2026-12-18: the unchanged-page repeat guard shifted identities. run() observed 547, ceiling stays 564. processExecution and verifyCompletion only shifted lines (observed 28 and 23).",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 564,
       "maxTotalComplexity": 619,
       "functions": [
         {
-          "line": 499,
+          "line": 510,
           "column": 16,
           "maxComplexity": 564
         },
         {
-          "line": 2498,
+          "line": 2658,
           "column": 17,
           "maxComplexity": 32
         },
         {
-          "line": 2713,
+          "line": 2873,
           "column": 11,
           "maxComplexity": 23
         }
