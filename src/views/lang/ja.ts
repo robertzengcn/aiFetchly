@@ -4168,6 +4168,9 @@ export default {
         save_user_memory: "メモリを保存中",
         list_user_memories: "メモリを一覧表示中",
         delete_user_memory: "メモリをアーカイブ中",
+        save_workspace_memory: "ワークスペース記憶を保存中",
+        list_workspace_memories: "ワークスペース記憶を一覧表示中",
+        delete_workspace_memory: "ワークスペース記憶をアーカイブ中",
       },
     },
     plan: {

@@ -120,6 +120,11 @@ import {
   saveUserMemoryForAi,
 } from "@/service/AIUserMemoryAiTools";
 import {
+  deleteWorkspaceMemoryForAi,
+  listWorkspaceMemoriesForAi,
+  saveWorkspaceMemoryForAi,
+} from "@/service/AIWorkspaceMemoryAiTools";
+import {
   CONTACT_VERIFICATION_TOOL_DESCRIPTION,
   CONTACT_VERIFICATION_TOOL_PARAMETERS,
   EXTRACT_CONTACT_INFO_VERIFICATION_POSTCONDITION,
@@ -4103,15 +4108,11 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
   {
     name: "save_user_memory",
     description:
-      "Save a durable memory so you remember it across ALL future conversations " +
-      "(standing instructions, preferences, decisions, project facts). Use this whenever the user " +
-      "asks you to remember something — \"please remember ...\", \"don't forget ...\", \"keep in mind ...\", " +
-      "or states a lasting rule/preference (e.g. \"after an article is published, record it to a file; " +
-      "never publish duplicates\"). Call it IMMEDIATELY when the user says this — do not merely " +
-      "acknowledge it in chat, and do not wait for the conversation to end. Pick a short, stable title " +
-      "(e.g. \"Article publishing rules\"): saving again with the same title UPDATES that memory instead " +
-      "of duplicating it. Keep the content self-contained so a future conversation can act on it alone. " +
-      "Memories are injected into every future chat automatically.",
+      "Save a PERSONAL durable memory that follows the user across ALL workspaces and future conversations. " +
+      "When this chat has a workspace folder, call save_workspace_memory instead — that is the memory list " +
+      "shown on the folder. Use save_user_memory for a preference that must apply even with no workspace " +
+      "(\"please remember ...\", \"don't forget ...\", \"keep in mind ...\"). Call it immediately — do not " +
+      "merely acknowledge it in chat. A short stable title updates the existing memory instead of duplicating it.",
     parameters: {
       type: "object",
       properties: {
@@ -4238,6 +4239,168 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
       const result = await deleteUserMemoryForAi(
         args as Record<string, unknown>
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "save_workspace_memory",
+    description:
+      "Save a durable memory on the CURRENT workspace folder so it shows in the folder memory list " +
+      "and is injected into future chats in this workspace. Call this IMMEDIATELY when the user asks " +
+      "you to remember, record, or not forget a standing rule (\"please remember that after an article " +
+      "is published, record it to a file and never publish duplicates\", \"don't forget...\", \"keep in mind...\"). " +
+      "Do not merely say you will remember it. A short stable title updates the existing memory instead of " +
+      "creating a duplicate. Use save_user_memory only when this tool reports NO_WORKSPACE, or when the " +
+      "preference must follow the user across every workspace. After this tool succeeds, continue any other " +
+      "work the user asked for in the same message.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description:
+            "Short, stable label (e.g. 'Article publishing rules'). Re-saving the same title updates that memory.",
+        },
+        content: {
+          type: "string",
+          description:
+            "Self-contained memory body. A future chat in this workspace must be able to act on it alone.",
+        },
+        type: {
+          type: "string",
+          enum: [
+            "project",
+            "decision",
+            "workflow",
+            "convention",
+            "reference",
+            "warning",
+          ],
+          description:
+            "project=about this folder, decision=an agreed choice, workflow=an operating procedure, convention=how work is done here, reference=a pointer, warning=something to avoid.",
+          default: "workflow",
+        },
+        memory_id: {
+          type: "string",
+          description:
+            "Optional existing workspace memory id to update. Omit to create or update by title.",
+        },
+        update_if_same_title: {
+          type: "boolean",
+          description:
+            "When memory_id is omitted, update the active memory whose title matches (case-insensitive). Default true.",
+          default: true,
+        },
+      },
+      required: ["title", "content"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await saveWorkspaceMemoryForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "list_workspace_memories",
+    description:
+      "List memories saved for the current workspace folder. Use this when the user asks what this " +
+      "folder remembers, before updating a workspace memory by id, or to check whether a standing " +
+      "instruction is already stored. Returns compact records (id, type, title, content, status).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Optional case-insensitive search matched against memory title or content.",
+        },
+        type: {
+          type: "string",
+          enum: [
+            "project",
+            "decision",
+            "workflow",
+            "convention",
+            "reference",
+            "warning",
+          ],
+          description: "Optional workspace memory type filter.",
+        },
+        status: {
+          type: "string",
+          enum: ["active", "archived", "contradicted", "all"],
+          description: "Status filter (default active).",
+          default: "active",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum memories to return (default 20, max 50).",
+          default: 20,
+        },
+      },
+      required: [],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await listWorkspaceMemoriesForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "delete_workspace_memory",
+    description:
+      "Archive (soft-delete) one workspace-folder memory by exact id when the user asks you to forget " +
+      "or remove it. Call list_workspace_memories first when the id is unknown. Archived memories stop " +
+      "being injected into future chats in this workspace and can be restored from the memory panel.",
+    parameters: {
+      type: "object",
+      properties: {
+        memory_id: {
+          type: "string",
+          description: "Exact workspace memory id to archive.",
+        },
+      },
+      required: ["memory_id"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await deleteWorkspaceMemoryForAi(
+        args as Record<string, unknown>,
+        context
       );
       return {
         success: result.success,

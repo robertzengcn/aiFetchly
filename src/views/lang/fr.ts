@@ -4243,6 +4243,9 @@ export default {
         save_user_memory: "Enregistrement de la mémoire",
         list_user_memories: "Liste des mémoires",
         delete_user_memory: "Archivage de la mémoire",
+        save_workspace_memory: "Enregistrement de la mémoire de l'espace de travail",
+        list_workspace_memories: "Liste des mémoires de l'espace de travail",
+        delete_workspace_memory: "Archivage de la mémoire de l'espace de travail",
       },
     },
     plan: {

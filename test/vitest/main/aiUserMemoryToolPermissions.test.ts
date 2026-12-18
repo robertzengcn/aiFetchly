@@ -51,6 +51,9 @@ describe("durable user-memory tool registration", () => {
       "save_user_memory",
       "list_user_memories",
       "delete_user_memory",
+      "save_workspace_memory",
+      "list_workspace_memories",
+      "delete_workspace_memory",
     ]) {
       const skill = SkillRegistry.getSkill(name);
       expect(skill, name).not.toBeNull();
@@ -67,6 +70,9 @@ describe("durable user-memory tool registration", () => {
     expect(names).toContain("save_user_memory");
     expect(names).toContain("list_user_memories");
     expect(names).toContain("delete_user_memory");
+    expect(names).toContain("save_workspace_memory");
+    expect(names).toContain("list_workspace_memories");
+    expect(names).toContain("delete_workspace_memory");
   });
 
   test("save tool requires title and content and exposes the dedupe knobs", () => {

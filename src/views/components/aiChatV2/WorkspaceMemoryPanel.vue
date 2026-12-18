@@ -354,6 +354,8 @@ import PortableMemoryReviewDialog from "./PortableMemoryReviewDialog.vue";
 const props = defineProps<{
   conversationId: string;
   workspace: WorkspaceSummary | null;
+  /** Bumped by the chat store after a workspace-memory tool succeeds. */
+  externalRevision?: number;
 }>();
 
 const emit = defineEmits<{
@@ -704,6 +706,14 @@ async function onRunAutoDream(): Promise<void> {
     await refreshAutoDreamStatus();
   }
 }
+
+watch(
+  () => props.externalRevision,
+  (next, previous) => {
+    if (previous === undefined || next === previous) return;
+    void refresh();
+  }
+);
 
 watch(
   () => [props.conversationId, hasWorkspace.value, showArchived.value] as const,

@@ -64,10 +64,30 @@ import {
   restorePermissionPromptAfterFailure,
 } from "@/views/components/aiChatV2/toolExecutionStateUtil";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
+import { isWorkspaceMemoryMutationToolName } from "@/entityTypes/memoryToolIntent";
 import {
   emitShellDiagnostic,
   hashConversationId,
 } from "@/views/utils/shellDiagnostics";
+
+function bumpWorkspaceMemoryAfterToolResult(
+  payload: Record<string, unknown>,
+  bump: () => void
+): void {
+  const toolName = payload.toolName;
+  if (typeof toolName !== "string") return;
+  if (!isWorkspaceMemoryMutationToolName(toolName)) return;
+  const toolResult = payload.toolResult;
+  if (
+    toolResult !== null &&
+    typeof toolResult === "object" &&
+    "success" in toolResult &&
+    (toolResult as { success?: unknown }).success === false
+  ) {
+    return;
+  }
+  bump();
+}
 
 /** Default mounted ordinary message rows (design §12.2: bounded window). */
 export const MAX_MOUNTED_MESSAGES = 200;
@@ -1182,6 +1202,10 @@ export const useSelectedConversationStore = defineStore(
         }
       }
       if (event.eventType === "tool_result") {
+        bumpWorkspaceMemoryAfterToolResult(
+          event.payload,
+          workspaceStore.bumpMemoryRevision
+        );
         const pending = presenter.consumePendingArtifactOpen();
         if (pending) {
           workspaceStore.requestArtifactPreview(pending.artifactId);

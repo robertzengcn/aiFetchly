@@ -119,6 +119,9 @@ describe("ToolLoadPolicyService.classify", () => {
     expect(classify("save_user_memory", "builtin")).toBe("always");
     expect(classify("list_user_memories", "builtin")).toBe("always");
     expect(classify("delete_user_memory", "builtin")).toBe("always");
+    expect(classify("save_workspace_memory", "builtin")).toBe("always");
+    expect(classify("list_workspace_memories", "builtin")).toBe("always");
+    expect(classify("delete_workspace_memory", "builtin")).toBe("always");
     expect(
       classify("save_user_memory", "builtin", {
         currentUserMessage: "write a short product tagline",

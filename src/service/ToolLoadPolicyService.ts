@@ -56,6 +56,12 @@ const ALWAYS_LOADED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "save_user_memory",
   "list_user_memories",
   "delete_user_memory",
+  // Workspace-folder memory. The folder badge counts these rows, not user
+  // memories. "please remember ..." in a workspace chat must be able to
+  // write them on the first round, same reason as the user-memory family.
+  "save_workspace_memory",
+  "list_workspace_memories",
+  "delete_workspace_memory",
   // Installer entry point (design §8.7): while the feature flag is enabled,
   // prepare is ALWAYS loaded — the model must never need tool_catalog_search
   // to discover it. Evaluated dynamically (not at module load) so runtime

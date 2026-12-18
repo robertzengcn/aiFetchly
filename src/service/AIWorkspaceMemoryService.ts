@@ -7,7 +7,7 @@ import type {
   AIWorkspaceMemoryView,
 } from "@/entityTypes/aiWorkspaceMemoryTypes";
 
-const NO_WORKSPACE_MESSAGE =
+export const WORKSPACE_MEMORY_NO_WORKSPACE_MESSAGE =
   "Choose an approved workspace before using workspace memory.";
 
 /**
@@ -61,6 +61,35 @@ export class AIWorkspaceMemoryService {
     });
   }
 
+  /**
+   * Create a memory from a chat tool call. Same trusted scope as the folder
+   * list, attributed to this conversation so retrieval can prefer it.
+   */
+  async createChatMemory(
+    input: AIWorkspaceMemoryCreateInput
+  ): Promise<AIWorkspaceMemoryView> {
+    const ctx = await this.requireContext(input.conversationId);
+    const {
+      conversationId,
+      workspaceKey: _workspaceKey,
+      ...rest
+    } = input as AIWorkspaceMemoryCreateInput & { workspaceKey?: unknown };
+    void _workspaceKey;
+    return this.memoryModule.createMemory(ctx, {
+      ...rest,
+      sourceKind: "chat_v2",
+      sourceConversationId: conversationId,
+    });
+  }
+
+  async getMemory(
+    conversationId: string,
+    memoryId: string
+  ): Promise<AIWorkspaceMemoryView | null> {
+    const ctx = await this.requireContext(conversationId);
+    return this.memoryModule.getMemory(ctx, memoryId);
+  }
+
   async update(
     input: AIWorkspaceMemoryUpdateInput
   ): Promise<AIWorkspaceMemoryView> {
@@ -88,7 +117,7 @@ export class AIWorkspaceMemoryService {
   private async requireContext(conversationId: string) {
     const ctx = await this.resolver.resolveForConversation(conversationId);
     if (!ctx) {
-      throw new Error(NO_WORKSPACE_MESSAGE);
+      throw new Error(WORKSPACE_MEMORY_NO_WORKSPACE_MESSAGE);
     }
     return ctx;
   }

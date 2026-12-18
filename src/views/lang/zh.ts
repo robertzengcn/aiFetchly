@@ -4031,6 +4031,9 @@ export default {
         save_user_memory: "正在保存记忆",
         list_user_memories: "正在列出记忆",
         delete_user_memory: "正在归档记忆",
+        save_workspace_memory: "正在保存工作区记忆",
+        list_workspace_memories: "正在列出工作区记忆",
+        delete_workspace_memory: "正在归档工作区记忆",
       },
     },
     plan: {

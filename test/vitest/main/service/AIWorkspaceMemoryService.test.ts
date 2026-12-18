@@ -98,6 +98,31 @@ describe("AIWorkspaceMemoryService", () => {
     );
   });
 
+  it("attributes a chat-tool memory to the conversation and drops a forged workspace key", async () => {
+    const s = makeService();
+    const input = {
+      conversationId: "conv-1",
+      type: "workflow",
+      title: "Article publishing rules",
+      content: "Record published articles to a file. Never publish duplicates.",
+      sourceKind: "manual",
+      workspaceKey: "ws_forged_by_renderer",
+    } as AIWorkspaceMemoryCreateInput & { workspaceKey: string };
+
+    await s.service.createChatMemory(input);
+
+    expect(s.createMemory).toHaveBeenCalledWith(
+      TRUSTED_CONTEXT,
+      expect.objectContaining({
+        title: "Article publishing rules",
+        sourceKind: "chat_v2",
+        sourceConversationId: "conv-1",
+      })
+    );
+    const saved = s.createMemory.mock.calls[0]?.[1] as { workspaceKey?: string };
+    expect(saved.workspaceKey).toBeUndefined();
+  });
+
   it("updates, archives, and deletes only after resolving the trusted conversation scope", async () => {
     const s = makeService();
     const update = {

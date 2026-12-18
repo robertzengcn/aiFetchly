@@ -1689,22 +1689,22 @@
       "maxTotalComplexity": 51,
       "functions": [
         {
-          "line": 215,
+          "line": 220,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 486,
+          "line": 491,
           "column": 36,
           "maxComplexity": 18
         },
         {
-          "line": 2310,
+          "line": 2315,
           "column": 36,
           "maxComplexity": 17
         }
       ],
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 18, total 35) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-12-18 memory-tools merge (pure line shift from new import + skill entries, ceilings unchanged)",
+      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 18, total 35) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-12-18 memory-tools merge (pure line shift from new import + skill entries, ceilings unchanged); re-pinned again for the workspace-memory tool entries (line shift only, ceilings unchanged)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -6290,52 +6290,52 @@
       "maxTotalComplexity": 1131,
       "functions": [
         {
-          "line": 964,
+          "line": 974,
           "column": 17,
           "maxComplexity": 41
         },
         {
-          "line": 2043,
+          "line": 2179,
           "column": 17,
           "maxComplexity": 16
         },
         {
-          "line": 2300,
+          "line": 2436,
           "column": 18,
           "maxComplexity": 18
         },
         {
-          "line": 2463,
+          "line": 2599,
           "column": 10,
           "maxComplexity": 19
         },
         {
-          "line": 2580,
+          "line": 2716,
           "column": 18,
           "maxComplexity": 844
         },
         {
-          "line": 5959,
+          "line": 6125,
           "column": 17,
           "maxComplexity": 31
         },
         {
-          "line": 6339,
+          "line": 6505,
           "column": 17,
           "maxComplexity": 44
         },
         {
-          "line": 6684,
+          "line": 6850,
           "column": 11,
           "maxComplexity": 44
         },
         {
-          "line": 6819,
+          "line": 6985,
           "column": 17,
           "maxComplexity": 51
         },
         {
-          "line": 7184,
+          "line": 7350,
           "column": 17,
           "maxComplexity": 23
         }
@@ -10216,14 +10216,14 @@
       "path": "src/service/ToolLoadPolicyService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-12-18 memory-tools merge (pure line shift from always-loaded memory tools, ceiling unchanged at 35)",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-12-18 memory-tools merge (pure line shift from always-loaded memory tools, ceiling unchanged at 35); re-pinned for workspace-memory always-loaded names (line shift only)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 35,
       "maxTotalComplexity": 35,
       "functions": [
         {
-          "line": 349,
+          "line": 355,
           "column": 3,
           "maxComplexity": 35
         }
@@ -11238,52 +11238,52 @@
       "maxTotalComplexity": 458,
       "functions": [
         {
-          "line": 1512,
+          "line": 1514,
           "column": 16,
           "maxComplexity": 24
         },
         {
-          "line": 1765,
+          "line": 1767,
           "column": 24,
           "maxComplexity": 16
         },
         {
-          "line": 2121,
+          "line": 2139,
           "column": 10,
           "maxComplexity": 28
         },
         {
-          "line": 2864,
+          "line": 2882,
           "column": 10,
           "maxComplexity": 19
         },
         {
-          "line": 4236,
+          "line": 4254,
           "column": 67,
           "maxComplexity": 23
         },
         {
-          "line": 4601,
+          "line": 4619,
           "column": 9,
           "maxComplexity": 20
         },
         {
-          "line": 5129,
+          "line": 5148,
           "column": 10,
           "maxComplexity": 19
         },
         {
-          "line": 5287,
+          "line": 5306,
           "column": 18,
           "maxComplexity": 85
         },
         {
-          "line": 5683,
+          "line": 5702,
           "column": 34,
           "maxComplexity": 180
         },
         {
-          "line": 6137,
+          "line": 6156,
           "column": 37,
           "maxComplexity": 44
         }
@@ -11470,17 +11470,17 @@
       "maxTotalComplexity": 64,
       "functions": [
         {
-          "line": 443,
+          "line": 445,
           "column": 16,
           "maxComplexity": 20
         },
         {
-          "line": 764,
+          "line": 774,
           "column": 16,
           "maxComplexity": 27
         },
         {
-          "line": 894,
+          "line": 904,
           "column": 16,
           "maxComplexity": 17
         }
@@ -11518,32 +11518,32 @@
       "maxTotalComplexity": 152,
       "functions": [
         {
-          "line": 1428,
+          "line": 1435,
           "column": 10,
           "maxComplexity": 26
         },
         {
-          "line": 1970,
+          "line": 1977,
           "column": 16,
           "maxComplexity": 23
         },
         {
-          "line": 2360,
+          "line": 2367,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 2463,
+          "line": 2470,
           "column": 16,
           "maxComplexity": 38
         },
         {
-          "line": 3563,
+          "line": 3570,
           "column": 16,
           "maxComplexity": 33
         },
         {
-          "line": 3751,
+          "line": 3758,
           "column": 16,
           "maxComplexity": 16
         }

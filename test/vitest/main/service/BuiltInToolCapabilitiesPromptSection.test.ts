@@ -50,6 +50,9 @@ describe("buildBuiltInToolCapabilitiesSection", () => {
       "save_user_memory",
       "list_user_memories",
       "delete_user_memory",
+      "save_workspace_memory",
+      "list_workspace_memories",
+      "delete_workspace_memory",
     ];
     for (const name of must) {
       expect(s).toContain(name);

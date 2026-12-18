@@ -82,6 +82,16 @@ import {
   isEnterPlanModeToolName,
   sanitizeEnterPlanModeArgs,
 } from "@/service/EnterPlanModeTool";
+import { WorkspaceMemoryContextResolver } from "@/service/WorkspaceMemoryContextResolver";
+import {
+  MAX_MEMORY_SAVE_FORCE_ROUNDS,
+  MEMORY_SAVE_NUDGE_PROMPT,
+  SAVE_WORKSPACE_MEMORY_TOOL_NAME,
+  isMemorySaveToolName,
+  messageRequestsMemorySave,
+  selectForcedMemorySaveTool,
+} from "@/entityTypes/memoryToolIntent";
+import { WORKSPACE_MEMORY_TOOL_NO_WORKSPACE } from "@/entityTypes/aiWorkspaceMemoryAiToolTypes";
 import { OutboundEmailToolGate } from "@/service/outboundEmail/OutboundEmailToolGate";
 import {
   allowsOutboundDirectSendAuthorization,
@@ -1057,6 +1067,8 @@ export function resolveToolChoiceForRound(input: {
   round: number;
   startRound: number;
   exposedToolNames?: readonly string[];
+  /** When set and exposed, this function is required for the round. */
+  forcedFunctionName?: string;
 }): OpenAIToolChoice | undefined {
   if (!input.hasTools) return undefined;
   if (
@@ -1067,6 +1079,15 @@ export function resolveToolChoiceForRound(input: {
     return {
       type: "function",
       function: { name: "SubmitPlanForApproval" },
+    };
+  }
+  if (
+    input.forcedFunctionName &&
+    (input.exposedToolNames ?? []).includes(input.forcedFunctionName)
+  ) {
+    return {
+      type: "function",
+      function: { name: input.forcedFunctionName },
     };
   }
   if (
@@ -1083,6 +1104,121 @@ export function resolveToolChoiceForRound(input: {
     };
   }
   return "auto";
+}
+
+/**
+ * Per-turn memory-save force state.
+ *
+ * Kept outside the query loop so a remember request does not add branches
+ * to the already-large round function. The loop only asks this object what
+ * to do.
+ */
+class MemorySaveForceSession {
+  private satisfied = false;
+  private forcesSent = 0;
+  private nudgeUsed = false;
+
+  private constructor(
+    private readonly message: string,
+    private readonly requested: boolean,
+    private workspaceAvailable: boolean
+  ) {}
+
+  static async open(
+    message: string,
+    conversationId: string
+  ): Promise<MemorySaveForceSession> {
+    const requested = messageRequestsMemorySave(message);
+    let workspaceAvailable = false;
+    if (requested) {
+      try {
+        const workspace =
+          await new WorkspaceMemoryContextResolver().resolveForConversation(
+            conversationId
+          );
+        workspaceAvailable = workspace !== null;
+      } catch (error: unknown) {
+        log.warn(
+          "[ai-chat-v2] workspace memory availability check failed",
+          error
+        );
+      }
+    }
+    return new MemorySaveForceSession(message, requested, workspaceAvailable);
+  }
+
+  toolChoice(input: {
+    message: string;
+    hasTools: boolean;
+    isPlanMode: boolean;
+    round: number;
+    startRound: number;
+    exposedToolNames: readonly string[];
+  }): OpenAIToolChoice | undefined {
+    const choice = resolveToolChoiceForRound({
+      ...input,
+      forcedFunctionName: this.forcedName(input.exposedToolNames),
+    });
+    if (
+      choice &&
+      typeof choice === "object" &&
+      isMemorySaveToolName(choice.function.name)
+    ) {
+      this.forcesSent += 1;
+    }
+    return choice;
+  }
+
+  noteToolResult(name: string, success: boolean, code: unknown): void {
+    if (isMemorySaveToolName(name) && success) {
+      this.satisfied = true;
+    }
+    if (
+      name === SAVE_WORKSPACE_MEMORY_TOOL_NAME &&
+      !success &&
+      code === WORKSPACE_MEMORY_TOOL_NO_WORKSPACE
+    ) {
+      this.workspaceAvailable = false;
+    }
+  }
+
+  /**
+   * True once, when a forced save was ignored and another force is still
+   * allowed. Marks the nudge used so the loop cannot spin.
+   */
+  consumeTextStopNudge(aborted: boolean, turnActive: boolean): boolean {
+    if (!this.requested || this.satisfied || this.nudgeUsed) return false;
+    if (this.forcesSent <= 0) return false;
+    if (this.forcesSent >= MAX_MEMORY_SAVE_FORCE_ROUNDS) return false;
+    if (aborted || !turnActive) return false;
+    this.nudgeUsed = true;
+    return true;
+  }
+
+  private forcedName(exposedToolNames: readonly string[]): string | undefined {
+    if (!this.requested || this.satisfied) return undefined;
+    if (this.forcesSent >= MAX_MEMORY_SAVE_FORCE_ROUNDS) return undefined;
+    return (
+      selectForcedMemorySaveTool({
+        message: this.message,
+        exposedToolNames,
+        workspaceMemoryAvailable: this.workspaceAvailable,
+        alreadySaved: false,
+      }) ?? undefined
+    );
+  }
+}
+
+function applyMemorySaveNudge(input: {
+  partial: string;
+  recoveredContentPrefix: string;
+  messages: OpenAIChatMessage[];
+}): string {
+  if (input.partial.length > 0) {
+    input.messages.push({ role: "assistant", content: input.partial });
+  }
+  input.messages.push({ role: "user", content: MEMORY_SAVE_NUDGE_PROMPT });
+  return input.recoveredContentPrefix + input.partial;
 }
 
 function extractToolError(payload: Record<string, unknown>): string {
@@ -2727,6 +2863,10 @@ export class AIChatQueryLoop {
       // tool calls added during THIS turn, so an older batch edit does not
       // veto a later, explicit save.
       const turnMessageStart = messages.length;
+      const memorySave = await MemorySaveForceSession.open(
+        input.request.message ?? "",
+        input.conversationId
+      );
 
       // Steering state (message-queue design §11): the mailbox is drained
       // only at safe boundaries; skipped tool calls get synthetic results;
@@ -3249,13 +3389,13 @@ export class AIChatQueryLoop {
             max_tokens: currentMaxTokens,
             stream: true,
             tools: hasExposedTools ? exposedTools : undefined,
-            tool_choice: resolveToolChoiceForRound({
+            tool_choice: memorySave.toolChoice({
               message: input.request.message,
               hasTools: hasExposedTools,
               isPlanMode: Boolean(planContext),
               round,
               startRound: input.startRound,
-              exposedToolNames: exposedTools.map((t) => t.function.name),
+              exposedToolNames: exposedTools.map((tool) => tool.function.name),
             }),
             // Hosted path copies this only when enabled. Local payload
             // builders omit it so strict OpenAI-compatible servers do not
@@ -4024,6 +4164,26 @@ export class AIChatQueryLoop {
             console.log(
               `[ai-chat-v2] goal text stop after tools; continuation ${goalTextStopContinuations}/${MAX_GOAL_TEXT_STOP_CONTINUATIONS}`
             );
+            continue;
+          }
+
+          // A "please remember" turn must persist before the model finishes.
+          // Providers that ignore a forced tool_choice can still stop with
+          // text; one nudge re-enters so the next round forces the save.
+          if (
+            memorySave.consumeTextStopNudge(
+              input.abortController.signal.aborted,
+              input.isActiveTurn()
+            )
+          ) {
+            recoveryState = {
+              ...recoveryState,
+              recoveredContentPrefix: applyMemorySaveNudge({
+                partial: accumulator.state.fullContent || "",
+                recoveredContentPrefix: recoveryState.recoveredContentPrefix,
+                messages,
+              }),
+            };
             continue;
           }
 
@@ -5034,6 +5194,12 @@ export class AIChatQueryLoop {
               );
             }
           }
+
+          memorySave.noteToolResult(
+            call.name,
+            toolResult.success,
+            toolResult.result.code
+          );
 
           // FR-4: a tool (e.g. run_subagent batch worker) may contribute
           // generated/edited image descriptors on result.outputImages. Fold

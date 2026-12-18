@@ -4258,6 +4258,9 @@ export default {
         save_user_memory: "Speichern der Erinnerung",
         list_user_memories: "Erinnerungen werden aufgelistet",
         delete_user_memory: "Erinnerung wird archiviert",
+        save_workspace_memory: "Workspace-Memory wird gespeichert",
+        list_workspace_memories: "Workspace-Memories werden aufgelistet",
+        delete_workspace_memory: "Workspace-Memory wird archiviert",
       },
     },
     plan: {

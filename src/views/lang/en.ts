@@ -4245,6 +4245,9 @@ export default {
         save_user_memory: "Saving memory",
         list_user_memories: "Listing memories",
         delete_user_memory: "Archiving memory",
+        save_workspace_memory: "Saving workspace memory",
+        list_workspace_memories: "Listing workspace memories",
+        delete_workspace_memory: "Archiving workspace memory",
       },
     },
     plan: {

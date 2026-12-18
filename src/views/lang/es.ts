@@ -4260,6 +4260,9 @@ export default {
         save_user_memory: "Guardando memoria",
         list_user_memories: "Listando memorias",
         delete_user_memory: "Archivando memoria",
+        save_workspace_memory: "Guardando memoria del workspace",
+        list_workspace_memories: "Listando memorias del workspace",
+        delete_workspace_memory: "Archivando memoria del workspace",
       },
     },
     plan: {
