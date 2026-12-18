@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 
 const openProjectFolderMock = vi.hoisted(() => vi.fn());
@@ -312,6 +313,54 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
     actions.onRequestDeleteProject("ws_a", null);
     await actions.onConfirmDeleteProject();
     expect(actions.deleteProjectError.value).toBe("failed");
+  });
+
+  it("restores focus to the first tree row when the opening activator is gone (FR-06.5)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: ["v2-a1"],
+      deletedCount: 1,
+    });
+    // Stand-in for the deleted folder's (now unmounted) menu button + tree.
+    const detachedActivator = document.createElement("button");
+    const tree = document.createElement("nav");
+    tree.setAttribute("data-testid", "workspace-tree");
+    const firstRow = document.createElement("button");
+    firstRow.setAttribute("data-nav-row", "group");
+    tree.appendChild(firstRow);
+    document.body.appendChild(tree);
+    try {
+      actions.onRequestDeleteProject("ws_a", detachedActivator);
+      await actions.onConfirmDeleteProject();
+      await flushPromises();
+      expect(document.activeElement).toBe(firstRow);
+    } finally {
+      document.body.removeChild(tree);
+    }
+  });
+
+  it("keeps focusing the opening activator while it still exists", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", [])];
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: [],
+      deletedCount: 0,
+    });
+    const activator = document.createElement("button");
+    document.body.appendChild(activator);
+    try {
+      actions.onRequestDeleteProject("ws_a", activator);
+      await actions.onConfirmDeleteProject();
+      await flushPromises();
+      expect(document.activeElement).toBe(activator);
+    } finally {
+      document.body.removeChild(activator);
+    }
   });
 
   it("cancel closes without deleting and is ignored while deleting", async () => {

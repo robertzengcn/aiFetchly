@@ -60,6 +60,25 @@ function errorMessage(err: unknown): string {
 }
 
 /**
+ * Where focus goes when the dialog closes: the opening activator while it
+ * still exists, else the first row of the sidebar tree (the folder that opened
+ * the dialog may itself have just been deleted), else the tree's fold control.
+ */
+function resolveDialogFocusTarget(
+  activator: HTMLElement | null
+): HTMLElement | null {
+  if (activator && activator.isConnected && !activator.hasAttribute("disabled")) {
+    return activator;
+  }
+  return (
+    document.querySelector<HTMLElement>(
+      '[data-testid="workspace-tree"] button[data-nav-row]'
+    ) ??
+    document.querySelector<HTMLElement>('[data-testid="workspace-tree-collapse"]')
+  );
+}
+
+/**
  * Sidebar project folder actions (project-folder-actions PRD FR-02 / FR-04 /
  * FR-06), owned by the persistent layout exactly like `useConversationRename`.
  * The target of a deletion is captured when the dialog OPENS — never read
@@ -186,13 +205,7 @@ export function useProjectFolderActions(
     // same rule as the rename dialog, F14).
     void nextTick(() => {
       void nextTick(() => {
-        if (
-          activator &&
-          activator.isConnected &&
-          !activator.hasAttribute("disabled")
-        ) {
-          activator.focus?.();
-        }
+        resolveDialogFocusTarget(activator)?.focus?.();
       });
     });
   }
