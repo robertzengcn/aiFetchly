@@ -4236,6 +4236,9 @@ export default {
         run_browser_tasks: "Exécution de tâches navigateur",
         browser_sign_in: "Connexion via le navigateur",
         browser_site_upsert: "Enregistrement de l'automatisation du site",
+        save_user_memory: "Enregistrement de la mémoire",
+        list_user_memories: "Liste des mémoires",
+        delete_user_memory: "Archivage de la mémoire",
       },
     },
     plan: {

@@ -4024,6 +4024,9 @@ export default {
         run_browser_tasks: "运行批量浏览器任务",
         browser_sign_in: "浏览器登录",
         browser_site_upsert: "保存站点自动化配置",
+        save_user_memory: "正在保存记忆",
+        list_user_memories: "正在列出记忆",
+        delete_user_memory: "正在归档记忆",
       },
     },
     plan: {

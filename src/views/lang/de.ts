@@ -4251,6 +4251,9 @@ export default {
         run_browser_tasks: "Browser-Aufgaben werden ausgeführt",
         browser_sign_in: "Anmeldung über Browser",
         browser_site_upsert: "Website-Automatisierung wird gespeichert",
+        save_user_memory: "Speichern der Erinnerung",
+        list_user_memories: "Erinnerungen werden aufgelistet",
+        delete_user_memory: "Erinnerung wird archiviert",
       },
     },
     plan: {

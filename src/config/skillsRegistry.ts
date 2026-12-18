@@ -115,6 +115,11 @@ import {
 } from "@/service/KnowledgeLibraryAiTools";
 import { verifyContactInfoForAi } from "@/service/ContactVerificationAiTools";
 import {
+  deleteUserMemoryForAi,
+  listUserMemoriesForAi,
+  saveUserMemoryForAi,
+} from "@/service/AIUserMemoryAiTools";
+import {
   CONTACT_VERIFICATION_TOOL_DESCRIPTION,
   CONTACT_VERIFICATION_TOOL_PARAMETERS,
   EXTRACT_CONTACT_INFO_VERIFICATION_POSTCONDITION,
@@ -4086,6 +4091,152 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     source: "built-in",
     execute: async (args) => {
       const result = await deleteKnowledgeLibraryDocumentForAi(
+        args as Record<string, unknown>
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  // ── Durable User Memory Skills ──────────────────────────────────────────
+  {
+    name: "save_user_memory",
+    description:
+      "Save a durable memory so you remember it across ALL future conversations " +
+      "(standing instructions, preferences, decisions, project facts). Use this whenever the user " +
+      "asks you to remember something — \"please remember ...\", \"don't forget ...\", \"keep in mind ...\", " +
+      "or states a lasting rule/preference (e.g. \"after an article is published, record it to a file; " +
+      "never publish duplicates\"). Call it IMMEDIATELY when the user says this — do not merely " +
+      "acknowledge it in chat, and do not wait for the conversation to end. Pick a short, stable title " +
+      "(e.g. \"Article publishing rules\"): saving again with the same title UPDATES that memory instead " +
+      "of duplicating it. Keep the content self-contained so a future conversation can act on it alone. " +
+      "Memories are injected into every future chat automatically.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description:
+            "Short, stable label for the memory (e.g. 'Article publishing rules'). Re-saving with the same title updates it instead of duplicating.",
+        },
+        content: {
+          type: "string",
+          description:
+            "Self-contained memory body. A future conversation must be able to act on it without extra context.",
+        },
+        type: {
+          type: "string",
+          enum: ["preference", "fact", "decision", "reference", "workflow"],
+          description:
+            "Memory type. preference=how the user wants things done, fact=knowledge about the user/project, decision=an agreed choice, workflow=an operating procedure, reference=a pointer to something.",
+          default: "fact",
+        },
+        memory_id: {
+          type: "string",
+          description:
+            "Optional existing memory id to update (from list_user_memories or a previous save result). Omit to create/update by title.",
+        },
+        update_if_same_title: {
+          type: "boolean",
+          description:
+            "When memory_id is omitted, update the active memory whose title matches (case-insensitive) instead of creating a duplicate. Default true.",
+          default: true,
+        },
+      },
+      required: ["title", "content"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await saveUserMemoryForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "list_user_memories",
+    description:
+      "List durable memories saved for this user. Use this when the user asks what you remember, " +
+      "before updating a memory by id, or to check whether a standing instruction is already stored. " +
+      "Returns compact memory records (id, type, title, content, status).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Optional case-insensitive search matched against memory title or content.",
+        },
+        type: {
+          type: "string",
+          enum: ["preference", "fact", "decision", "reference", "workflow"],
+          description: "Optional memory type filter.",
+        },
+        status: {
+          type: "string",
+          enum: ["active", "archived", "all"],
+          description: "Status filter (default active).",
+          default: "active",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum memories to return (default 20, max 50).",
+          default: 20,
+        },
+      },
+      required: [],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await listUserMemoriesForAi(
+        args as Record<string, unknown>
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "delete_user_memory",
+    description:
+      "Archive (soft-delete) one durable memory by exact id when the user asks you to forget or remove it. " +
+      "Call list_user_memories first when the id is unknown. Archived memories stop being injected into " +
+      "future chats and can be restored by the user from the Memories page — nothing is permanently deleted.",
+    parameters: {
+      type: "object",
+      properties: {
+        memory_id: {
+          type: "string",
+          description: "Exact memory id to archive.",
+        },
+      },
+      required: ["memory_id"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await deleteUserMemoryForAi(
         args as Record<string, unknown>
       );
       return {

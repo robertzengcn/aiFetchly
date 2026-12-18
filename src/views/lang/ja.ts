@@ -4161,6 +4161,9 @@ export default {
         run_browser_tasks: "複数ブラウザタスクを実行中",
         browser_sign_in: "ブラウザでログイン中",
         browser_site_upsert: "サイト自動化設定を保存中",
+        save_user_memory: "メモリを保存中",
+        list_user_memories: "メモリを一覧表示中",
+        delete_user_memory: "メモリをアーカイブ中",
       },
     },
     plan: {

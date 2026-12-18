@@ -4253,6 +4253,9 @@ export default {
         run_browser_tasks: "Ejecutando tareas de navegador",
         browser_sign_in: "Iniciando sesión en navegador",
         browser_site_upsert: "Guardando automatización del sitio",
+        save_user_memory: "Guardando memoria",
+        list_user_memories: "Listando memorias",
+        delete_user_memory: "Archivando memoria",
       },
     },
     plan: {

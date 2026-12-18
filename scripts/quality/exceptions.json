@@ -1689,22 +1689,22 @@
       "maxTotalComplexity": 51,
       "functions": [
         {
-          "line": 210,
+          "line": 215,
           "column": 16,
           "maxComplexity": 16
         },
         {
-          "line": 481,
+          "line": 486,
           "column": 36,
           "maxComplexity": 18
         },
         {
-          "line": 2305,
+          "line": 2310,
           "column": 36,
           "maxComplexity": 17
         }
       ],
-      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 18, total 35) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing)",
+      "reason": "Legacy complexity: 2 over-threshold function(s) (worst 18, total 35) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-12-18 memory-tools merge (pure line shift from new import + skill entries, ceilings unchanged)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -10216,14 +10216,14 @@
       "path": "src/service/ToolLoadPolicyService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-12-18 memory-tools merge (pure line shift from always-loaded memory tools, ceiling unchanged at 35)",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 35,
       "maxTotalComplexity": 35,
       "functions": [
         {
-          "line": 339,
+          "line": 349,
           "column": 3,
           "maxComplexity": 35
         }

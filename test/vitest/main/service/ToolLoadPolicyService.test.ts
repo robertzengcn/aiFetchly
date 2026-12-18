@@ -115,6 +115,17 @@ describe("ToolLoadPolicyService.classify", () => {
     ).toBe("contextual");
   });
 
+  it("always loads the durable user-memory family (remember must work on round one)", () => {
+    expect(classify("save_user_memory", "builtin")).toBe("always");
+    expect(classify("list_user_memories", "builtin")).toBe("always");
+    expect(classify("delete_user_memory", "builtin")).toBe("always");
+    expect(
+      classify("save_user_memory", "builtin", {
+        currentUserMessage: "write a short product tagline",
+      })
+    ).toBe("always");
+  });
+
   it("promotes attach_local_images on continue when recent history has image intent", () => {
     expect(
       classify("attach_local_images", "builtin", {

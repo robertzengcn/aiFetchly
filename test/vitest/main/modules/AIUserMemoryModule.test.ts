@@ -5,29 +5,30 @@ import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
 
-const tmpDir = path.join(os.tmpdir(), "aifetchly-user-mem-module");
+/**
+ * One fresh DB directory per test. The better-sqlite3 file can stay locked by
+ * the previous DataSource connection on Windows, so deleting a shared
+ * `scraper.db` between tests fails silently and rows leak across tests —
+ * a unique directory is deterministic.
+ */
+let runSeq = 0;
+const parentDir = path.join(os.tmpdir(), "aifetchly-user-mem-module");
+
 beforeEach(() => {
-  if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
-  for (const f of fs.readdirSync(tmpDir)) {
-    if (f.startsWith("scraper.db")) {
-      try {
-        fs.unlinkSync(path.join(tmpDir, f));
-      } catch {
-        /* ignore */
-      }
-    }
-  }
+  runSeq += 1;
+  const runDir = path.join(parentDir, `run-${process.pid}-${runSeq}`);
+  fs.mkdirSync(runDir, { recursive: true });
   (SqliteDb as unknown as { instance: unknown }).instance = null;
   (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath =
     null;
   (SqliteDb as unknown as { initPromise: unknown }).initPromise = null;
-  process.env.AIFETCHLY_TEST_DBPATH = tmpDir;
+  process.env.AIFETCHLY_TEST_DBPATH = runDir;
 });
 
 vi.mock("@/modules/token", () => ({
   Token: class {
     getValue() {
-      return process.env.AIFETCHLY_TEST_DBPATH ?? tmpDir;
+      return process.env.AIFETCHLY_TEST_DBPATH ?? "";
     }
   },
 }));

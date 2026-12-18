@@ -46,6 +46,16 @@ const ALWAYS_LOADED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "use_skill",
   "skill_resource_list",
   "skill_resource_read",
+  // Durable user-memory family (design §10): "please remember X" must work on
+  // the FIRST round of any conversation, and "what do you remember?" /
+  // "forget that" are general-assistance questions. A contextual/deferred
+  // memory tool would depend on an intent regex (phrasings vary infinitely)
+  // or a discovery round-trip the model may skip — exactly the failure where
+  // the model just acknowledges "I'll remember that" in chat and nothing is
+  // persisted. All three schemas are tiny.
+  "save_user_memory",
+  "list_user_memories",
+  "delete_user_memory",
   // Installer entry point (design §8.7): while the feature flag is enabled,
   // prepare is ALWAYS loaded — the model must never need tool_catalog_search
   // to discover it. Evaluated dynamically (not at module load) so runtime
