@@ -50,12 +50,13 @@ export default ({ mode }) => {
     process.env = { ...process.env, ...loadEnv(mode, process.cwd()) };
     return defineConfig({
         define: {
-            // Mirror vite.main.config.mjs: ContactExtractionAiClient reads
-            // process.env.VITE_LOGIN_URL at runtime, but the packaged app
-            // never has that env var (the main bundle only carries the
-            // build-time-inlined literal). Without this define the packaged
-            // worker fell back to http://localhost:3000 and every AI contact
-            // extraction failed with ECONNREFUSED ("AI extraction error: {}").
+            // Mirror vite.main.config.mjs. The contact-extraction worker
+            // bundles config/backendApiUrl.ts and config/viteLoginUrl.ts,
+            // which read these vars. The packaged app never has them in the
+            // environment (the main bundle only carries the build-time
+            // literal). Without these defines the packaged worker fell back
+            // to http://localhost:3000 and every AI contact extraction
+            // failed with ECONNREFUSED ("AI extraction error: {}").
             'process.env.VITE_API_BASE_URL': JSON.stringify(
                 process.env.VITE_API_BASE_URL || ''
             ),

@@ -141,16 +141,15 @@ function spawnWorker(): ChildProcess {
     log.warn("Failed to read token for worker:", error);
   }
 
-  // The worker bundle reads VITE_LOGIN_URL at RUNTIME (its vite config has no
-  // build-time define — see vite.contactExtractionWorker.config.mjs). The
-  // packaged main process only carries the value as an inlined literal (the
-  // vite `define` replaces it at build time), so the actual env var is
-  // normally unset and the spawned worker would inherit nothing and fall back
-  // to http://localhost:3000 — every AI extraction then fails instantly with
-  // ECONNREFUSED (observed 2026-11-12..14 as "AI extraction error: {}").
-  // Forward the resolved base URL explicitly. In the main bundle the
-  // resolveViteLoginBase() read is itself define-replaced to the inlined
-  // build value, so packaged apps forward the configured URL unchanged.
+  // The worker bundle reads the login URL through config/viteLoginUrl.ts.
+  // vite.contactExtractionWorker.config.mjs inlines that read at build time,
+  // and this spawn path also forwards the value the main bundle already
+  // inlined. The packaged main process does not have the env var set, so a
+  // worker that inherited an empty environment fell back to
+  // http://localhost:3000 and every AI extraction failed with ECONNREFUSED
+  // (observed 2026-11-12..14 as "AI extraction error: {}").
+  // In the main bundle resolveViteLoginBase() is define-replaced to the
+  // inlined build value, so packaged apps forward the configured URL.
   const workerLoginUrlEnv = buildWorkerLoginUrlEnv(() =>
     resolveViteLoginBase()?.value
   );

@@ -13,10 +13,11 @@
  *   A worker bundle must never rely on reading a `VITE_*` env var at runtime,
  *   because the packaged app does not set those vars — they exist only as
  *   build-time-inlined literals. Any `process.env.VITE_*` read under
- *   src/childprocess must therefore be (a) inlined via `define` in the worker
- *   config(s) that bundle the file, (b) forwarded by the spawn site when the
- *   value must come from the main process, and (c) recorded in the allowlist
- *   below with a justification.
+ *   src/childprocess, or in a project module that worker code imports, must
+ *   therefore be (a) inlined via `define` in the worker config(s) that bundle
+ *   the file, (b) forwarded by the spawn site when the value must come from
+ *   the main process, and (c) recorded in the allowlist below with a
+ *   justification.
  *
  * If this test fails because you added a new `process.env.VITE_*` read in
  * worker code: add the same `define` entry the main config uses for that var
@@ -35,7 +36,8 @@ const PROJECT_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../.."
 );
-const WORKER_SRC_ROOT = path.join(PROJECT_ROOT, "src", "childprocess");
+const SRC_ROOT = path.join(PROJECT_ROOT, "src");
+const WORKER_SRC_ROOT = path.join(SRC_ROOT, "childprocess");
 
 /**
  * Allowlist of `VITE_*` vars that worker code reads via process.env at
@@ -48,13 +50,21 @@ const WORKER_RUNTIME_VITE_ALLOWLIST: Record<
   string,
   { defineIn: string[]; reason: string }
 > = {
+  VITE_API_BASE_URL: {
+    defineIn: ["vite.contactExtractionWorker.config.mjs"],
+    reason:
+      "resolveConfiguredBackendApiBase() in config/backendApiUrl.ts reads " +
+      "it, and ContactExtractionAiClient bundles that module. Inlined in " +
+      "the worker config; buildPackagedWorkerEnv forwards the main-process " +
+      "value because the packaged app has no runtime env var.",
+  },
   VITE_LOGIN_URL: {
     defineIn: ["vite.contactExtractionWorker.config.mjs"],
     reason:
-      "ContactExtractionAiClient.getApiBaseUrl() reads it at runtime; " +
-      "inlined in the worker config and forwarded at spawn by " +
-      "contactExtraction-ipc.ts via buildWorkerLoginUrlEnv (packaged main " +
-      "process never has the env var — vite.main.config.mjs inlines it).",
+      "resolveViteLoginBase() in config/viteLoginUrl.ts reads it, and the " +
+      "contact-extraction worker reaches that module through " +
+      "resolveBackendApiBase(). Inlined in the worker config and forwarded " +
+      "at spawn by contactExtraction-ipc.ts via buildWorkerLoginUrlEnv.",
   },
 };
 
@@ -106,18 +116,100 @@ function listWorkerSourceFiles(dir: string, base = ""): string[] {
   return found;
 }
 
-/** Every `process.env.VITE_*` read under src/childprocess (comments stripped). */
+function toSrcRelative(absolute: string): string {
+  return path.relative(SRC_ROOT, absolute).split(path.sep).join("/");
+}
+
+/**
+ * Resolve a static project import to a file under src/. Package imports are
+ * ignored; the worker bundle only needs the project modules Vite will inline.
+ */
+function resolveProjectImport(
+  fromFile: string,
+  specifier: string
+): string | null {
+  let base: string;
+  if (specifier.startsWith("@/")) {
+    base = path.join(SRC_ROOT, specifier.slice(2));
+  } else if (specifier.startsWith(".")) {
+    base = path.resolve(path.dirname(fromFile), specifier);
+  } else {
+    return null;
+  }
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}.mjs`,
+    path.join(base, "index.ts"),
+    path.join(base, "index.js"),
+  ];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      continue;
+    }
+    const resolved = path.resolve(candidate);
+    if (
+      resolved === SRC_ROOT ||
+      resolved.startsWith(SRC_ROOT + path.sep)
+    ) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+/** Value imports and requires. `import type` / `export type` are skipped. */
+function collectProjectImports(code: string, fromFile: string): string[] {
+  const found: string[] = [];
+  const statementPattern =
+    /(?:^|\n)\s*(?:import|export)\s+(type\s+)?[\s\S]*?\sfrom\s+['"]([^'"]+)['"]/g;
+  for (const match of code.matchAll(statementPattern)) {
+    if (match[1]) {
+      continue;
+    }
+    const resolved = resolveProjectImport(fromFile, match[2] ?? "");
+    if (resolved) {
+      found.push(resolved);
+    }
+  }
+  const requirePattern = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const match of code.matchAll(requirePattern)) {
+    const resolved = resolveProjectImport(fromFile, match[1] ?? "");
+    if (resolved) {
+      found.push(resolved);
+    }
+  }
+  return found;
+}
+
+/**
+ * Every `process.env.VITE_*` read in worker source and in project modules
+ * those files import (comments stripped). Paths are relative to src/.
+ */
 function scanWorkerViteRuntimeReads(): ViteRuntimeRead[] {
   const reads: ViteRuntimeRead[] = [];
   const scanPattern = /process\.env\.(VITE_[A-Z0-9_]+)/g;
-  for (const relative of listWorkerSourceFiles(WORKER_SRC_ROOT)) {
-    const absolute = path.join(WORKER_SRC_ROOT, relative);
-    const matches = stripComments(fs.readFileSync(absolute, "utf8")).matchAll(
-      scanPattern
-    );
-    for (const match of matches) {
-      reads.push({ variable: match[1], file: relative });
+  const pending = listWorkerSourceFiles(WORKER_SRC_ROOT).map((relative) =>
+    path.join(WORKER_SRC_ROOT, relative)
+  );
+  const seen = new Set<string>();
+  while (pending.length > 0) {
+    const absolute = pending.pop();
+    if (!absolute || seen.has(absolute)) {
+      continue;
     }
+    seen.add(absolute);
+    const code = stripComments(fs.readFileSync(absolute, "utf8"));
+    for (const match of code.matchAll(scanPattern)) {
+      const variable = match[1];
+      if (!variable) {
+        continue;
+      }
+      reads.push({ variable, file: toSrcRelative(absolute) });
+    }
+    pending.push(...collectProjectImports(code, absolute));
   }
   return reads;
 }
@@ -127,10 +219,22 @@ describe("worker bundle VITE_* env inline guard", () => {
     // If path resolution or the scan pattern breaks, the assertions below
     // would pass vacuously against an empty scan. Pin the known baseline.
     const reads = scanWorkerViteRuntimeReads();
-    expect(reads).toContainEqual({
-      variable: "VITE_LOGIN_URL",
-      file: "contact-extraction/ContactExtractionAiClient.ts",
-    });
+    // ContactExtractionAiClient no longer reads the URL itself. It imports
+    // resolveBackendApiBase(), which reads VITE_API_BASE_URL and falls
+    // through to resolveViteLoginBase() (VITE_LOGIN_URL). Both reads are
+    // compiled into the worker bundle.
+    expect(reads).toEqual(
+      expect.arrayContaining([
+        {
+          variable: "VITE_API_BASE_URL",
+          file: "config/backendApiUrl.ts",
+        },
+        {
+          variable: "VITE_LOGIN_URL",
+          file: "config/viteLoginUrl.ts",
+        },
+      ])
+    );
   });
 
   it("every runtime VITE_* read in worker code is allowlisted with a reason", () => {
