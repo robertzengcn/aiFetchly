@@ -2077,6 +2077,27 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     }
   });
 
+  it("directs a missing password form back to the model instead of asking for takeover", async (): Promise<void> => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signIn = vi.spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({ status: "failed", reasonCode: "form_not_found" });
+    try {
+      const module = makeModule({
+        observe: async (): Promise<Record<string, unknown>> => ({ url: "https://example.test/login" }),
+      });
+      defaultModuleHolder.current = module;
+      const result = await makeService({ module }).requestHandoff({
+        session_id: SESSION_ID, reason: "login_required",
+      }, AGENT_CTX);
+      expect(result).toMatchObject({ handoff_skipped: true, reason: "form_not_found" });
+      expect(module.requestHandoff).not.toHaveBeenCalled();
+    } finally {
+      signIn.mockRestore();
+    }
+  });
+
   it("falls back to manual handoff when automated sign-in fails or requires help", async () => {
     const { getDefaultBrowserCredentialLoginService } = await import(
       "@/service/browserLogin/BrowserCredentialLoginService"

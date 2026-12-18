@@ -33,7 +33,7 @@ import { fieldIsForbiddenToFill } from "@/service/browserDecision/FieldValueServ
 import { registrableDomainOf } from "@/service/browserDecision/RegistrableDomain";
 import {
   ALREADY_SIGNED_IN_GUIDANCE,
-  pageIsLoginWall,
+  pageIsLoginWall, signInRecoveryGuidance,
 } from "@/service/browserLogin/loginWall";
 
 export interface CompletionCriterion {
@@ -2439,8 +2439,8 @@ export class BrowserTaskRunner {
       evidence.push(`sign_in:${signInResult.status}`);
       return { stop: null, resumedFromHandoff: true };
     }
-    if (signInResult.reasonCode === "verification_unconfirmed" ||
-        signInResult.reasonCode === "login_outcome_unconfirmed") {
+    // An uncertain page is not grounds for a manual login dialog.
+    if (signInResult.reasonCode && signInRecoveryGuidance(signInResult.reasonCode)) {
       return { stop: { status: "partial", reason: signInResult.reasonCode } };
     }
     if (signal.aborted || signInResult.reasonCode === "cancelled") {

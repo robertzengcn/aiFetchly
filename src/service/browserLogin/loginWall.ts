@@ -96,4 +96,20 @@ export function pageIsLoginWall(signals: LoginWallSignals): boolean {
 }
 
 export const ALREADY_SIGNED_IN_GUIDANCE =
-  "The current page is not a sign-in form. The user is already signed in. Continue the task. Do not call browser_sign_in and do not request a browser takeover to log in.";
+  "No sign-in form is visible. Continue if already signed in. If authentication is required, open the sign-in form and use browser_sign_in before requesting help.";
+
+/** Recoverable sign-in failures do not authorize a manual takeover. */
+export function signInRecoveryGuidance(reason: string | undefined): string | undefined {
+  switch (reason) {
+    case "form_not_found":
+      return "Open the correct sign-in method before trying again. For an email-only flow, follow the visible steps with authorized details.";
+    case "observation_unavailable":
+      return "Observe the page again before attempting sign-in. Authentication is unknown.";
+    case "verification_unconfirmed":
+      return "Vision could not confirm a challenge. Observe again. Do not ask the user to solve a verification or bypass it.";
+    case "login_outcome_unconfirmed":
+      return "Observe the page before taking another action. Do not resubmit credentials.";
+    default:
+      return undefined;
+  }
+}

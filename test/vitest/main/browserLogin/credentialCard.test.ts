@@ -829,6 +829,45 @@ describe("BrowserCredentialLoginService multi-account picker path (B02)", () => 
     }
   );
 
+  it("does not silently use a saved password on a registration page", async (): Promise<void> => {
+    fakeAccounts.push({ id: 205, user: "solo@example.test" });
+    fakeCredential = { ok: true, username: "solo@example.test", password: "test-value" };
+    observeMock.mockResolvedValueOnce({ ...observation, url: "https://www.example.test/signup" });
+    fillLoginFormMock.mockClear();
+    const result = await new BrowserCredentialLoginService().signIn({
+      sessionId: "mb_signin0001", conversationId: "conv-signup", intent: "login",
+    });
+    expect(result).toMatchObject({ status: "failed", reasonCode: "form_not_found" });
+    expect(fillLoginFormMock).not.toHaveBeenCalled();
+  });
+
+  it("never interprets a failed observation as proof of authentication", async (): Promise<void> => {
+    observeMock.mockRejectedValueOnce(new Error("observation_timeout"));
+    const result = await new BrowserCredentialLoginService().signIn({
+      sessionId: "mb_signin0001", conversationId: "conv-observe", intent: "login",
+    });
+    expect(result).toMatchObject({ status: "failed", reasonCode: "observation_unavailable" });
+  });
+
+  it("rechecks a new post-submit challenge after a passive badge without replaying login", async (): Promise<void> => {
+    fakeAccounts.push({ id: 205, user: "solo@example.test" });
+    fakeCredential = { ok: true, username: "solo@example.test", password: "test-value" };
+    fillLoginFormMock.mockClear()
+      .mockResolvedValueOnce({ outcome: "unknown", reasonCode: "captcha_in_form" })
+      .mockResolvedValueOnce({ outcome: "challenge", reasonCode: "challenge_2fa" });
+    const verifyVisualChallenge = vi.fn()
+      .mockResolvedValueOnce({ verdict: "not_present" })
+      .mockResolvedValueOnce({ verdict: "inconclusive" });
+    requestHandoffMock.mockClear();
+    const result = await new BrowserCredentialLoginService({ verifyVisualChallenge }).signIn({
+      sessionId: "mb_signin0001", conversationId: "conv-after-badge", intent: "login",
+    });
+    expect(result).toMatchObject({ status: "failed", reasonCode: "verification_unconfirmed" });
+    expect(verifyVisualChallenge).toHaveBeenCalledTimes(2);
+    expect(fillLoginFormMock).toHaveBeenCalledTimes(2);
+    expect(requestHandoffMock).not.toHaveBeenCalled();
+  });
+
   it("a cancelled picker opens the handoff instead of signing in", async () => {
     fakeAccounts.push(
       { id: 211, user: "alice@example.test" },

@@ -93,7 +93,7 @@ function buildBrowserCapabilityRows(
     return "";
   }
   const rows: string[] = [
-    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for CAPTCHA or 2FA. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login. Only call browser_stop_session once the task is completely finished (unless keep-open is desired); NEVER close an incomplete, blocked, or handoff session | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
+    "| Open a website using your own/built-in/managed browser: call browser_start_session with requested_start_url and purpose; omit account_id by default for ANY website, including social networks and login-required sites. Never refuse browser use because no saved account exists. Open the site first, including its signup page. Do not type or invent passwords. Use browser_request_handoff only for an interactive CAPTCHA or 2FA prompt. Wait for screenshot confirmation before asking the user for help. Ignore passive badges and hidden iframes. Do not list accounts or substitute read_url_content. Supply account_id only to reuse an existing saved login. Only call browser_stop_session once the task is completely finished (unless keep-open is desired); NEVER close an incomplete, blocked, or handoff session | `browser_start_session`, `browser_observe`, `browser_navigate`, `browser_run_actions`, `browser_request_handoff`, `browser_get_status` | `managed browser open website public social youtube login` |",
   ];
   if (!browser.runner) {
     rows.push(
@@ -110,7 +110,7 @@ function buildBrowserCapabilityRows(
   }
   if (browser.signIn) {
     rows.push(
-      "| A visible login or registration form, and the user is not already signed in | Call browser_sign_in to sign in or create an account (intent `login` or `register`) only when the observation reports `login_wall` or `sensitive_field_visible` on that form. If `session_note` says the user is already signed in, continue the task. Do not call browser_sign_in or browser_request_handoff to ask them to log in again. Never ask for credentials in the chat transcript | `browser_sign_in login wall create account register signup` |"
+      "| A visible login or registration form, and the user is not already signed in | Call browser_sign_in to sign in or create an account (intent `login` or `register`) only when the observation reports `login_wall` or `sensitive_field_visible` on that form. Try saved sign-in first. For email-only flows, follow the visible steps with authorized details. If already signed in, continue the task. Do not call browser_sign_in or browser_request_handoff to ask them to log in again. Never ask for credentials in the chat transcript | `browser_sign_in login wall create account register signup` |"
     );
   }
   if (browser.proxy) {

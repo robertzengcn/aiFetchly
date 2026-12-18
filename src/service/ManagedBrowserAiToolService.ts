@@ -31,7 +31,7 @@ import {
 import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import {
   ALREADY_SIGNED_IN_GUIDANCE,
-  recordIsLoginWall,
+  recordIsLoginWall, signInRecoveryGuidance,
 } from "@/service/browserLogin/loginWall";
 import { browserExecuteTaskToolSchema } from "@/schemas/aiTools/browserTask";
 import {
@@ -2548,7 +2548,7 @@ export class ManagedBrowserAiToolService {
     });
     // A-FR-04: the username MAY appear in the result; the password never
     // exists here at all.
-    return { ...result };
+    return { ...result, message: signInRecoveryGuidance(result.reasonCode) };
   }
 
   /**
@@ -2742,7 +2742,8 @@ export class ManagedBrowserAiToolService {
     }
     const challenge = /captcha|challenge|verif|turnstile|2fa|mfa|otp|two.factor|验证|驗證/i.test(reason);
     const login = /log[ _-]?in|sign[ _-]?in|登录|登入/i.test(reason);
-    if (!challenge && recordIsLoginWall(live) && (login || this.hasPasswordPrompt(live))) {
+    const loginForm = login ? recordIsLoginWall(live) : recordIsLoginWall({ notices: live?.notices });
+    if (!challenge && loginForm) {
       const result = await this.tryAutomatedSignInBeforeHandoff(sessionId, "login_required", context);
       return result ?? (login ? "login_required" : "user_requested");
     }
@@ -2752,16 +2753,12 @@ export class ManagedBrowserAiToolService {
     return this.checkModelChallenge(sessionId, context?.signal);
   }
 
-  private hasPasswordPrompt(live: Record<string, unknown> | null): boolean {
-    return recordIsLoginWall({ notices: live?.notices });
-  }
-
   private unconfirmedVerification(sessionId: string): Record<string, unknown> {
     return {
       sessionId,
       handoff_skipped: true,
       reason: "verification_unconfirmed",
-      message: "Vision could not confirm a challenge. Observe the page again. Do not ask the user to solve a verification or bypass it.",
+      message: signInRecoveryGuidance("verification_unconfirmed"),
     };
   }
 
@@ -2830,11 +2827,9 @@ export class ManagedBrowserAiToolService {
         ...(result.reasonCode !== undefined ? { reason: result.reasonCode } : {}),
       };
     }
-    if (result.reasonCode === "verification_unconfirmed") {
-      return this.unconfirmedVerification(sessionId);
-    }
-    if (result.reasonCode === "login_outcome_unconfirmed") {
-      return { sessionId, handoff_skipped: true, reason: result.reasonCode, message: "Observe the page before taking another action. Do not resubmit credentials." };
+    const message = signInRecoveryGuidance(result.reasonCode);
+    if (message) {
+      return { sessionId, handoff_skipped: true, reason: result.reasonCode, message };
     }
     if (result.status === "failed" && result.reasonCode === "cancelled") {
       return {

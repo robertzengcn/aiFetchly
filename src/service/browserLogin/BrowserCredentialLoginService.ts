@@ -1427,32 +1427,34 @@ export class BrowserCredentialLoginService {
         ? { email: credential.email }
         : {}),
     };
-    const result = await browserModule.fillLoginForm(input.sessionId, basePayload);
-    const beforeSubmit = result.reasonCode === "captcha_in_form";
-    if (!beforeSubmit && result.outcome !== "challenge") return result;
-    const visualCheck = await this.verifyVisualChallenge({
-      sessionId: input.sessionId,
-      reason: result.reasonCode,
-      challengeKind: result.reasonCode,
-      url: browserModule.getStatus(input.sessionId)?.currentOrigin ?? null,
-      signal: input.signal,
-    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
-    if (input.signal?.aborted) {
-      return { ...result, outcome: "unknown", reasonCode: "cancelled" };
+    let result = await browserModule.fillLoginForm(input.sessionId, basePayload);
+    let retried = false;
+    while (result.reasonCode === "captcha_in_form" || result.outcome === "challenge") {
+      const check = await this.verifyVisualChallenge({
+        sessionId: input.sessionId,
+        reason: result.reasonCode,
+        challengeKind: result.reasonCode,
+        signal: input.signal,
+      }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+      if (input.signal?.aborted) {
+        return { ...result, outcome: "unknown", reasonCode: "cancelled" };
+      }
+      if (check.verdict === "inconclusive") {
+        return { ...result, outcome: "unknown", reasonCode: "verification_unconfirmed" };
+      }
+      if (check.verdict === "confirmed") return result;
+      // Retry only the pre-submit widget check. Any subsequent challenge
+      // needs its own screenshot and can never trigger a second submission.
+      if (retried || result.reasonCode !== "captcha_in_form") {
+        return { ...result, outcome: "unknown", reasonCode: "login_outcome_unconfirmed" };
+      }
+      retried = true;
+      result = await browserModule.fillLoginForm(input.sessionId, {
+        ...basePayload,
+        skipSiteVerificationCheck: true,
+      });
     }
-    if (visualCheck.verdict === "inconclusive") {
-      return { ...result, outcome: "unknown", reasonCode: "verification_unconfirmed" };
-    }
-    if (visualCheck.verdict === "confirmed") return result;
-    // A disappearing password field alone cannot establish 2FA or success.
-    // Never submit credentials twice after a possible navigation.
-    if (!beforeSubmit) {
-      return { ...result, outcome: "unknown", reasonCode: "login_outcome_unconfirmed" };
-    }
-    return browserModule.fillLoginForm(input.sessionId, {
-      ...basePayload,
-      skipSiteVerificationCheck: true,
-    });
+    return result;
   }
 
   /**
@@ -1761,7 +1763,15 @@ function gateSignInPage(
   if (!origin || !origin.startsWith("https://")) {
     return { ok: false, result: { status: "failed", reasonCode: "insecure_page" } };
   }
-  const pageUrl = observation?.url ?? origin;
+  if (!observation) {
+    return { ok: false, result: { status: "failed", reasonCode: "observation_unavailable" } };
+  }
+  const pageUrl = observation.url ?? origin;
+  const page = URL.parse(pageUrl);
+  const route = page?.hash.startsWith("#/") ? page.hash.slice(1) : page?.pathname ?? "";
+  if (input.intent === "login" && /(?:^|\/)(?:sign[-_]?up|register|create[-_]?account)\/?$/i.test(route)) {
+    return { ok: false, result: { status: "failed", reasonCode: "form_not_found" } };
+  }
   if (
     input.intent !== "register" &&
     !pageIsLoginWall({ url: pageUrl, notices: observation?.notices })
