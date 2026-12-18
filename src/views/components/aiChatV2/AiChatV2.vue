@@ -414,6 +414,7 @@
             v-if="activeConversationId"
             :conversation-id="activeConversationId"
             :workspace="activeWorkspace"
+            :external-revision="workspaceMemoryRevision"
             @change="refreshWorkspaceMemoryCount"
           />
         </v-card>
@@ -732,6 +733,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { handleAiNavigationToolResult } from "@/views/utils/aiNavigationResultHandler";
 import { MessageType } from "@/entityTypes/commonType";
+import { isWorkspaceMemoryMutationToolName } from "@/entityTypes/memoryToolIntent";
 import { useChatReportState } from "@/views/store/chatReportState";
 import type {
   AIChatPendingCreateResult,
@@ -1922,6 +1924,22 @@ function openWorkspaceMemory(): void {
 
 function refreshWorkspaceMemoryCount(): void {
   void conversationWorkspace.refreshMemoryCount();
+}
+
+const workspaceMemoryRevision = ref(0);
+
+function noteWorkspaceMemoryToolWrite(
+  toolName: string | undefined,
+  success: unknown
+): void {
+  if (
+    typeof toolName === "string" &&
+    isWorkspaceMemoryMutationToolName(toolName) &&
+    success !== false
+  ) {
+    workspaceMemoryRevision.value += 1;
+    refreshWorkspaceMemoryCount();
+  }
 }
 
 // Re-resolve relative file-op paths once the workspace root resolves (the
@@ -4608,6 +4626,7 @@ const upsertToolResultMessage = (
   );
   const toolProgressCleared = currentMessages !== initialMessages;
   const toolResult = chunk.toolResult ?? {};
+  noteWorkspaceMemoryToolWrite(chunk.toolName, toolResult.success);
   if (
     chunk.toolCallId &&
     toolResult.needsPermissionPrompt !== true &&

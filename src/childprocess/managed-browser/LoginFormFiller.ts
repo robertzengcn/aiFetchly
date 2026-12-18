@@ -57,6 +57,11 @@ export interface LoginFillTarget {
    * stop further credential rounds from running.
    */
   readonly shouldAbort?: () => boolean;
+  /**
+   * When true, the caller visually confirmed via screenshot that no visible
+   * verification widget is blocking the form (e.g. invisible Turnstile/reCAPTCHA v3).
+   */
+  readonly skipSiteVerificationCheck?: boolean;
 }
 
 export type LoginFillOutcome =
@@ -101,6 +106,8 @@ export function fillLoginPageFunction(input: {
   usernameFilled?: boolean;
   /** Read the site's verification state before any credentials are sent. */
   probeSiteVerification?: boolean;
+  /** Allow submission without blocking on DOM CAPTCHA markers after visual confirmation. */
+  skipSiteVerificationCheck?: boolean;
 }): LoginFillPageResult {
   // B08: realm-safe type checks — a same-origin iframe's elements come
   // from a DIFFERENT DOM realm; `el instanceof topWindow.Element` fails
@@ -280,20 +287,19 @@ export function fillLoginPageFunction(input: {
   // frame). Cross-origin/off-domain frames are inaccessible and skipped.
   const docs: Document[] = [document];
   for (const frame of Array.from(document.querySelectorAll("iframe"))) {
-    if (frameAllowed(frame)) {
-      const frameDoc = frame.contentDocument;
-      if (frameDoc) {
-        docs.push(frameDoc);
-      }
+    if (frameAllowed(frame) && frame.contentDocument) {
+      docs.push(frame.contentDocument);
     }
   }
   const forms: HTMLFormElement[] = docs.flatMap((doc) =>
     Array.from(doc.querySelectorAll("form"))
   );
   const hasPendingSiteVerification = (form: HTMLFormElement): boolean => {
-    const widget = form.querySelector(
-      '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
-    );
+    const widget = input.skipSiteVerificationCheck
+      ? null
+      : form.querySelector(
+          '.cf-turnstile, [class*="turnstile" i], .g-recaptcha, [class*="recaptcha" i], .h-captcha, [class*="hcaptcha" i], iframe[src*="recaptcha"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]'
+        );
     if (!widget) return false;
     const response = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]'
@@ -1042,7 +1048,11 @@ async function fillCurrentForm(
   };
   // A managed widget may finish on its own. Give it a short window while
   // keeping credential entry and form submission in the normal fill path.
-  while (!target.shouldAbort?.() && page.url() === url) {
+  while (
+    !target.skipSiteVerificationCheck &&
+    !target.shouldAbort?.() &&
+    page.url() === url
+  ) {
     const probe = await page.evaluate<LoginFillPageResult>(fillLoginPageFunction, {
       ...formOptions,
       username: "",
@@ -1063,6 +1073,7 @@ async function fillCurrentForm(
     username: target.username,
     password: target.password,
     email: target.email ?? null,
+    skipSiteVerificationCheck: target.skipSiteVerificationCheck === true,
   });
 }
 

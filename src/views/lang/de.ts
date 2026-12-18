@@ -1791,6 +1791,10 @@ export default {
   system_settings: {
     "managed-browser-decision-enabled": "Browser-Entscheidungsbeschleunigung",
     "managed-browser-decision-enabled-description": "beschleunigten Browser-Entscheidungsrunner aktivieren",
+    "managed-browser-always-allow-actions": "Browser-Aktionen immer zulassen",
+    "managed-browser-always-allow-actions-description": "Bestätigung überspringen und verwaltete Browser-Aktionen automatisch zulassen",
+    "managed-browser-decision-route": "Browser-Entscheidungsroute",
+    "managed-browser-decision-route-description": "Modell und Profil für Browser-Entscheidungen wählen",
     "managed-browser-max-concurrent-sessions": "max. gleichzeitige Browser-Sitzungen",
     "managed-browser-max-concurrent-sessions-description": "wie viele verwaltete Sitzungen gleichzeitig laufen dürfen",
     "managed-browser-max-sessions-per-site": "max. Sitzungen pro Seite",
@@ -4282,6 +4286,12 @@ export default {
         run_browser_tasks: "Browser-Aufgaben werden ausgeführt",
         browser_sign_in: "Anmeldung über Browser",
         browser_site_upsert: "Website-Automatisierung wird gespeichert",
+        save_user_memory: "Speichern der Erinnerung",
+        list_user_memories: "Erinnerungen werden aufgelistet",
+        delete_user_memory: "Erinnerung wird archiviert",
+        save_workspace_memory: "Workspace-Memory wird gespeichert",
+        list_workspace_memories: "Workspace-Memories werden aufgelistet",
+        delete_workspace_memory: "Workspace-Memory wird archiviert",
       },
     },
     plan: {

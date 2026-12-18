@@ -543,6 +543,7 @@
           v-if="conversationId"
           :conversation-id="conversationId"
           :workspace="conversationWorkspace.workspace.value"
+          :external-revision="workspaceStore.memoryRevision"
           @change="conversationWorkspace.refreshMemoryCount"
         />
       </v-card>
@@ -848,6 +849,12 @@ const scopedOverlays = useConversationScopedOverlays(
 
 // --- Shared conversation workspace + voice state ---------------------------
 const conversationWorkspace = useConversationWorkspace(conversationId);
+watch(
+  () => workspaceStore.memoryRevision,
+  () => {
+    void conversationWorkspace.refreshMemoryCount();
+  }
+);
 const voice = useAiChatVoice({
   chatReady: () => availableModels.value.length > 0,
 });

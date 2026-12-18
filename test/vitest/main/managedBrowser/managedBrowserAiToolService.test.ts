@@ -6,6 +6,7 @@ import {
   type ManagedBrowserAiToolServiceDeps,
 } from "@/service/ManagedBrowserAiToolService";
 import { ManagedBrowserError } from "@/modules/ManagedBrowserModule";
+import { browserEvaluateScriptToolSchema } from "@/schemas/aiTools/managedBrowser";
 
 // B12: the HandoffCoordinator resolves the DEFAULT module singleton —
 // tests point that at the CURRENT test's module fixture.
@@ -148,6 +149,7 @@ function makeService(overrides: {
   signInEnabled?: boolean;
   alwaysAllowActions?: boolean;
   aiEnabled?: boolean;
+  verifyChallengeWithScreenshot?: ManagedBrowserAiToolServiceDeps["verifyChallengeWithScreenshot"];
   cacheModule?: { clearCache: (input: unknown) => Promise<unknown> };
 }): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
@@ -159,6 +161,8 @@ function makeService(overrides: {
     ),
     classifier: new BrowserActionRiskClassifier(),
     isAiEnabled: () => overrides.aiEnabled ?? true,
+    verifyChallengeWithScreenshot: overrides.verifyChallengeWithScreenshot ??
+      (async (): Promise<{ verdict: "confirmed" }> => ({ verdict: "confirmed" })),
     cacheModule:
       overrides.cacheModule ??
       ({
@@ -441,6 +445,38 @@ describe("runAuthorizedForRunner (D-AC-05 runner seam)", () => {
 });
 
 describe("risk routing", () => {
+  it("returns a credential stop to the runner before opening a manual dialog", async (): Promise<void> => {
+    const module = makeModule({
+      getLastObservation: (): { elements: { ref: string; role: string; name: string }[] } => ({ elements: [{ ref: "e_pass", role: "textbox", name: "Password" }] }),
+    });
+    const result = await makeService({ module }).runAuthorizedForRunner(
+      SESSION_ID,
+      [{ type: "fill", ref: "e_pass", value: "blocked", pageRevision: 1 }],
+      CTX
+    );
+    expect(result).toMatchObject({ kind: "stop", stopCode: "handoff_required", reasonCode: "credential_field" });
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(module.runActions).not.toHaveBeenCalled();
+  });
+
+  it("checks a standalone handoff action and rejects a mixed program before dispatch", async (): Promise<void> => {
+    const module = makeModule();
+    const service = makeService({
+      module,
+      verifyChallengeWithScreenshot: async (): Promise<{ verdict: "not_present" }> => ({ verdict: "not_present" }),
+    });
+    const handoff = { type: "request_handoff", reason: "captcha" };
+    const args = { session_id: SESSION_ID, page_revision: 1 };
+    const result = await service.runActions({ ...args, program: { actions: [handoff] } }, CTX);
+    expect(result.reason).toBe("no_verification_detected");
+    await expect(service.runActions({
+      ...args,
+      program: { actions: [{ type: "reload" }, handoff] },
+    }, CTX)).rejects.toMatchObject({ code: "invalid_tool_arguments" });
+    expect(module.runActions).not.toHaveBeenCalled();
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+  });
+
   it("navigate to a credential challenge URL triggers handoff and returns challenge_requires_handoff", async () => {
     const module = makeModule();
     const service = makeService({ module });
@@ -1158,6 +1194,42 @@ describe("TODO-MSB-010 recursive classification", () => {
 
 
 describe("TODO-MSB-009 script hardening", () => {
+  it("routes an empty expected_output object through script approval", async (): Promise<void> => {
+    const module = makeModule();
+    const service = makeService({ module });
+    const err = await errorOf(
+      service.evaluateScript(
+        { ...SCRIPT_ARGS, expected_output: {}, page_revision: 14 },
+        CTX
+      )
+    );
+    expect(err.code).toBe("approval_required");
+    expect(err.riskClass).toBe("privileged_script");
+    expect(module.evaluateScript).not.toHaveBeenCalled();
+  });
+
+  it("preserves expected_output object fields as JSON text", (): void => {
+    const schema = browserEvaluateScriptToolSchema();
+    const parsed = schema.parse({
+      ...SCRIPT_ARGS,
+      expected_output: { resources: ["url"], html: "number" },
+    });
+    expect(parsed.expected_output).toBe(
+      '{"resources":["url"],"html":"number"}'
+    );
+  });
+
+  it("rejects invalid or oversized expected_output without throwing", (): void => {
+    const schema = browserEvaluateScriptToolSchema();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const oversized = { html: "x".repeat(300) };
+    for (const value of [null, [], false, 42, "", oversized, circular]) {
+      const result = schema.safeParse({ ...SCRIPT_ARGS, expected_output: value });
+      expect(result.success).toBe(false);
+    }
+  });
+
   it("forwards the page_revision binding to the module (fail-closed there)", async () => {
     const module = makeModule();
     (module.consumeApprovalForProgram as ReturnType<typeof vi.fn>).mockImplementation(
@@ -1991,7 +2063,8 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
     );
   });
 
-  it("attempts automated sign-in before manual handoff for login_required and skips handoff on success", async () => {
+  it.each(["login_required", undefined, "Please log in to continue"])(
+    "tries automated sign-in on a live password form before handoff (%s)", async (reason): Promise<void> => {
     const { getDefaultBrowserCredentialLoginService } = await import(
       "@/service/browserLogin/BrowserCredentialLoginService"
     );
@@ -2023,7 +2096,7 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
       defaultModuleHolder.current = module;
       const service = makeService({ module });
       const result = (await service.requestHandoff(
-        { session_id: SESSION_ID, reason: "login_required" },
+        { session_id: SESSION_ID, reason },
         AGENT_CTX
       )) as Record<string, unknown>;
       expect(signInSpy).toHaveBeenCalledWith(
@@ -2038,6 +2111,27 @@ describe("ManagedBrowserAiToolService blocking handoff (E04)", () => {
       expect(module.requestHandoff).not.toHaveBeenCalled();
     } finally {
       signInSpy.mockRestore();
+    }
+  });
+
+  it("directs a missing password form back to the model instead of asking for takeover", async (): Promise<void> => {
+    const { getDefaultBrowserCredentialLoginService } = await import(
+      "@/service/browserLogin/BrowserCredentialLoginService"
+    );
+    const signIn = vi.spyOn(getDefaultBrowserCredentialLoginService(), "signIn")
+      .mockResolvedValueOnce({ status: "failed", reasonCode: "form_not_found" });
+    try {
+      const module = makeModule({
+        observe: async (): Promise<Record<string, unknown>> => ({ url: "https://example.test/login" }),
+      });
+      defaultModuleHolder.current = module;
+      const result = await makeService({ module }).requestHandoff({
+        session_id: SESSION_ID, reason: "login_required",
+      }, AGENT_CTX);
+      expect(result).toMatchObject({ handoff_skipped: true, reason: "form_not_found" });
+      expect(module.requestHandoff).not.toHaveBeenCalled();
+    } finally {
+      signIn.mockRestore();
     }
   });
 
@@ -2192,5 +2286,58 @@ describe("browser_stop_session user-control and challenge guards", () => {
     );
     expect(module.stop).toHaveBeenCalledWith(SESSION_ID, "user_stop");
     expect(result.state).toBe("stopped");
+  });
+
+  it.each([
+    undefined, "verification_required", "2FA",
+    "The signup form has a reCAPTCHA Enterprise frame. Please complete it and then continue.",
+  ])("requires visual evidence for a suggested challenge (%s)", async (reason): Promise<void> => {
+    const module = makeModule();
+    defaultModuleHolder.current = module;
+    const verifyChallengeWithScreenshot = vi.fn(async (): Promise<{ verdict: "not_present" }> => ({ verdict: "not_present" }));
+    const service = makeService({ module, verifyChallengeWithScreenshot });
+    const result = await service.requestHandoff({ session_id: SESSION_ID, reason }, CTX);
+    expect(result.reason).toBe("no_verification_detected");
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+  });
+
+  it("does not turn a vision error into a verification popup", async (): Promise<void> => {
+    const module = makeModule();
+    defaultModuleHolder.current = module;
+    const service = makeService({
+      module,
+      verifyChallengeWithScreenshot: async (): Promise<never> => { throw new Error("Bad Request"); },
+    });
+    const result = await service.requestHandoff({ session_id: SESSION_ID, reason: "captcha" }, CTX);
+    expect(result).toMatchObject({ handoff_skipped: true, reason: "verification_unconfirmed" });
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+  });
+
+  it("skips captcha handoff when visual screenshot check confirms no verification is on screen", async (): Promise<void> => {
+    const module = makeModule({
+      getStatus: vi.fn((sessionId: string): SafeManagedBrowserStatus | null =>
+        sessionId === SESSION_ID ? status({ state: "ready" }) : null
+      ),
+    });
+    const verifyChallengeWithScreenshot = vi.fn(async () => ({
+      verdict: "not_present" as const,
+      detail: "normal page",
+    }));
+    const service = new ManagedBrowserAiToolService({
+      browserModule: module,
+      settings: makeSettings(),
+      classifier: new BrowserActionRiskClassifier(),
+      isAiEnabled: (): boolean => true,
+      verifyChallengeWithScreenshot,
+    });
+    const result = await service.requestHandoff(
+      { session_id: SESSION_ID, reason: "captcha" },
+      CTX
+    );
+    expect(verifyChallengeWithScreenshot).toHaveBeenCalledTimes(1);
+    expect(module.requestHandoff).not.toHaveBeenCalled();
+    expect(result.handoff_skipped).toBe(true);
+    expect(result.reason).toBe("no_verification_detected");
   });
 });

@@ -105,10 +105,14 @@ import {
   USERSDBPATH,
   USERID,
 } from "@/config/usersetting";
-import { registerAiChatWorkspaceIpcHandlers } from "@/main-process/communication/ai-chat-workspace-ipc";
+import {
+  registerAiChatWorkspaceIpcHandlers,
+  resetAiChatWorkspaceCoordinatorForScopeChange,
+} from "@/main-process/communication/ai-chat-workspace-ipc";
 import {
   getQueryEngine,
   getQueueService,
+  resetAiChatV2RuntimeForDatabaseSwitch,
 } from "@/main-process/communication/ai-chat-v2-ipc";
 import { AIChatV2EventBroadcaster } from "@/service/AIChatV2EventBroadcaster";
 
@@ -223,14 +227,21 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
   });
 
   beforeEach(async () => {
-    // The engine/queue/coordinator singletons (getQueryEngine/getQueueService)
-    // hold connections minted on first use for the lifetime of the file.
-    // Deleting the SQLite file (or nulling the SqliteDb singleton) under them
-    // leaves every later promote writing through a dead handle
-    // (DISPATCH_PROMOTE_FAILED). The DB is therefore created once in
-    // beforeAll and stays up for the whole file; per-test isolation comes
-    // from unique conversation ids plus the afterEach clearAll() of pending
-    // rows.
+    // The queue, engine, and coordinator are process singletons. This file
+    // replaces the SQLite file at the same path, so the path check does not
+    // drop them. Drop them before the file is deleted so the next case
+    // claims and promotes on the new connection. (e2940934d keeps pending
+    // claims on the live database connection, so per-test recreation is
+    // safe and exercises the connection-switch path.)
+    resetAiChatV2RuntimeForDatabaseSwitch();
+    resetAiChatWorkspaceCoordinatorForScopeChange();
+    AIChatV2EventBroadcaster.getInstance().clearWindows();
+
+    cleanDbFiles();
+    (SqliteDb as unknown as { instance: unknown }).instance = null;
+    (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath = null;
+    (SqliteDb as unknown as { initPromise: unknown }).initPromise = null;
+
     tokenValues.clear();
     tokenValues.set(USERSDBPATH, tmpDir);
     tokenValues.set(USER_AI_ENABLED, "true");

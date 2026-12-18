@@ -1520,7 +1520,7 @@ describe("BrowserTaskRunner R04 control-id adoption", () => {
 });
 
 describe("BrowserTaskRunner R12 recovery binding and parity", () => {
-  it("skips recovery when the no-progress reobserve FAILS — no mismatched input/cursor pair (R12)", async () => {
+  it("skips recovery when the repeated-action reobserve FAILS (R12)", async () => {
     const clickDecision: import("@/entityTypes/browserDecisionTypes").BrowserDecisionResult = {
       status: "decided",
       action: { operation: "CLICK", target_id: "e_bbb", option_id: null, key: null, url: null, text: null },
@@ -1531,10 +1531,9 @@ describe("BrowserTaskRunner R12 recovery binding and parity", () => {
     let observeCalls = 0;
     deps.observe = async (): Promise<RunnerObservation | null> => {
       observeCalls++;
-      // The reobserve INSIDE the second stall check (after 10 identical
-      // steps) fails: initial observe + 10 post-action observes precede
-      // it.
-      if (observeCalls >= 12) {
+      // initial observe + the post-action observe, then the repeat
+      // guard's reobserve fails. Recovery must not run without a page.
+      if (observeCalls >= 3) {
         return null;
       }
       return observation();
@@ -1550,11 +1549,10 @@ describe("BrowserTaskRunner R12 recovery binding and parity", () => {
       deps
     );
     const result = await runner.run();
-    // The stall is reported honestly and NO recovery decided on a
-    // mismatched pre-action input / post-action cursor pair.
     expect(result.status).toBe("partial");
     expect(result.reason).toBe("no_progress");
     expect(result.counts.recoveryCalls).toBe(0);
+    expect(result.evidence).toContain("repeated_unchanged_decision");
   });
 
   it("an untargeted operation exhausted of equivalent failures gets the SAME bounded recovery (R12/D-FR-25)", async () => {
@@ -2249,6 +2247,52 @@ describe("BrowserTaskRunner F15 progress and recovery", () => {
     expect(result.status).toBe("completed");
   });
 
+  it("stops when the same action is chosen again on an unchanged page", async () => {
+    let decides = 0;
+    let dispatches = 0;
+    const fill = {
+      status: "decided" as const,
+      action: {
+        operation: "FILL" as const,
+        target_id: "e_aaa",
+        option_id: null,
+        key: null,
+        url: null,
+        text: "Post title",
+      },
+      uncertainty: { source: "unavailable" as const, confidence: null },
+    };
+    const deps = makeRunnerDeps([]);
+    deps.decisionClient = {
+      getCapabilities: async () => ({}) as never,
+      decide: async () => {
+        decides++;
+        return fill;
+      },
+    } as unknown as typeof deps.decisionClient;
+    deps.runActions = async (): Promise<RunnerExecutionResult> => {
+      dispatches++;
+      return {
+        effect: "known",
+        pageRevision: 3,
+        results: [{ success: true, errorCode: null }],
+      };
+    };
+    const runner = new BrowserTaskRunner(
+      { sessionId: "mb_repeat_fill", conversationId: "conv-1", goal: "fill the post title" },
+      deps
+    );
+    const result = await runner.run();
+    expect(result.status).toBe("partial");
+    expect(result.reason).toBe("no_progress");
+    expect(result.evidence).toContain("repeated_unchanged_decision");
+    // The first FILL runs. The second identical choice is not executed.
+    // One recovery call is allowed, and that same FILL is not executed either.
+    expect(dispatches).toBe(1);
+    expect(decides).toBe(3);
+    expect(result.counts.leafSteps).toBe(1);
+  });
+
   it("5+ steps that change NOTHING end as no_progress", async () => {
     const deps = makeRunnerDeps([]);
     deps.decisionClient = {
@@ -2886,6 +2930,20 @@ describe("BrowserTaskRunner A-FR-14 SIGN_IN operation", () => {
     uncertainty: { source: "unavailable" as const, confidence: null },
   });
 
+  it.each(["请帮我登录网站", "登录后查看主页", "Please sign in to the website"])(
+    "tries sign-in before the first model decision for %s", async (goal): Promise<void> => {
+      const deps = makeRunnerDeps([doneEntry()], loginWallObservation);
+      const signIn = vi.fn(async (): Promise<{ status: string }> => ({ status: "signed_in" }));
+      const runner = new BrowserTaskRunner({
+        sessionId: "mb_login_explicit", conversationId: "conv-1", goal,
+        completionCriteria: [{ kind: "url_contains", value: "/search" }],
+      }, { ...deps, signIn });
+      await runner.run();
+      expect(signIn).toHaveBeenCalledTimes(1);
+      expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ intent: "login" }));
+    }
+  );
+
   it("routes the login wall to the credential service and continues", async () => {
     const deps = makeRunnerDeps([signInEntry(), doneEntry()], loginWallObservation);
     const signInCalls: Array<Record<string, unknown>> = [];
@@ -3246,7 +3304,8 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("falls back to awaitHandoff(login_required) when automated signIn after credential_field fails", async () => {
+  it.each(["handoff_required", "verification_unconfirmed"])(
+    "respects the credential service decision after a blocked fill (%s)", async (outcome): Promise<void> => {
     const fillEntry: BrowserDecisionResultWireLike = {
       status: "decided",
       action: { operation: "FILL", target_id: "e1", option_id: null, key: null, url: null, text: "secret" },
@@ -3271,7 +3330,8 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
       stopCode: "handoff_required",
       reasonCode: "credential_field",
     });
-    const signInMock = vi.fn(async (): Promise<{ status: string }> => ({ status: "handoff_required" }));
+    const signInMock = vi.fn(async (): Promise<{ status: string; reasonCode?: string }> =>
+      outcome === "handoff_required" ? { status: outcome } : { status: "failed", reasonCode: outcome });
     const awaitHandoffMock = vi.fn(async (): Promise<"resolved"> => "resolved");
     (deps as unknown as {
       signIn: typeof signInMock;
@@ -3292,6 +3352,11 @@ describe("BrowserTaskRunner V02 SIGN_IN blocking handoff", () => {
     );
     const result = await runner.run();
     expect(signInMock).toHaveBeenCalledTimes(1);
+    if (outcome === "verification_unconfirmed") {
+      expect(awaitHandoffMock).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: "partial", reason: "verification_unconfirmed" });
+      return;
+    }
     expect(awaitHandoffMock).toHaveBeenCalledWith("login_required", expect.any(String));
     expect(result.status).toBe("completed");
   });

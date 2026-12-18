@@ -564,9 +564,15 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   // shell adapter bridge) both open THE SAME overlay through this flag, so
   // the dialog binding has a single owner.
   const memoryOverlayOpen = ref(false);
+  /** Bumps when a chat tool writes workspace memory so open panels refetch. */
+  const memoryRevision = ref(0);
 
   function openMemoryOverlay(): void {
     memoryOverlayOpen.value = true;
+  }
+
+  function bumpMemoryRevision(): void {
+    memoryRevision.value += 1;
   }
 
   function setMemoryOverlayOpen(open: boolean): void {
@@ -713,7 +719,9 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     setInspectorTab,
     setInspectorWidth,
     memoryOverlayOpen,
+    memoryRevision,
     openMemoryOverlay,
+    bumpMemoryRevision,
     setMemoryOverlayOpen,
     teardown,
   };

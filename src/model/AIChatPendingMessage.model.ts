@@ -77,6 +77,18 @@ export class AIChatPendingMessageModel extends BaseDb {
   }
 
   /**
+   * Claim updates go through this repository, while promotion opens a
+   * transaction on `this.sqliteDb`. Both must follow a SqliteDb replacement
+   * or the claim lands on the old connection and promotion reports the row
+   * as no longer claimable.
+   */
+  protected override onSqliteDbRebound(): void {
+    this.repository = this.sqliteDb.connection.getRepository(
+      AIChatPendingMessageEntity
+    );
+  }
+
+  /**
    * Insert a pending row. Idempotent on `clientRequestId` (unique index):
    * a retry reuses the existing row when conversationId and a SHA-256 digest
    * of normalized content/options match, otherwise `IDEMPOTENCY_CONFLICT`

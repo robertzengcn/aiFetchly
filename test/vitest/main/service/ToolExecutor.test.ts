@@ -62,6 +62,20 @@ afterEach(() => {
   emitSpy.mockRestore();
 });
 
+test("read_attachment_content explains how to recover from a filename argument", async () => {
+  const result = await ToolExecutor.execute(
+    "read_attachment_content",
+    { attachment_ref: "PUBLICATION-REPORT.md", max_length: 6000 },
+    "conv-1"
+  );
+
+  expect(result).toMatchObject({
+    success: false,
+    error: expect.stringContaining("generated attachment_ref"),
+    recovery: expect.stringContaining("call file_read with path"),
+  });
+});
+
 /**
  * Helper: call ToolExecutor.execute with a mocked FileToolService.
  * We access the private getFileToolService via the class prototype

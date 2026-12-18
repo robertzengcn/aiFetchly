@@ -18,6 +18,11 @@ import { getDefaultToolJobRegistry } from "@/service/ToolJobRegistry";
 import { SocialAccountModule } from "@/modules/socialAccountModule";
 import { pageIsLoginWall } from "@/service/browserLogin/loginWall";
 import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
+import {
+  getDefaultBrowserVerificationVisualCheckService,
+  type VisualVerificationCheckInput,
+  type VisualVerificationCheckResult,
+} from "@/service/BrowserVerificationVisualCheckService";
 
 export interface BrowserSignInInput {
   readonly sessionId: string;
@@ -483,7 +488,23 @@ export function hasPendingBrowserUserCard(sessionId: string): boolean {
 
 registerIdleSessionBlocker(hasPendingBrowserUserCard);
 
+export interface BrowserCredentialLoginServiceDeps {
+  readonly verifyVisualChallenge?: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
+}
+
 export class BrowserCredentialLoginService {
+  private readonly verifyVisualChallenge: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
+
+  constructor(deps: BrowserCredentialLoginServiceDeps = {}) {
+    this.verifyVisualChallenge =
+      deps.verifyVisualChallenge ??
+      ((input: VisualVerificationCheckInput): Promise<VisualVerificationCheckResult> =>
+        getDefaultBrowserVerificationVisualCheckService().check(input));
+  }
   /**
    * A-FR-10/F12: one automated attempt per account (and per session for
    * one-time/new card credentials) at a time. Keys are reserved
@@ -608,15 +629,12 @@ export class BrowserCredentialLoginService {
       `[browser-sign-in-card] accounts=${candidates.length} conversation=${displayConversationOf(input)} domain=${site.registrableDomain}`
     );
 
+    const preferred = preferredLoginAccount(input, refreshed?.accountId ?? status.accountId, candidates);
     let chosen: { id: number; user: string } | null = null;
-    if (input.accountId) {
-      const found = candidates.find((c) => c.id === input.accountId);
-      if (!found) {
-        return { status: "failed", reasonCode: "account_not_eligible" };
-      }
-      chosen = found;
-    // When saved accounts exist for login without explicit accountId,
-    // show the account picker card so the user chooses which account to use.
+    if (preferred) {
+      chosen = preferred;
+    } else if (input.accountId) {
+      return { status: "failed", reasonCode: "account_not_eligible" };
     } else if (candidates.length === 0) {
       // A-FR-03/05: post a credential card and wait INSIDE the job.
       const { request, promise } = registry.create({
@@ -1302,6 +1320,9 @@ export class BrowserCredentialLoginService {
     "form_not_found",
     "ambiguous_password_field",
     "captcha_in_form",
+    "cancelled",
+    "verification_unconfirmed",
+    "login_outcome_unconfirmed",
   ]);
 
   private fillOutcomeStartsCooldown(result: {
@@ -1331,31 +1352,17 @@ export class BrowserCredentialLoginService {
     );
   }
 
-  /**
-   * A-FR-09/E18/R-CAPTCHA-01: the handoff dialog reason matches the
-   * failure — a rejected password is NOT a generic login wall; 2FA is
-   * NOT a CAPTCHA; an unsolved human-verification widget in the form
-   * needs the USER, and the dialog must say so (the old code surfaced
-   * the site's later rejection as "the saved password was rejected",
-   * which reads as if the typed credential were wrong).
-   */
+  /** Only visually confirmed challenges reach this handoff branch. */
   private static handoffReasonForFill(result: {
     readonly outcome: string;
     readonly reasonCode: string | null;
-  }): "login_required" | "captcha_sensitive_flow" {
-    if (result.reasonCode === "captcha_in_form") {
-      return "captcha_sensitive_flow";
-    }
-    if (
-      result.outcome === "wrong_credential" ||
-      result.reasonCode === "wrong_password"
-    ) {
-      return "login_required";
-    }
+  }): "login_required" | "captcha_sensitive_flow" | "mfa_prompt" {
     if (result.reasonCode === "challenge_2fa" || result.reasonCode === "otp") {
-      return "login_required";
+      return "mfa_prompt";
     }
-    return "captcha_sensitive_flow";
+    return result.reasonCode === "captcha_in_form" || result.outcome === "challenge"
+      ? "captcha_sensitive_flow"
+      : "login_required";
   }
 
   /**
@@ -1392,6 +1399,62 @@ export class BrowserCredentialLoginService {
       domains: choice.domains,
       token: request.token,
     });
+  }
+
+  private async fillLoginWithVisualCheck(
+    input: BrowserSignInInput,
+    site: SiteMatch,
+    recipe: ReturnType<typeof safeParseRecipe>,
+    credential: {
+      readonly username: string;
+      readonly password: string;
+      readonly email?: string;
+    }
+  ): Promise<{
+    outcome: "success" | "wrong_credential" | "challenge" | "unknown";
+    reasonCode: string | null;
+    filledFieldStamps: string[];
+    recipe: { formAction: string | null; usernameField: string; passwordField: string } | null;
+  }> {
+    const browserModule = getDefaultManagedBrowserModule();
+    const basePayload = {
+      mode: fillModeOf(input.intent),
+      allowedDomainSuffixes: [...site.allowedDomainSuffixes],
+      recipe,
+      username: credential.username,
+      password: credential.password,
+      ...(credential.email && credential.email.trim().length > 0
+        ? { email: credential.email }
+        : {}),
+    };
+    let result = await browserModule.fillLoginForm(input.sessionId, basePayload);
+    let retried = false;
+    while (result.reasonCode === "captcha_in_form" || result.outcome === "challenge") {
+      const check = await this.verifyVisualChallenge({
+        sessionId: input.sessionId,
+        reason: result.reasonCode,
+        challengeKind: result.reasonCode,
+        signal: input.signal,
+      }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+      if (input.signal?.aborted) {
+        return { ...result, outcome: "unknown", reasonCode: "cancelled" };
+      }
+      if (check.verdict === "inconclusive") {
+        return { ...result, outcome: "unknown", reasonCode: "verification_unconfirmed" };
+      }
+      if (check.verdict === "confirmed") return result;
+      // Retry only the pre-submit widget check. Any subsequent challenge
+      // needs its own screenshot and can never trigger a second submission.
+      if (retried || result.reasonCode !== "captcha_in_form") {
+        return { ...result, outcome: "unknown", reasonCode: "login_outcome_unconfirmed" };
+      }
+      retried = true;
+      result = await browserModule.fillLoginForm(input.sessionId, {
+        ...basePayload,
+        skipSiteVerificationCheck: true,
+      });
+    }
+    return result;
   }
 
   /**
@@ -1454,16 +1517,12 @@ export class BrowserCredentialLoginService {
       // A credential card is the user choosing automated fill. A session
       // left in handoff would reject FILL_LOGIN_FORM, so resume first.
       await this.resumeHandoffBeforeFill(input.sessionId);
-      const result = await browserModule.fillLoginForm(input.sessionId, {
-        mode: fillModeOf(input.intent),
-        allowedDomainSuffixes: [...site.allowedDomainSuffixes],
+      const result = await this.fillLoginWithVisualCheck(
+        input,
+        site,
         recipe,
-        username: credential.username,
-        password: credential.password,
-        ...(credential.email && credential.email.trim().length > 0
-          ? { email: credential.email }
-          : {}),
-      });
+        credential
+      );
       // R-VERIFY-01 (worker-side): the worker re-checks an unclassified
       // outcome with the site adapter before reporting — see
       // WorkerSession.fillLoginForm. A verified authentication arrives
@@ -1705,7 +1764,15 @@ function gateSignInPage(
   if (!origin || !origin.startsWith("https://")) {
     return { ok: false, result: { status: "failed", reasonCode: "insecure_page" } };
   }
-  const pageUrl = observation?.url ?? origin;
+  if (!observation) {
+    return { ok: false, result: { status: "failed", reasonCode: "observation_unavailable" } };
+  }
+  const pageUrl = observation.url ?? origin;
+  const page = URL.parse(pageUrl);
+  const route = page?.hash.startsWith("#/") ? page.hash.slice(1) : page?.pathname ?? "";
+  if (input.intent === "login" && /(?:^|\/)(?:sign[-_]?up|register|create[-_]?account)\/?$/i.test(route)) {
+    return { ok: false, result: { status: "failed", reasonCode: "form_not_found" } };
+  }
   if (
     input.intent !== "register" &&
     !pageIsLoginWall({ url: pageUrl, notices: observation?.notices })
@@ -1748,4 +1815,20 @@ async function hasSavedAccountsForOrigin(origin: string): Promise<boolean> {
 
 function fillModeOf(intent: BrowserSignInInput["intent"]): "login" | "register" {
   return intent === "login" ? "login" : "register";
+}
+
+/** Never switch a bound session or override a conflicting username implicitly. */
+function preferredLoginAccount(
+  input: BrowserSignInInput,
+  boundId: number,
+  candidates: readonly { id: number; user: string }[]
+): { id: number; user: string } | undefined {
+  if (input.accountId) {
+    return candidates.find((candidate): boolean => candidate.id === input.accountId);
+  }
+  const preferred = boundId
+    ? candidates.find((candidate): boolean => candidate.id === boundId)
+    : candidates.length === 1 ? candidates[0] : undefined;
+  const hint = input.usernameHint?.trim();
+  return hint && hint !== preferred?.user ? undefined : preferred;
 }

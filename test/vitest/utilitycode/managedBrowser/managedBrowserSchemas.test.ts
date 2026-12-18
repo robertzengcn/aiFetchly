@@ -326,6 +326,44 @@ describe("B04/B05 observation element provenance and option bounds", () => {
       expect(element.href_full).toBe("https://mail.example.test/inbox?folder=3#top");
     }
   });
+
+  it("accepts optional page language up to 32 chars and rejects oversized language", () => {
+    const baseObs = (
+      observationMessage({
+        ref: "e_1",
+        role: "link",
+        name: "Home",
+        disabled: false,
+      }) as { observation: Record<string, unknown> }
+    ).observation;
+    const valid = managedBrowserOutboundSchema().safeParse({
+      ...base,
+      type: "ACTION_RESULT",
+      effect: "known",
+      pageRevision: 2,
+      results: [],
+      stopCode: "completed",
+      observation: {
+        ...baseObs,
+        language: "en-US",
+      },
+    });
+    expect(valid.success).toBe(true);
+
+    const tooLong = managedBrowserOutboundSchema().safeParse({
+      ...base,
+      type: "ACTION_RESULT",
+      effect: "known",
+      pageRevision: 2,
+      results: [],
+      stopCode: "completed",
+      observation: {
+        ...baseObs,
+        language: "x".repeat(33),
+      },
+    });
+    expect(tooLong.success).toBe(false);
+  });
 });
 
 describe("message size limits", () => {
