@@ -3734,6 +3734,7 @@ export default {
       "AI-Dateiwerkzeuge arbeiten nur innerhalb des genehmigten Arbeitsbereichs.",
     required: {
       title: "Wählen Sie einen Arbeitsordner",
+      fileRequest: "Wählen Sie einen Ordner, in dem die KI Dateien lesen, bearbeiten und speichern kann. Bitten Sie die KI dann, es erneut zu versuchen.",
       body: "Wählen Sie einen Ordner für den Arbeitsbereich dieser Unterhaltung.",
       pick: "Ordner wählen",
       cancel: "Abbrechen",

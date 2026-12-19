@@ -3733,6 +3733,7 @@ export default {
     description: "AI file tools only operate inside the approved workspace.",
     required: {
       title: "Choose a workspace folder",
+      fileRequest: "Choose a folder where AI can read, edit, and save files. Then ask AI to try again.",
       body: "Pick a folder for this conversation's workspace.",
       pick: "Pick folder",
       cancel: "Cancel",

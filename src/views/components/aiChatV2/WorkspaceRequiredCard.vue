@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   setWorkspace,
@@ -53,6 +53,7 @@ import {
 
 const props = defineProps<{
   conversationId: string;
+  fileRequest?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -80,9 +81,12 @@ function containsFocus(): boolean {
 defineExpose({ focusPickButton, containsFocus });
 
 const titleText = t("workspace.required.title") || "Choose a workspace folder";
-const bodyText =
-  t("workspace.required.body") ||
-  "Pick a folder for this conversation's workspace.";
+const bodyText = computed((): string =>
+  props.fileRequest
+    ? t("workspace.required.fileRequest") ||
+      "Choose a folder where AI can read, edit, and save files. Then ask AI to try again."
+    : t("workspace.required.body") || "Pick a folder for this conversation's workspace."
+);
 const cancelText = t("workspace.required.cancel") || "Cancel";
 const pickText = t("workspace.required.pick") || "Pick folder";
 

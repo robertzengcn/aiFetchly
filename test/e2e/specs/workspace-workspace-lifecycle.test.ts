@@ -55,6 +55,53 @@ async function pickFolderFromCard(
 }
 
 test.describe("workspace lifecycle through the default surface", () => {
+  test("a file write without a workspace offers folder setup before permission", async ({}, testInfo): Promise<void> => {
+    test.setTimeout(150_000);
+    const fakeAi = await startFakeOpenAiServer();
+    const root = createTemporaryRoot({
+      testId: testInfo.titlePath.join(" "),
+      workerIndex: testInfo.workerIndex,
+    });
+    const folder = path.join(root.workspacePath, "file-request");
+    try {
+      fs.mkdirSync(folder, { recursive: true });
+      await fakeAi.setScenario("stream-text");
+      writeStateManifest(root, {
+        authState: "authenticated",
+        aiState: "local-enabled",
+        fakeAiBaseUrl: fakeAi.providerBaseUrl,
+        workspacePath: root.workspacePath,
+        dialogResponses: { open: { action: "confirmed", paths: [folder] } },
+      });
+      const app = await launchAiFetchly({
+        testRoot: root,
+        fakeAiBaseUrl: fakeAi.providerBaseUrl,
+      });
+      try {
+        const page = app.mainWindow;
+        await openCenter(page);
+        await page.getByTestId("workspace-new-chat").click();
+        await expect(page.getByTestId("workspace-badge-choose")).toBeVisible();
+        await fakeAi.setToolCall("file_write", JSON.stringify({
+          path: "notes.txt", content: "hello",
+        }));
+        await composerTextarea(page).fill("Save a file named notes.txt containing hello");
+        await page.getByTestId("ai-chat-send").click();
+        const card = page.getByTestId("workspace-required");
+        await expect(card).toContainText("edit, and save files", { timeout: 30_000 });
+        await pickFolderFromCard(page);
+        await expect(page.getByTestId("workspace-badge")).toHaveAttribute("title", /file-request/);
+        await expect(card).toHaveCount(0);
+        expect(fs.existsSync(path.join(folder, "notes.txt"))).toBe(false);
+      } finally {
+        await closeApp(app);
+      }
+    } finally {
+      await fakeAi.stop();
+      root.remove();
+    }
+  });
+
   test("choose, change, and remove a workspace updates the badge through each canonical flow (FR-WSP-002)", async ({}, testInfo) => {
     test.setTimeout(210_000);
     const fakeAi = await startFakeOpenAiServer();

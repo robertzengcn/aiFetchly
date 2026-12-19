@@ -3721,6 +3721,7 @@ export default {
       "Les outils fichiers IA ne fonctionnent que dans l'espace approuvé.",
     required: {
       title: "Choisissez un dossier de travail",
+      fileRequest: "Choisissez un dossier où l’IA pourra lire, modifier et enregistrer des fichiers. Demandez-lui ensuite de réessayer.",
       body: "Choisissez un dossier pour l'espace de travail de cette conversation.",
       pick: "Choisir un dossier",
       cancel: "Annuler",

@@ -186,6 +186,7 @@
           v-if="conversationWorkspace.setupOpen.value && conversationId"
           :key="conversationId"
           ref="workspaceRequiredCard"
+          :file-request="conversationWorkspace.fileSetupRequired.value"
           :conversation-id="conversationId"
           @approved="onWorkspaceApproved"
           @cancel="onWorkspaceSetupCancel"
@@ -848,7 +849,7 @@ const scopedOverlays = useConversationScopedOverlays(
 );
 
 // --- Shared conversation workspace + voice state ---------------------------
-const conversationWorkspace = useConversationWorkspace(conversationId);
+const conversationWorkspace = useConversationWorkspace(conversationId, () => selectedStore.isBusy);
 watch(
   () => workspaceStore.memoryRevision,
   () => {
@@ -3907,6 +3908,7 @@ onMounted(async () => {
   );
   unsubscribeStartAck = selectedStore.onStartAck(onEngineStartAck);
   unsubscribeLiveToolResult = selectedStore.onLiveToolResult((chunk) => {
+    conversationWorkspace.handleFileToolResult(chunk.toolName, chunk.toolResult);
     // FR-INT-003: trusted navigation for the SELECTED conversation's live
     // results, exactly once; history seeding and background conversations
     // never reach this sink.

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import AiChatV2 from "@/views/components/aiChatV2/AiChatV2.vue";
+import { streamChatV2Message } from "@/views/api/aiChatV2";
+import { installQueueSendBridge } from "./helpers/queueSendBridge";
 
 vi.mock("@/views/api/aiChatV2", () => ({
   cancelCompaction: vi.fn().mockResolvedValue(false),
@@ -29,8 +31,8 @@ vi.mock("@/views/api/aiChatV2", () => ({
   rejectChatV2Plan: vi.fn(),
   requestChatV2PlanChanges: vi.fn(),
   getOpenAIChatModels: vi.fn().mockResolvedValue({
-    data: [],
-    default_model: undefined,
+    data: [{ id: "test-model", name: "Test Model" }],
+    default_model: "test-model",
   }),
   clearChatV2Conversation: vi.fn().mockResolvedValue({ deleted: 0 }),
   subscribeAutoCompacted: vi.fn(),
@@ -98,9 +100,10 @@ function mountChat() {
         AiChatV2QuestionCard: true,
         AiChatV2PlanApprovalCard: true,
         AiChatV2Composer: {
-          emits: ["request-workspace"],
+          emits: ["request-workspace", "send"],
           template:
-            '<div><button data-testid="composer-request-workspace" @click="$emit(\'request-workspace\')">Choose workspace</button><slot name="prepend" /></div>',
+            '<div><button data-testid="composer-request-workspace" @click="$emit(\'request-workspace\')">Choose workspace</button>' +
+            '<button data-testid="send" @click="$emit(\'send\', \'Edit notes.txt\', [])">Send</button><slot name="prepend" /></div>',
         },
         AiChatV2ModeSelector: true,
         AiChatV2ModelSelector: true,
@@ -136,6 +139,27 @@ function mountChat() {
 }
 
 describe("AiChatV2 workspace picker", () => {
+  it("opens setup when a live edit needs a workspace", async (): Promise<void> => {
+    installQueueSendBridge();
+    vi.mocked(streamChatV2Message).mockImplementationOnce(
+      async (request, onChunk, onComplete): Promise<void> => {
+        const ids = { conversationId: request.conversationId ?? "v2-test", messageId: "assistant" };
+        onChunk({ ...ids, eventType: "start" });
+        onChunk({
+          ...ids, eventType: "tool_result", toolCallId: "edit", toolName: "file_edit",
+          toolResult: { success: false, error_code: "WORKSPACE_NOT_APPROVED" },
+        });
+        onComplete({ ...ids, eventType: "complete", fullContent: "Choose a folder." });
+      }
+    );
+    const wrapper = mountChat();
+    await flushPromises();
+    await wrapper.get('[data-testid="send"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="workspace-required"]').attributes("file-request")).toBe("true");
+    wrapper.unmount();
+  });
+
   it("opens the workspace picker card when the unset badge's Choose action is clicked", async () => {
     const wrapper = mountChat();
     await flushPromises();

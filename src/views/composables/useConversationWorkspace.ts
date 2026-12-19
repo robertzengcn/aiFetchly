@@ -1,5 +1,6 @@
 import { computed, ref, watch, type Ref } from "vue";
 import type { WorkspaceSummary } from "@/entityTypes/workspaceTypes";
+import { WORKSPACE_FILE_TOOLS } from "@/entityTypes/fileToolTypes";
 import { getWorkspace, revokeWorkspace } from "@/views/api/workspace";
 import {
   acquireWorkspaceWatch,
@@ -36,6 +37,8 @@ export interface ConversationWorkspaceState {
   readonly errorMessage: Readonly<Ref<string | null>>;
   /** Whether the pick-a-folder card should render for this conversation. */
   readonly setupOpen: Readonly<Ref<boolean>>;
+  readonly fileSetupRequired: Readonly<Ref<boolean>>;
+  handleFileToolResult(toolName: unknown, result: unknown, owner?: string | null): void;
   readonly memoryCount: Readonly<Ref<number>>;
   /** AGENTS.md trust card mount gate (approved + watching + has content). */
   readonly trustCardVisible: Readonly<Ref<boolean>>;
@@ -69,12 +72,23 @@ export interface ConversationWorkspaceState {
 }
 
 export function useConversationWorkspace(
-  conversationId: Readonly<Ref<string | null>>
+  conversationId: Readonly<Ref<string | null>>,
+  isBusy: () => boolean = () => false
 ): ConversationWorkspaceState {
   const workspace = ref<WorkspaceSummary | null>(null);
   const loading = ref(false);
   const errorMessage = ref<string | null>(null);
-  const setupOpen = ref(false);
+  const manualSetupOpen = ref(false);
+  const fileSetupOwner = ref<string | null>(null);
+  // A live failure may arrive while other tools are still using the root.
+  // Wait for the run and the initial workspace lookup before offering a pick.
+  const fileSetupRequired = computed(() =>
+    fileSetupOwner.value !== null &&
+    fileSetupOwner.value === conversationId.value &&
+    !isBusy() && !loading.value &&
+    workspace.value?.approvalState !== "approved"
+  );
+  const setupOpen = computed(() => manualSetupOpen.value || fileSetupRequired.value);
   const memoryCount = ref(0);
 
   const watchId = ref<string | null>(null);
@@ -165,7 +179,7 @@ export function useConversationWorkspace(
     const generation = ++refreshGeneration;
     if (!id) {
       workspace.value = null;
-      setupOpen.value = false;
+      closeSetup();
       errorMessage.value = null;
       loading.value = false;
       void refreshMemoryCount();
@@ -187,7 +201,8 @@ export function useConversationWorkspace(
           }
         : null;
       // Keep an in-flight setup card open only while no workspace resolved.
-      if (ws) setupOpen.value = false;
+      if (ws) manualSetupOpen.value = false;
+      if (ws?.approvalState === "approved") fileSetupOwner.value = null;
       // Structured, content-free diagnostics (design §22): hashed id +
       // booleans + latency — never the workspace path.
       emitShellDiagnostic({
@@ -216,16 +231,34 @@ export function useConversationWorkspace(
     void refreshMemoryCount();
   }
 
+  function handleFileToolResult(
+    toolName: unknown,
+    result: unknown,
+    owner: string | null = conversationId.value
+  ): void {
+    if (!owner || owner !== conversationId.value) return;
+    if (workspace.value?.conversationId === owner && workspace.value.approvalState === "approved") return;
+    if (
+      typeof toolName === "string" && WORKSPACE_FILE_TOOLS.has(toolName) &&
+      result && typeof result === "object" &&
+      "error_code" in result && result.error_code === "WORKSPACE_NOT_APPROVED" &&
+      "success" in result && result.success === false
+    ) {
+      fileSetupOwner.value = owner;
+    }
+  }
+
   function requestSetup(): void {
     // Allow re-picking even when a workspace is already set — re-picking
     // creates a new pending workspace that supersedes the previous one once
     // approved (WorkspaceModule.setWorkspace). The CALLER ensures a
     // conversation id exists first.
-    setupOpen.value = true;
+    manualSetupOpen.value = true;
   }
 
   function closeSetup(): void {
-    setupOpen.value = false;
+    manualSetupOpen.value = false;
+    fileSetupOwner.value = null;
   }
 
   async function removeWorkspace(): Promise<void> {
@@ -251,7 +284,7 @@ export function useConversationWorkspace(
       label: null,
       approvalState: "approved",
     };
-    setupOpen.value = false;
+    closeSetup();
   }
 
   async function acquireWatch(id: string): Promise<void> {
@@ -347,10 +380,11 @@ export function useConversationWorkspace(
 
   // Conversation changes release the previous watch and refresh the badge.
   watch(conversationId, () => {
+    fileSetupOwner.value = null;
     void resetForConversationSwitch().finally(() => {
       void refresh();
     });
-  });
+  }, { flush: "sync" });
 
   // Workspace material changes (switch / approval flip) re-acquire the watch.
   // An UNCHANGED identity also re-acquires when no watch exists (review fix):
@@ -375,6 +409,8 @@ export function useConversationWorkspace(
     loading,
     errorMessage,
     setupOpen,
+    fileSetupRequired,
+    handleFileToolResult,
     memoryCount,
     trustCardVisible,
     watchId,

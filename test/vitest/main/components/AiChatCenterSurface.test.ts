@@ -2850,6 +2850,51 @@ describe("AiChatCenterSurface (chat-first shell design §8–§9)", () => {
     expect(pushSpy).not.toHaveBeenCalled();
   });
 
+  it.each(["file_write", "file_edit", "file_read"])(
+    "offers one workspace picker for a blocked %s after the run ends",
+    async (toolName): Promise<void> => {
+      const pinia = createPinia();
+      setActivePinia(pinia);
+      const wrapper = mountSurface(pinia);
+      const workspace = useChatWorkspaceStore();
+      workspace.setSelected("conv-files");
+      await flushPromises();
+      const selected = useSelectedConversationStore();
+      const card = '[data-testid="workspace-required-stub"]';
+      function emitResult(sequence: number, error_code: string): void {
+        selected.applyDetailEvent({
+          sequence, runId: "run-files", conversationId: "conv-files",
+          eventType: "tool_result", emittedAt: "2026-10-11T00:00:00.000Z",
+          payload: {
+            eventType: "tool_result", toolName, toolCallId: `tc-${sequence}`,
+            toolResult: { success: false, error_code },
+          },
+        } as never);
+      }
+      emitResult(1, "OUTSIDE_ROOTS");
+      await flushPromises();
+      expect(wrapper.find(card).exists()).toBe(false);
+      emitResult(2, "WORKSPACE_NOT_APPROVED");
+      emitResult(3, "WORKSPACE_NOT_APPROVED");
+      await flushPromises();
+      expect(wrapper.find(card).exists()).toBe(false);
+      selected.applyDetailEvent({
+        conversationId: "conv-files", runId: "run-files", sequence: 4,
+        emittedAt: "2026-10-11T00:00:01.000Z",
+        eventType: "complete", payload: { eventType: "complete" },
+      });
+      await flushPromises();
+      expect(wrapper.findAll(card)).toHaveLength(1);
+      await wrapper.get('[data-testid="workspace-cancel-stub"]').trigger("click");
+      expect(wrapper.find(card).exists()).toBe(false);
+      emitResult(5, "WORKSPACE_NOT_APPROVED");
+      workspace.setSelected("conv-other");
+      await flushPromises();
+      expect(wrapper.find(card).exists()).toBe(false);
+      wrapper.unmount();
+    }
+  );
+
   /**
    * FR-INT-004/005: the shared reasoning-visibility preference drives the
    * transcript (persisted + cross-surface change event), and the shared

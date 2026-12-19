@@ -373,6 +373,8 @@
         />
         <WorkspaceRequiredCard
           v-if="showWorkspaceRequired && activeConversationId"
+          :key="activeConversationId"
+          :file-request="conversationWorkspace.fileSetupRequired.value"
           :conversation-id="activeConversationId"
           @approved="onWorkspaceApproved"
           @cancel="conversationWorkspace.closeSetup()"
@@ -1896,7 +1898,7 @@ async function writeToolApprovalMode(
 // of badge state, memory counting, setup flow, watch lifecycle, and trust
 // card. Read-only aliases keep the template bindings unchanged.
 // ---------------------------------------------------------------------------
-const conversationWorkspace = useConversationWorkspace(activeConversationId);
+const conversationWorkspace = useConversationWorkspace(activeConversationId, () => isStreaming.value);
 const activeWorkspace = computed(() => conversationWorkspace.workspace.value);
 const showWorkspaceRequired = computed(
   () => conversationWorkspace.setupOpen.value
@@ -4626,6 +4628,7 @@ const upsertToolResultMessage = (
   );
   const toolProgressCleared = currentMessages !== initialMessages;
   const toolResult = chunk.toolResult ?? {};
+  conversationWorkspace.handleFileToolResult(chunk.toolName, toolResult, conversationId);
   noteWorkspaceMemoryToolWrite(chunk.toolName, toolResult.success);
   if (
     chunk.toolCallId &&

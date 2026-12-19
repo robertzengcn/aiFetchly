@@ -3743,6 +3743,7 @@ export default {
       "Las herramientas de archivos de IA solo operan dentro del espacio aprobado.",
     required: {
       title: "Elige una carpeta de trabajo",
+      fileRequest: "Elige una carpeta donde la IA pueda leer, editar y guardar archivos. Luego pídele que lo intente de nuevo.",
       body: "Elige una carpeta para el espacio de trabajo de esta conversación.",
       pick: "Elegir carpeta",
       cancel: "Cancelar",

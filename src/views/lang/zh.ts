@@ -3543,6 +3543,7 @@ export default {
     description: "AI 文件工具仅在被批准的工作区内运行。",
     required: {
       title: "请选择工作区文件夹",
+      fileRequest: "请选择一个文件夹，供 AI 读取、编辑和保存文件。选好后，请让 AI 重试。",
       body: "为此对话的工作区选择一个文件夹。",
       pick: "选择文件夹",
       cancel: "取消",
