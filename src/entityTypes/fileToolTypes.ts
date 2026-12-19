@@ -6,6 +6,16 @@
  * file_edit, glob_files, and grep_files.
  */
 
+/** File operations that require the conversation's approved folder. */
+export const WORKSPACE_FILE_TOOLS: ReadonlySet<string> = new Set([
+  "file_read",
+  "glob_files",
+  "grep_files",
+  "file_edit",
+  "file_write",
+  "export_generated_artifacts",
+]);
+
 // ---------------------------------------------------------------------------
 // Path validation
 // ---------------------------------------------------------------------------

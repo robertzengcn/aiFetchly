@@ -15,7 +15,8 @@
 
 import type { ToolExecutionResult } from "@/api/aiChatApi";
 import { log } from "@/modules/Logger";
-import type { SkillExecutionContext } from "@/entityTypes/skillTypes";
+import type { SkillDefinition, SkillExecutionContext } from "@/entityTypes/skillTypes";
+import { WORKSPACE_FILE_TOOLS } from "@/entityTypes/fileToolTypes";
 import { SkillRegistry } from "@/config/skillsRegistry";
 import { ToolExecutor } from "@/service/ToolExecutor";
 import { SkillPermissionService } from "@/service/SkillPermissionService";
@@ -506,6 +507,82 @@ async function dispatchPermissionDeniedHooks(
 // Execution
 // ---------------------------------------------------------------------------
 
+async function preparePermissionPrompt(
+  name: string,
+  skill: SkillDefinition,
+  resolvedArgs: Record<string, unknown>,
+  context: SkillExecutionContext,
+  startTime: number
+): Promise<ToolExecutionResult> {
+  const { toolCallId } = context;
+  const skillName = skill.name;
+  // A file permission cannot be used without a workspace. Check before
+  // prompting, leaving the execution-time scope check in place.
+  if (WORKSPACE_FILE_TOOLS.has(skillName)) {
+    const { getDefaultFilesystemContextService } = await import(
+      "@/service/ConversationFilesystemContextService"
+    );
+    const scope = await getDefaultFilesystemContextService().resolve(
+      context.conversationId
+    );
+    if (!scope.ok) {
+      const elapsed = Date.now() - startTime;
+      auditLog(name, resolvedArgs, false, elapsed, scope.code);
+      return {
+        tool_call_id: toolCallId,
+        tool_name: name,
+        success: false,
+        result: { error: scope.message, error_code: scope.code },
+        execution_time_ms: elapsed,
+      };
+    }
+  }
+  // PermissionRequest hooks run before showing the UI prompt
+  await dispatchPermissionRequestHooks(
+    name,
+    skillName,
+    "skill-registry",
+    skill.permissionCategory,
+    resolvedArgs,
+    context
+  );
+  // Return a special result indicating permission is needed.
+  // StreamEventProcessor shows the UI prompt, defers sendToolResultToAI until the user grants.
+  const result: ToolExecutionResult = {
+    tool_call_id: toolCallId,
+    tool_name: name,
+    success: false,
+    result: {
+      error: "Permission required",
+      needsPermissionPrompt: true,
+      permissionCategory: skill.permissionCategory,
+      // Shell skills: include command preview for the permission prompt UI
+      ...(skill.permissionCategory === "shell"
+        ? {
+            shellPreview: {
+              command: (resolvedArgs.command as string) ?? "",
+              cwd: (resolvedArgs.cwd as string) ?? "",
+              shell: (resolvedArgs.shell as string) ?? "auto",
+              timeout_ms: (resolvedArgs.timeout_ms as number) ?? 60000,
+            },
+          }
+        : {}),
+      // Skills that declare buildPermissionPreview (e.g. attach_local_images)
+      // attach a metadata-only preview so the UI can describe the call
+      // beyond the generic category prompt. Items are display-only and
+      // re-validated by the skill after approval.
+      ...(skill.buildPermissionPreview
+        ? (() => {
+            const preview = skill.buildPermissionPreview(resolvedArgs);
+            return preview ? { permissionPreview: preview } : {};
+          })()
+        : {}),
+    },
+    execution_time_ms: Date.now() - startTime,
+  };
+  return result;
+}
+
 /**
  * Execute a registered skill by name.
  *
@@ -597,50 +674,7 @@ async function execute(
       SkillPermissionService.checkPermission(permissionSkillName);
     if (!permCheck.allowed) {
       if (permCheck.needsPrompt) {
-        // PermissionRequest hooks run before showing the UI prompt
-        await dispatchPermissionRequestHooks(
-          name,
-          skillName,
-          "skill-registry",
-          skill.permissionCategory,
-          resolvedArgs,
-          context
-        );
-        // Return a special result indicating permission is needed.
-        // StreamEventProcessor shows the UI prompt, defers sendToolResultToAI until the user grants.
-        const result: ToolExecutionResult = {
-          tool_call_id: toolCallId,
-          tool_name: name,
-          success: false,
-          result: {
-            error: "Permission required",
-            needsPermissionPrompt: true,
-            permissionCategory: skill.permissionCategory,
-            // Shell skills: include command preview for the permission prompt UI
-            ...(skill.permissionCategory === "shell"
-              ? {
-                  shellPreview: {
-                    command: (resolvedArgs.command as string) ?? "",
-                    cwd: (resolvedArgs.cwd as string) ?? "",
-                    shell: (resolvedArgs.shell as string) ?? "auto",
-                    timeout_ms: (resolvedArgs.timeout_ms as number) ?? 60000,
-                  },
-                }
-              : {}),
-            // Skills that declare buildPermissionPreview (e.g. attach_local_images)
-            // attach a metadata-only preview so the UI can describe the call
-            // beyond the generic category prompt. Items are display-only and
-            // re-validated by the skill after approval.
-            ...(skill.buildPermissionPreview
-              ? (() => {
-                  const preview = skill.buildPermissionPreview(resolvedArgs);
-                  return preview ? { permissionPreview: preview } : {};
-                })()
-              : {}),
-          },
-          execution_time_ms: Date.now() - startTime,
-        };
-        return result;
+        return preparePermissionPrompt(name, skill, resolvedArgs, context, startTime);
       }
       // Explicitly denied
       // PermissionDenied hooks run before returning the denied result

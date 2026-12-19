@@ -9735,21 +9735,21 @@
       "reason": "Legacy complexity: 3 over-threshold function(s) (worst 49, total 87) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
-      "maxComplexity": 49,
-      "maxTotalComplexity": 89,
+      "maxComplexity": 37,
+      "maxTotalComplexity": 77,
       "functions": [
         {
-          "line": 126,
+          "line": 127,
           "column": 10,
           "maxComplexity": 21
         },
         {
-          "line": 520,
+          "line": 597,
           "column": 16,
-          "maxComplexity": 49
+          "maxComplexity": 37
         },
         {
-          "line": 853,
+          "line": 887,
           "column": 16,
           "maxComplexity": 19
         }

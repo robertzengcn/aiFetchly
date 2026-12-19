@@ -323,7 +323,7 @@ export class ExportGeneratedArtifactsService {
     context: SkillExecutionContext
   ): Promise<{
     success: boolean;
-    result: ExportGeneratedArtifactsResult | { error: string };
+    result: ExportGeneratedArtifactsResult | { error: string; error_code?: "WORKSPACE_NOT_APPROVED" };
   }> {
     const parsed = parseArgs(args);
     if (!parsed.ok) return { success: false, result: { error: parsed.error } };
@@ -333,6 +333,7 @@ export class ExportGeneratedArtifactsService {
         success: false,
         result: {
           error: "An approved workspace is required to export artifacts.",
+          error_code: "WORKSPACE_NOT_APPROVED",
         },
       };
     }
