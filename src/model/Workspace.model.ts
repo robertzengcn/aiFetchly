@@ -109,6 +109,17 @@ export class WorkspaceModel extends BaseDb {
   }
 
   /**
+   * Remove ONE binding row by id — the compensating step of a strict project
+   * binding whose projection write failed (sidebar project actions TODO-02), so
+   * no binding outlives a chat that was never registered. Returns whether a
+   * row was removed.
+   */
+  async removeById(id: number): Promise<boolean> {
+    const result = await this.repository.delete({ id });
+    return (result.affected ?? 0) > 0;
+  }
+
+  /**
    * Update the approval state for a workspace and set the corresponding timestamp.
    */
   async setApprovalState(

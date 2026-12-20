@@ -147,10 +147,12 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
 
     expect(ensureChatRoute).toHaveBeenCalledTimes(1);
     // Unnamed folder (displayName "") → NO `label` key: the strict
-    // AI_WORKSPACE_SET schema rejects an explicit null (TODO-01).
+    // AI_WORKSPACE_SET schema rejects an explicit null (TODO-01). The
+    // expected key makes the binding strict (TODO-02).
     expect(setWorkspaceMock.mock.calls[0][0]).toStrictEqual({
       conversationId: "v2-new",
       rootPath: "/tmp/project",
+      expectedWorkspaceKey: "ws_a",
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
@@ -199,6 +201,36 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectFailed"]);
     expect(loadSelectionMock).not.toHaveBeenCalled();
     expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+  });
+
+  /**
+   * TODO-02: the main process refuses to bind a chat to a folder that
+   * vanished, was replaced by a file, or now resolves to a different
+   * project. Each denial must reach the user as a localized notice, with no
+   * chat selected and the in-flight state cleared.
+   */
+  it.each([
+    ["project_folder_not_found", "workspaceChat.sidebar.newChatInProjectUnavailable"],
+    ["project_folder_not_directory", "workspaceChat.sidebar.newChatInProjectUnavailable"],
+    ["project_folder_unavailable", "workspaceChat.sidebar.newChatInProjectUnavailable"],
+    ["project_folder_changed", "workspaceChat.sidebar.newChatInProjectFolderChanged"],
+    ["Error invoking remote method 'ai-workspace:set': Error: boom", "workspaceChat.sidebar.newChatInProjectFailed"],
+    ["project_chat_binding_failed: projection boom", "workspaceChat.sidebar.newChatInProjectFailed"],
+  ])("maps a %s denial to %s and selects nothing (TODO-02)", async (message, notice) => {
+    const { actions, store, notices, ensureChatRoute } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    setWorkspaceMock.mockRejectedValue(new Error(message));
+    await actions.onNewChatInProject("ws_a");
+    expect(notices).toEqual([notice]);
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    // The folder's existing rows are untouched.
+    expect(store.workspaces[0].conversations.map((c) => c.conversationId)).toEqual([
+      "v2-a1",
+    ]);
+    expect(store.unassigned).toEqual([]);
+    expect(ensureChatRoute).toHaveBeenCalledTimes(1);
   });
 });
 

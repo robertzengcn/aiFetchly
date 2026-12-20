@@ -4121,6 +4121,8 @@ export default {
       newChatInProject: "Neuer Chat in {project}",
       newChatInProjectUnavailable:
         "Dieses Projekt hat keinen Ordner auf dem Datenträger, daher kann kein neuer Chat darin gestartet werden.",
+      newChatInProjectFolderChanged:
+        "Dieses Projekt verweist jetzt auf einen anderen Ordner, daher kann kein neuer Chat darin gestartet werden. Aktualisieren Sie die Seitenleiste und versuchen Sie es erneut.",
       projectActions: "Projektaktionen für {project}",
       showInFileExplorer: "Im Datei-Explorer anzeigen",
       pinProject: "Projekt anheften",

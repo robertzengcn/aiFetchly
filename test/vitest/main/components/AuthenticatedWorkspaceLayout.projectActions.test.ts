@@ -74,6 +74,7 @@ const i18n = createI18n({
           expandPinned: "Expand pinned projects",
           newChatInProject: "New chat in {project}",
           newChatInProjectUnavailable: "This project has no folder on disk.",
+          newChatInProjectFolderChanged: "This project now points to a different folder.",
           projectActions: "Project actions for {project}",
           showInFileExplorer: "Show in File Explorer",
           pinProject: "Pin Project",
@@ -245,6 +246,7 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
       label: "Alpha",
+      expectedWorkspaceKey: "ws_a",
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     expect(apiMocks.selectConversation).toHaveBeenCalledWith(
@@ -275,6 +277,7 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
     expect(payload).toStrictEqual({
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
+      expectedWorkspaceKey: "ws_a",
     });
     expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
@@ -300,9 +303,33 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
       label: "Alpha",
+      expectedWorkspaceKey: "ws_a",
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
+  });
+
+  it("+ on a project whose folder vanished shows the localized notice and selects nothing (TODO-02)", async () => {
+    setWorkspaceMock.mockRejectedValue(new Error("project_folder_not_found"));
+    const wrapper = await mountLayout();
+    await wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').trigger("click");
+    await flushPromises();
+
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(apiMocks.selectConversation).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("This project has no folder on disk.");
+    expect(wrapper.find('[data-testid="workspace-conversation-v2-new"]').exists()).toBe(false);
+  });
+
+  it("+ on a project whose folder now resolves elsewhere shows the changed-folder notice (TODO-02)", async () => {
+    setWorkspaceMock.mockRejectedValue(new Error("project_folder_changed"));
+    const wrapper = await mountLayout();
+    await wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').trigger("click");
+    await flushPromises();
+
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(apiMocks.selectConversation).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("This project now points to a different folder.");
   });
 
   it("the provided selection API without a target keeps the global New chat behaviour", async () => {

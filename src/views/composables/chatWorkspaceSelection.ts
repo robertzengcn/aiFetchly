@@ -67,11 +67,25 @@ function newConversationRow(
   };
 }
 
+/** Remove a half-registered project chat so no phantom row survives (best effort). */
+async function discardHalfRegisteredChat(conversationId: string): Promise<void> {
+  // FR-02.3: the binding + projection row already exist — remove them so
+  // no empty "phantom" chat lingers in the folder after the next bootstrap
+  // (best effort; the original failure is what the user sees).
+  await deleteConversation(conversationId).catch(() => undefined);
+}
+
 /**
  * Bind a fresh conversation to `target` through the authoritative workspace
  * path (design §1.3 A): `setWorkspace` + conditional `approveWorkspace` run
  * BEFORE `loadSelection`, so `useConversationWorkspace` resolves the approved
  * workspace with zero race. Throws on failure so no phantom chat is selected.
+ *
+ * TODO-02: the binding is STRICT (`expectedWorkspaceKey`) — main refuses a
+ * folder that vanished, was replaced by a file, or now resolves to another
+ * project, and the stable `project_folder_*` code propagates to the caller.
+ * The returned record is verified too: a binding that did not resolve to the
+ * clicked project is never approved or shown under it.
  */
 async function bindConversationToProject(
   conversationId: string,
@@ -85,21 +99,23 @@ async function bindConversationToProject(
     conversationId,
     rootPath: target.rootPath,
     ...(target.label ? { label: target.label } : {}),
+    expectedWorkspaceKey: target.workspaceKey,
   });
   if (!created) {
     throw new Error("Failed to bind workspace for new chat");
   }
+  if (created.workspaceKey !== target.workspaceKey) {
+    await discardHalfRegisteredChat(conversationId);
+    throw new Error("project_folder_changed");
+  }
   if (target.approvalState === "approved") {
     const approved = await approveWorkspace(created.id).catch(() => null);
     if (!approved) {
-      // FR-02.3: the binding + projection row already exist — remove them so
-      // no empty "phantom" chat lingers in the folder after the next
-      // bootstrap (best effort; the approval failure is what the user sees).
-      await deleteConversation(conversationId).catch(() => undefined);
+      await discardHalfRegisteredChat(conversationId);
       throw new Error("Failed to approve workspace for new chat");
     }
   }
-  const workspaceKey = created.workspaceKey ?? target.workspaceKey;
+  const workspaceKey = created.workspaceKey;
   workspaceStore.expandWorkspace(workspaceKey);
   workspaceStore.upsertLocalConversation(
     newConversationRow(conversationId, workspaceKey)

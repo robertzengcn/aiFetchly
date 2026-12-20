@@ -3899,6 +3899,7 @@ export default {
       expandPinned: "展开已固定项目",
       newChatInProject: "在 {project} 中新建聊天",
       newChatInProjectUnavailable: "此项目在磁盘上没有文件夹，无法在其中新建聊天。",
+      newChatInProjectFolderChanged: "此项目现在指向另一个文件夹，无法在其中新建聊天。请刷新侧边栏后重试。",
       projectActions: "{project} 的项目操作",
       showInFileExplorer: "在文件资源管理器中显示",
       pinProject: "固定项目",

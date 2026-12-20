@@ -14,6 +14,7 @@ import { WorkspaceModule } from "@/modules/WorkspaceModule";
 import { registerValidatedHandler } from "@/main-process/communication/_shared/registerValidatedHandler";
 import { byIdInputSchema, noInputSchema } from "@/schemas/ipc/_shared/common";
 import { workspaceSetSchema } from "@/schemas/ipc/workspace";
+import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
 import { sharedWorkspaceEventRouter } from "@/service/aiChatWorkspaceRuntime";
 
@@ -31,6 +32,32 @@ export function _resetAIWorkspaceSingletonsForTesting(): void {
   // WorkspaceModule is cheap to construct; no persistent singleton to clear.
 }
 
+/**
+ * Register the conversation projection row (a brand-new chat has no messages
+ * yet — without the row the next sidebar projection would drop the chat) and
+ * broadcast a REDACTED conversation_updated summary so every live window
+ * refreshes its grouping. Shared by the legacy and strict set paths; the
+ * caller decides whether a failure is fatal.
+ */
+async function publishWorkspaceAssignment(
+  conversationId: string,
+  record: WorkspaceRecord
+): Promise<void> {
+  await new AIChatConversationModule().ensureConversationProjection(
+    conversationId,
+    record?.workspaceKey ?? null
+  );
+  sharedWorkspaceEventRouter.broadcastSummary({
+    conversationId,
+    workspaceKey: record?.workspaceKey ?? null,
+    runtimeStatus: "idle",
+    attention: "none",
+    unread: false,
+    lastActivityAt: new Date().toISOString(),
+    reason: "conversation_updated",
+  });
+}
+
 export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
   // Workspace choosing is intentionally NOT AI-gated: picking/listing a
   // local folder and its DB records involves no hosted-AI call, and users
@@ -42,33 +69,42 @@ export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
 
   registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetRequestSchema, async (payload) => {
     const module = new WorkspaceModule();
-    const record = await module.setWorkspace({
-      conversationId: payload.conversationId,
-      rootPath: payload.rootPath,
-      label: payload.label ?? null,
-    });
+    // A payload carrying `expectedWorkspaceKey` is the sidebar's project `+`:
+    // the Module then refuses a vanished/replaced folder or a changed
+    // canonical target (stable `project_folder_*` code, nothing written).
+    const strict = payload.expectedWorkspaceKey !== undefined;
+    const record = await module.setWorkspace(
+      {
+        conversationId: payload.conversationId,
+        rootPath: payload.rootPath,
+        label: payload.label ?? null,
+      },
+      strict ? { expectedWorkspaceKey: payload.expectedWorkspaceKey } : {}
+    );
     // BUGFIX 2026-11-02 (left menu never shows the new chat's workspace
     // folder): workspace assignment must reach the live sidebar. Ensure the
     // conversation projection row exists first (a brand-new chat has no
     // messages yet — without the row the next sidebar projection would drop
     // the chat entirely), then broadcast a REDACTED conversation_updated
     // summary so every live window refreshes its grouping. Failures here
-    // are a display hint — never fail the binding itself.
+    // are a display hint — never fail the binding itself — EXCEPT for a
+    // strict project binding (TODO-02): without the projection row the chat
+    // would vanish from the next refresh while its binding survives, so the
+    // binding is rolled back and the set fails.
     try {
-      await new AIChatConversationModule().ensureConversationProjection(
-        payload.conversationId,
-        record?.workspaceKey ?? null
-      );
-      sharedWorkspaceEventRouter.broadcastSummary({
-        conversationId: payload.conversationId,
-        workspaceKey: record?.workspaceKey ?? null,
-        runtimeStatus: "idle",
-        attention: "none",
-        unread: false,
-        lastActivityAt: new Date().toISOString(),
-        reason: "conversation_updated",
-      });
+      await publishWorkspaceAssignment(payload.conversationId, record);
     } catch (err) {
+      if (strict) {
+        await module.removeBindingById(record.id).catch((rollbackErr: unknown) => {
+          console.warn(
+            "[ai-workspace-ipc] strict binding rollback failed:",
+            rollbackErr
+          );
+        });
+        throw new Error(
+          `project_chat_binding_failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
       console.warn(
         "[ai-workspace-ipc] sidebar assignment broadcast failed:",
         err

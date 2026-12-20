@@ -55,6 +55,25 @@ function isMissingFolderError(message: string): boolean {
   return FOLDER_MISSING_CODES.some((code) => message.startsWith(code));
 }
 
+/** The clicked folder now resolves to a different canonical project. */
+const FOLDER_CHANGED_CODE = "project_folder_changed";
+
+/** i18n key for a failed New chat in a project, by the main-process denial code. */
+export type NewChatFailureNotice =
+  | "workspaceChat.sidebar.newChatInProjectUnavailable"
+  | "workspaceChat.sidebar.newChatInProjectFolderChanged"
+  | "workspaceChat.sidebar.newChatInProjectFailed";
+
+export function newChatFailureNotice(message: string): NewChatFailureNotice {
+  if (isMissingFolderError(message)) {
+    return "workspaceChat.sidebar.newChatInProjectUnavailable";
+  }
+  if (message.startsWith(FOLDER_CHANGED_CODE)) {
+    return "workspaceChat.sidebar.newChatInProjectFolderChanged";
+  }
+  return "workspaceChat.sidebar.newChatInProjectFailed";
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -123,9 +142,10 @@ export function useProjectFolderActions(
         label: group.displayName || null,
         approvalState: group.approvalState,
       });
-    } catch {
+    } catch (err) {
       // FR-02.3: the coordinator selected nothing, so no phantom chat exists.
-      host.showNotice(host.t("workspaceChat.sidebar.newChatInProjectFailed"));
+      // TODO-02: a missing/changed folder gets its own localized notice.
+      host.showNotice(host.t(newChatFailureNotice(errorMessage(err))));
     } finally {
       creatingChatWorkspaceKey.value = null;
     }

@@ -9,6 +9,7 @@ import {
 const mockState = vi.hoisted(() => ({ aiEnabled: "true" }));
 const mockShowOpenDialog = vi.hoisted(() => vi.fn());
 const setWorkspaceMock = vi.hoisted(() => vi.fn());
+const removeBindingMock = vi.hoisted(() => vi.fn());
 const broadcastSummaryMock = vi.hoisted(() => vi.fn());
 const ensureProjectionMock = vi.hoisted(() => vi.fn());
 
@@ -39,6 +40,7 @@ vi.mock("@/modules/WorkspaceModule", () => ({
     constructor() {
       return {
     setWorkspace: setWorkspaceMock,
+    removeBindingById: removeBindingMock,
     getActiveWorkspace: vi.fn(),
     approveWorkspace: vi.fn(),
     revokeWorkspace: vi.fn(),
@@ -61,6 +63,7 @@ vi.mock("@/service/aiChatWorkspaceRuntime", () => ({
 }));
 
 import { registerAIWorkspaceIpcHandlers } from "@/main-process/communication/ai-workspace-ipc";
+import { WorkspaceFolderError } from "@/service/WorkspaceKeyService";
 import { AI_WORKSPACE_SET, DIALOG_PICK_FOLDER } from "@/config/channellist";
 import type { CommonMessage } from "@/entityTypes/commonType";
 
@@ -232,11 +235,14 @@ describe("AI workspace IPC set-workspace label contract", () => {
     })) as CommonMessage<unknown>;
 
     expect(result.status).toBe(true);
-    expect(setWorkspaceMock).toHaveBeenCalledWith({
-      conversationId: "v2-unnamed",
-      rootPath: "/tmp/unnamed",
-      label: null,
-    });
+    expect(setWorkspaceMock).toHaveBeenCalledWith(
+      {
+        conversationId: "v2-unnamed",
+        rootPath: "/tmp/unnamed",
+        label: null,
+      },
+      {}
+    );
     expect(broadcastSummaryMock).toHaveBeenCalledTimes(1);
   });
 
@@ -248,11 +254,14 @@ describe("AI workspace IPC set-workspace label contract", () => {
     })) as CommonMessage<unknown>;
 
     expect(result.status).toBe(true);
-    expect(setWorkspaceMock).toHaveBeenCalledWith({
-      conversationId: "v2-named",
-      rootPath: "/tmp/named",
-      label: "Client Site",
-    });
+    expect(setWorkspaceMock).toHaveBeenCalledWith(
+      {
+        conversationId: "v2-named",
+        rootPath: "/tmp/named",
+        label: "Client Site",
+      },
+      {}
+    );
   });
 
   it("rejects an explicit null label before any binding is attempted", async () => {
@@ -265,6 +274,140 @@ describe("AI workspace IPC set-workspace label contract", () => {
     expect(result.status).toBe(false);
     expect(setWorkspaceMock).not.toHaveBeenCalled();
     expect(broadcastSummaryMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Sidebar project actions TODO-02 — strict project binding for the sidebar's
+ * `+`. A payload carrying `expectedWorkspaceKey` puts the Module in strict
+ * mode (existing directory + key match, else a stable failure code and no
+ * row). In that mode a failed projection write must NOT be tolerated: without
+ * the projection row the chat vanishes from the next sidebar refresh while
+ * its binding survives, so the binding is rolled back and the set fails.
+ * Legacy callers (no expected key) keep the tolerant display-hint behavior.
+ */
+describe("AI workspace IPC strict project binding", () => {
+  const win = new MockBrowserWindow();
+  const RECORD = {
+    id: 12,
+    conversationId: "v2-project-chat",
+    rootPath: "/tmp/project",
+    label: null,
+    approvalState: "pending" as const,
+    workspaceKey: "ws_project",
+    createdAt: new Date().toISOString(),
+    approvedAt: null,
+    revokedAt: null,
+  };
+
+  beforeEach(() => {
+    setupElectronMocks();
+    resetElectronMocks();
+    vi.clearAllMocks();
+    ensureProjectionMock.mockResolvedValue(undefined);
+    removeBindingMock.mockResolvedValue(true);
+    mockState.aiEnabled = "true";
+    registerAIWorkspaceIpcHandlers(win as never);
+    setWorkspaceMock.mockResolvedValue(RECORD);
+  });
+
+  afterEach(() => {
+    resetElectronMocks();
+  });
+
+  it("forwards expectedWorkspaceKey as the strict binding option", async () => {
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/project",
+      expectedWorkspaceKey: "ws_project",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(true);
+    expect(setWorkspaceMock).toHaveBeenCalledWith(
+      {
+        conversationId: "v2-project-chat",
+        rootPath: "/tmp/project",
+        label: null,
+      },
+      { expectedWorkspaceKey: "ws_project" }
+    );
+    expect(ensureProjectionMock).toHaveBeenCalledWith("v2-project-chat", "ws_project");
+    expect(removeBindingMock).not.toHaveBeenCalled();
+  });
+
+  it("legacy payloads bind without the strict option", async () => {
+    await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/project",
+    });
+    expect(setWorkspaceMock).toHaveBeenCalledWith(
+      {
+        conversationId: "v2-project-chat",
+        rootPath: "/tmp/project",
+        label: null,
+      },
+      {}
+    );
+  });
+
+  it("surfaces the Module's stable folder code and writes nothing else", async () => {
+    setWorkspaceMock.mockRejectedValueOnce(
+      new WorkspaceFolderError("project_folder_not_found")
+    );
+
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/gone",
+      expectedWorkspaceKey: "ws_project",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(false);
+    expect(result.msg).toBe("project_folder_not_found");
+    expect(ensureProjectionMock).not.toHaveBeenCalled();
+    expect(removeBindingMock).not.toHaveBeenCalled();
+    expect(broadcastSummaryMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls the binding back and fails when the projection write fails", async () => {
+    ensureProjectionMock.mockRejectedValueOnce(new Error("projection boom"));
+
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/project",
+      expectedWorkspaceKey: "ws_project",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(false);
+    expect(result.msg).toContain("project_chat_binding_failed");
+    expect(removeBindingMock).toHaveBeenCalledWith(12);
+    expect(broadcastSummaryMock).not.toHaveBeenCalled();
+  });
+
+  it("still reports failure when the rollback itself fails", async () => {
+    ensureProjectionMock.mockRejectedValueOnce(new Error("projection boom"));
+    removeBindingMock.mockRejectedValueOnce(new Error("rollback boom"));
+
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/project",
+      expectedWorkspaceKey: "ws_project",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(false);
+    expect(result.msg).toContain("project_chat_binding_failed");
+  });
+
+  it("legacy sets keep tolerating a failed projection write (no rollback)", async () => {
+    ensureProjectionMock.mockRejectedValueOnce(new Error("projection boom"));
+
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-project-chat",
+      rootPath: "/tmp/project",
+    })) as CommonMessage<{ id: number }>;
+
+    expect(result.status).toBe(true);
+    expect(result.data.id).toBe(12);
+    expect(removeBindingMock).not.toHaveBeenCalled();
   });
 });
 

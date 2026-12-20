@@ -4105,6 +4105,8 @@ export default {
       newChatInProject: "Nouvelle discussion dans {project}",
       newChatInProjectUnavailable:
         "Ce projet n'a pas de dossier sur le disque ; impossible d'y démarrer une nouvelle discussion.",
+      newChatInProjectFolderChanged:
+        "Ce projet pointe maintenant vers un autre dossier ; impossible d'y démarrer une nouvelle discussion. Actualisez la barre latérale et réessayez.",
       projectActions: "Actions du projet {project}",
       showInFileExplorer: "Afficher dans l'explorateur de fichiers",
       pinProject: "Épingler le projet",

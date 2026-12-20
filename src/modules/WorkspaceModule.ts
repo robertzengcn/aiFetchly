@@ -1,6 +1,9 @@
 import { BaseModule } from "@/modules/baseModule";
 import { WorkspaceModel } from "@/model/Workspace.model";
-import { WorkspaceKeyService } from "@/service/WorkspaceKeyService";
+import {
+  WorkspaceFolderError,
+  WorkspaceKeyService,
+} from "@/service/WorkspaceKeyService";
 import {
   WorkspaceRecord,
   WorkspaceSummary,
@@ -12,12 +15,25 @@ export interface SetWorkspaceInput {
   label?: string | null;
 }
 
+export interface SetWorkspaceOptions {
+  /**
+   * Strict project binding (sidebar project actions TODO-02): the folder must
+   * EXIST as a directory and resolve to exactly this key, otherwise a
+   * {@link WorkspaceFolderError} is thrown and NOTHING is written. Used for
+   * the sidebar's `+`, which only knows the folder as it was at bootstrap.
+   */
+  readonly expectedWorkspaceKey?: string;
+}
+
 export class WorkspaceModule extends BaseModule {
   private model(): WorkspaceModel {
     return new WorkspaceModel(this.dbpath);
   }
 
-  async setWorkspace(input: SetWorkspaceInput): Promise<WorkspaceRecord> {
+  async setWorkspace(
+    input: SetWorkspaceInput,
+    options: SetWorkspaceOptions = {}
+  ): Promise<WorkspaceRecord> {
     await this.ensureConnection();
     const model = this.model();
 
@@ -34,15 +50,33 @@ export class WorkspaceModule extends BaseModule {
     // visible under Unassigned (design §26.3 semantics, never guessed).
     let workspaceKey: string | null = null;
     let canonicalRootPath: string | null = null;
-    try {
-      const resolution = await new WorkspaceKeyService().resolve(input.rootPath);
+    const keyService = new WorkspaceKeyService();
+    if (options.expectedWorkspaceKey !== undefined) {
+      // Strict: a vanished/replaced folder or a changed canonical target is
+      // refused BEFORE any row exists — never a null-keyed or foreign row
+      // that the sidebar would show under the clicked project.
+      const resolution = await keyService.resolve(input.rootPath, {
+        requireDirectory: true,
+      });
+      if (resolution.workspaceKey !== options.expectedWorkspaceKey) {
+        throw new WorkspaceFolderError(
+          "project_folder_changed",
+          `project_folder_changed: expected ${options.expectedWorkspaceKey}, resolved ${resolution.workspaceKey}`
+        );
+      }
       workspaceKey = resolution.workspaceKey;
       canonicalRootPath = resolution.canonicalRootPath;
-    } catch (err) {
-      console.warn(
-        "[WorkspaceModule] workspace key resolution failed at bind time:",
-        err
-      );
+    } else {
+      try {
+        const resolution = await keyService.resolve(input.rootPath);
+        workspaceKey = resolution.workspaceKey;
+        canonicalRootPath = resolution.canonicalRootPath;
+      } catch (err) {
+        console.warn(
+          "[WorkspaceModule] workspace key resolution failed at bind time:",
+          err
+        );
+      }
     }
 
     // Always call upsert to create a new row (model does not support update-in-place)
@@ -55,6 +89,15 @@ export class WorkspaceModule extends BaseModule {
       workspaceKey,
       canonicalRootPath,
     });
+  }
+
+  /**
+   * Compensating step for a strict binding whose follow-up persistence failed
+   * (TODO-02): remove the just-created row so no binding outlives the chat.
+   */
+  async removeBindingById(id: number): Promise<boolean> {
+    await this.ensureConnection();
+    return this.model().removeById(id);
   }
 
   async getActiveWorkspace(

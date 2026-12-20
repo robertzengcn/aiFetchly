@@ -4124,6 +4124,8 @@ export default {
       newChatInProject: "Nuevo chat en {project}",
       newChatInProjectUnavailable:
         "Este proyecto no tiene una carpeta en el disco, así que no se puede iniciar un chat nuevo en él.",
+      newChatInProjectFolderChanged:
+        "Este proyecto ahora apunta a otra carpeta, así que no se puede iniciar un chat nuevo en él. Actualiza la barra lateral e inténtalo de nuevo.",
       projectActions: "Acciones del proyecto {project}",
       showInFileExplorer: "Mostrar en el explorador de archivos",
       pinProject: "Fijar proyecto",

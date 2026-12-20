@@ -110,6 +110,8 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
       label: "Alpha",
+      // TODO-02: strict binding — main must refuse a missing/changed folder.
+      expectedWorkspaceKey: "ws_a",
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     // Bind + approve happen BEFORE the selection handshake (no refresh race).
@@ -135,14 +137,10 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
     expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
   });
 
-  it("falls back to the target key when the binding row carries none", async () => {
-    seedGroup();
-    setWorkspaceMock.mockResolvedValue(bindingRecord({ workspaceKey: null }));
-    await createAndSelectWorkspaceChat({ ...TARGET, approvalState: "pending" });
-    expect(useChatWorkspaceStore().workspaces[0].conversations[0].conversationId).toBe(
-      "v2-new"
-    );
-  });
+  // NOTE (TODO-02): the old "fall back to the target key when the binding row
+  // carries none" behavior is gone on purpose — a binding that did not resolve
+  // to the clicked project must never be shown under it. See the
+  // "refuses a binding …" cases below.
 
   it("throws on binding failure and selects nothing (no phantom chat)", async () => {
     seedGroup();
@@ -216,6 +214,7 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
     expect(payload).toStrictEqual({
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
+      expectedWorkspaceKey: "ws_a",
     });
     // The REAL main-process schema (not a hand-built shape) accepts it.
     expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
@@ -236,8 +235,74 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
       label: "Alpha",
+      expectedWorkspaceKey: "ws_a",
     });
     expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("rejects an invalid expectedWorkspaceKey shape at the production schema", () => {
+    expect(
+      workspaceSetSchema.safeParse({
+        conversationId: "v2-new",
+        rootPath: "/tmp/project-a",
+        expectedWorkspaceKey: "bad key!",
+      }).success
+    ).toBe(false);
+    expect(
+      workspaceSetSchema.safeParse({
+        conversationId: "v2-new",
+        rootPath: "/tmp/project-a",
+        expectedWorkspaceKey: null,
+      }).success
+    ).toBe(false);
+  });
+
+  /**
+   * TODO-02: a binding that resolved to a DIFFERENT key than the clicked
+   * project (or none) must never be approved or shown under that project —
+   * the row is removed again and nothing is selected.
+   */
+  it("refuses a binding whose resolved key differs from the selected project (TODO-02)", async () => {
+    seedGroup();
+    setWorkspaceMock.mockResolvedValue(
+      bindingRecord({ workspaceKey: "ws_other_folder" })
+    );
+
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "project_folder_changed"
+    );
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(deleteConversationMock).toHaveBeenCalledWith("v2-new");
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    const store = useChatWorkspaceStore();
+    expect(store.workspaces[0].conversations).toEqual([]);
+    expect(store.unassigned).toEqual([]);
+  });
+
+  it("refuses a binding that came back without any resolved key (TODO-02)", async () => {
+    seedGroup();
+    setWorkspaceMock.mockResolvedValue(bindingRecord({ workspaceKey: null }));
+
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "project_folder_changed"
+    );
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+  });
+
+  it("propagates the main-process folder denial and selects nothing (TODO-02)", async () => {
+    seedGroup();
+    setWorkspaceMock.mockRejectedValue(new Error("project_folder_not_found"));
+
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "project_folder_not_found"
+    );
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
+    expect(deleteConversationMock).not.toHaveBeenCalled();
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+    const store = useChatWorkspaceStore();
+    expect(store.workspaces[0].conversations).toEqual([]);
+    expect(store.unassigned).toEqual([]);
   });
 
   it("without a target keeps the global New chat behaviour (unassigned)", async () => {

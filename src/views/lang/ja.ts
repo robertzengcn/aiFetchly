@@ -4034,6 +4034,8 @@ export default {
       newChatInProject: "{project} で新しいチャット",
       newChatInProjectUnavailable:
         "このプロジェクトにはディスク上のフォルダがないため、新しいチャットを開始できません。",
+      newChatInProjectFolderChanged:
+        "このプロジェクトは現在別のフォルダを指しているため、新しいチャットを開始できません。サイドバーを更新してから再試行してください。",
       projectActions: "{project} のプロジェクト操作",
       showInFileExplorer: "ファイルマネージャーで表示",
       pinProject: "プロジェクトをピン留め",

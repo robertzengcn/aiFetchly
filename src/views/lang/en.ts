@@ -4111,6 +4111,8 @@ export default {
       newChatInProject: "New chat in {project}",
       newChatInProjectUnavailable:
         "This project has no folder on disk, so a new chat can't be started in it.",
+      newChatInProjectFolderChanged:
+        "This project now points to a different folder, so a new chat can't be started in it. Refresh the sidebar and try again.",
       projectActions: "Project actions for {project}",
       showInFileExplorer: "Show in File Explorer",
       pinProject: "Pin Project",

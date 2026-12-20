@@ -18,6 +18,12 @@ export interface SetWorkspacePayload {
   rootPath: string;
   /** Custom folder label; nullish/empty means "unnamed" (folder-name fallback). */
   label?: string | null;
+  /**
+   * Strict project binding (sidebar project actions TODO-02): main refuses a
+   * missing/replaced folder or a different resolved key with a stable
+   * `project_folder_*` code and writes nothing.
+   */
+  expectedWorkspaceKey?: string;
 }
 
 /**
@@ -34,6 +40,9 @@ function toSetWorkspaceRequest(payload: SetWorkspacePayload): WorkspaceSetReques
     conversationId: payload.conversationId,
     rootPath: payload.rootPath,
     ...(label === undefined ? {} : { label }),
+    ...(payload.expectedWorkspaceKey
+      ? { expectedWorkspaceKey: payload.expectedWorkspaceKey }
+      : {}),
   };
 }
 
