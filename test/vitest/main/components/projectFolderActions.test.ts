@@ -146,10 +146,11 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     await pending;
 
     expect(ensureChatRoute).toHaveBeenCalledTimes(1);
-    expect(setWorkspaceMock).toHaveBeenCalledWith({
+    // Unnamed folder (displayName "") → NO `label` key: the strict
+    // AI_WORKSPACE_SET schema rejects an explicit null (TODO-01).
+    expect(setWorkspaceMock.mock.calls[0][0]).toStrictEqual({
       conversationId: "v2-new",
       rootPath: "/tmp/project",
-      label: null,
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");

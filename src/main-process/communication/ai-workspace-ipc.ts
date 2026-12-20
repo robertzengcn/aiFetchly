@@ -13,17 +13,12 @@ import {
 import { WorkspaceModule } from "@/modules/WorkspaceModule";
 import { registerValidatedHandler } from "@/main-process/communication/_shared/registerValidatedHandler";
 import { byIdInputSchema, noInputSchema } from "@/schemas/ipc/_shared/common";
+import { workspaceSetSchema } from "@/schemas/ipc/workspace";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
 import { sharedWorkspaceEventRouter } from "@/service/aiChatWorkspaceRuntime";
 
 // WS-1 R1.5: input schemas (replacing the manual safeParse + typeof checks).
-const workspaceSetSchema = lazySchema(() =>
-  z.strictObject({
-    conversationId: z.string(),
-    rootPath: z.string(),
-    label: z.string().optional(),
-  })
-);
+const workspaceSetRequestSchema = lazySchema(() => workspaceSetSchema);
 const conversationIdSchema = lazySchema(() =>
   z.strictObject({ conversationId: z.string() })
 );
@@ -45,7 +40,7 @@ export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
   // emits the {status,msg,data} envelope and converts thrown errors to
   // {status:false,msg}. The renderer reads result.status / result.data.
 
-  registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetSchema, async (payload) => {
+  registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetRequestSchema, async (payload) => {
     const module = new WorkspaceModule();
     const record = await module.setWorkspace({
       conversationId: payload.conversationId,

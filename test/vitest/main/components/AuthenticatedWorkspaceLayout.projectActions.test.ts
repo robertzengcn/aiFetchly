@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent } from "vue";
+import { defineComponent, inject, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createI18n } from "vue-i18n";
@@ -42,6 +42,11 @@ vi.mock("@/views/api/workspace", () => ({
 
 import AuthenticatedWorkspaceLayout from "@/views/layout/AuthenticatedWorkspaceLayout.vue";
 import { useAppShellStore } from "@/views/store/appShell";
+import {
+  CHAT_WORKSPACE_SELECTION_KEY,
+  type ChatWorkspaceSelectionApi,
+} from "@/views/composables/chatWorkspaceSelection";
+import { workspaceSetSchema } from "@/schemas/ipc/workspace";
 import type { WorkspaceSidebarResponse } from "@/entityTypes/aiChatWorkspaceTypes";
 import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 
@@ -99,6 +104,16 @@ const ChatStub = defineComponent({
   template: '<div data-testid="chat-route-stub">chat</div>',
 });
 
+/** Captures the selection API the layout provides to the center surface. */
+let capturedSelectionApi: ChatWorkspaceSelectionApi | null = null;
+const SelectionProbe = defineComponent({
+  setup() {
+    capturedSelectionApi = inject(CHAT_WORKSPACE_SELECTION_KEY, null);
+    return {};
+  },
+  template: '<div data-testid="chat-route-stub">chat</div>',
+});
+
 function sidebarResponse(): WorkspaceSidebarResponse {
   return {
     workspaces: [
@@ -142,12 +157,16 @@ function bindingRecord(approvalState: WorkspaceRecord["approvalState"]): Workspa
   };
 }
 
-async function mountLayout(): Promise<ReturnType<typeof mount>> {
+async function mountLayout(options: MountOptions = {}): Promise<ReturnType<typeof mount>> {
   const pinia = createPinia();
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: "/aiworkspace", name: "AI_Chat_Workspace", component: ChatStub },
+      {
+        path: "/aiworkspace",
+        name: "AI_Chat_Workspace",
+        component: options.routeComponent ?? ChatStub,
+      },
     ],
   });
   const wrapper = mount(AuthenticatedWorkspaceLayout, {
@@ -179,7 +198,16 @@ async function mountLayout(): Promise<ReturnType<typeof mount>> {
   await flushPromises();
   useAppShellStore().setModeFromWidth(1400);
   await flushPromises();
+  if (options.landOnChatRoute) {
+    await router.push({ name: "AI_Chat_Workspace" });
+    await flushPromises();
+  }
   return wrapper;
+}
+
+interface MountOptions {
+  readonly routeComponent?: Component;
+  readonly landOnChatRoute?: boolean;
 }
 
 beforeEach(() => {
@@ -227,6 +255,65 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
     expect(wrapper.find('[data-testid="workspace-conversation-v2-new"]').exists()).toBe(
       true
     );
+  });
+
+  it("+ on an UNNAMED project folder sends a payload the production IPC schema accepts (TODO-01, AC-03)", async () => {
+    // No explicit label on the binding: displayName is "" and the sidebar
+    // derives the visible name from the folder path.
+    const unnamed = sidebarResponse();
+    unnamed.workspaces[0] = { ...unnamed.workspaces[0], displayName: "" };
+    apiMocks.bootstrapWorkspace.mockResolvedValue(unnamed);
+    setWorkspaceMock.mockResolvedValue(bindingRecord("pending"));
+    approveWorkspaceMock.mockResolvedValue(bindingRecord("approved"));
+
+    const wrapper = await mountLayout();
+    await wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').trigger("click");
+    await flushPromises();
+
+    expect(setWorkspaceMock).toHaveBeenCalledTimes(1);
+    const payload = setWorkspaceMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toStrictEqual({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project-a",
+    });
+    expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
+    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
+    expect(wrapper.find('[data-testid="workspace-conversation-v2-new"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("Could not start a new chat in this project.");
+  });
+
+  it("the provided selection API forwards an explicit project target (TODO-01, AC-03)", async () => {
+    capturedSelectionApi = null;
+    await mountLayout({ routeComponent: SelectionProbe, landOnChatRoute: true });
+    expect(capturedSelectionApi).not.toBeNull();
+
+    await capturedSelectionApi?.createChat({
+      workspaceKey: "ws_a",
+      rootPath: "/tmp/project-a",
+      label: "Alpha",
+      approvalState: "approved",
+    });
+    await flushPromises();
+
+    expect(setWorkspaceMock).toHaveBeenCalledWith({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project-a",
+      label: "Alpha",
+    });
+    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
+  });
+
+  it("the provided selection API without a target keeps the global New chat behaviour", async () => {
+    capturedSelectionApi = null;
+    await mountLayout({ routeComponent: SelectionProbe, landOnChatRoute: true });
+
+    await capturedSelectionApi?.createChat();
+    await flushPromises();
+
+    expect(setWorkspaceMock).not.toHaveBeenCalled();
+    expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
   });
 
   it("Delete project opens the dialog with name, count and disk notice; cancel deletes nothing (AC-08)", async () => {

@@ -41,6 +41,7 @@ import {
   type CreateProjectChatTarget,
 } from "@/views/composables/chatWorkspaceSelection";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
+import { workspaceSetSchema } from "@/schemas/ipc/workspace";
 import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 import type { WorkspaceGroupSummary } from "@/entityTypes/aiChatWorkspaceTypes";
 
@@ -186,6 +187,57 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
       "Failed to bind workspace for new chat"
     );
     expect(deleteConversationMock).not.toHaveBeenCalled();
+  });
+
+  /**
+   * TODO-01: an unnamed folder (no explicit label on any binding) used to send
+   * `label: null`, which the strict AI_WORKSPACE_SET schema rejects before any
+   * binding is attempted. The coordinator must omit the field so the chat is
+   * bound and the folder-name fallback still comes from the canonical path.
+   */
+  it.each([
+    ["null", null],
+    ["empty", ""],
+    ["omitted", undefined],
+  ])("binds an unnamed project with NO label field (%s) — payload passes the production schema", async (_name, label) => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [{ ...seedGroup(), displayName: "" }];
+    setWorkspaceMock.mockResolvedValue(bindingRecord({ label: null }));
+
+    const id = await createAndSelectWorkspaceChat({
+      workspaceKey: "ws_a",
+      rootPath: "/tmp/project-a",
+      approvalState: "approved",
+      ...(label === undefined ? {} : { label: label as string | null }),
+    });
+
+    expect(id).toBe("v2-new");
+    const payload = setWorkspaceMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toStrictEqual({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project-a",
+    });
+    // The REAL main-process schema (not a hand-built shape) accepts it.
+    expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
+    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
+    // Row sits inside the folder; the sidebar derives its name from the path.
+    expect(store.workspaces[0].conversations.map((c) => c.conversationId)).toEqual([
+      "v2-new",
+    ]);
+    expect(store.unassigned).toEqual([]);
+  });
+
+  it("keeps an explicit label and the production schema still accepts the payload", async () => {
+    seedGroup();
+    await createAndSelectWorkspaceChat(TARGET);
+    const payload = setWorkspaceMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toStrictEqual({
+      conversationId: "v2-new",
+      rootPath: "/tmp/project-a",
+      label: "Alpha",
+    });
+    expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
   });
 
   it("without a target keeps the global New chat behaviour (unassigned)", async () => {

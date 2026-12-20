@@ -84,6 +84,7 @@ import { useSelectedConversationStore } from "@/views/store/selectedConversation
 import {
   CHAT_WORKSPACE_SELECTION_KEY,
   createAndSelectWorkspaceChat,
+  type CreateProjectChatTarget,
 } from "@/views/composables/chatWorkspaceSelection";
 import {
   fetchWorkspaceRedesignPreference,
@@ -190,9 +191,14 @@ async function restoreWorkspaceSession(): Promise<void> {
   }
 }
 
-async function createChat(): Promise<string> {
+/**
+ * Selection-API entry for both surfaces: no target is the global New chat; a
+ * project target binds the new chat to that folder first (sidebar project
+ * actions FR-02 — the target must be forwarded, never dropped, TODO-01).
+ */
+async function createChat(target?: CreateProjectChatTarget): Promise<string> {
   await ensureChatRoute();
-  return createAndSelectWorkspaceChat();
+  return createAndSelectWorkspaceChat(target);
 }
 
 /**

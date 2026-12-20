@@ -78,10 +78,13 @@ async function bindConversationToProject(
   target: CreateProjectChatTarget
 ): Promise<void> {
   const workspaceStore = useChatWorkspaceStore();
+  // An unnamed folder sends NO label (the strict AI_WORKSPACE_SET schema
+  // rejects `label: null`, TODO-01): the sidebar then falls back to the
+  // folder name derived from the canonical path.
   const created = await setWorkspace({
     conversationId,
     rootPath: target.rootPath,
-    label: target.label ?? null,
+    ...(target.label ? { label: target.label } : {}),
   });
   if (!created) {
     throw new Error("Failed to bind workspace for new chat");

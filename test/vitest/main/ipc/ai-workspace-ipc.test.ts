@@ -190,6 +190,84 @@ describe("AI workspace IPC workspace assignment broadcast", () => {
   });
 });
 
+/**
+ * Sidebar project actions TODO-01: `+` on an UNNAMED project folder used to
+ * fail before any binding was attempted because the renderer sent
+ * `label: null` and this strict schema only accepts a string or an omitted
+ * field. The contract under test: an omitted label binds (the folder-name
+ * fallback then comes from the path), an explicit label is preserved, and an
+ * explicit null is rejected so no caller silently relies on it.
+ */
+describe("AI workspace IPC set-workspace label contract", () => {
+  const win = new MockBrowserWindow();
+
+  beforeEach(() => {
+    setupElectronMocks();
+    resetElectronMocks();
+    vi.clearAllMocks();
+    ensureProjectionMock.mockResolvedValue(undefined);
+    mockState.aiEnabled = "true";
+    registerAIWorkspaceIpcHandlers(win as never);
+    setWorkspaceMock.mockResolvedValue({
+      id: 11,
+      conversationId: "v2-unnamed",
+      rootPath: "/tmp/unnamed",
+      label: null,
+      approvalState: "pending",
+      workspaceKey: "ws_unnamed",
+      createdAt: new Date().toISOString(),
+      approvedAt: null,
+      revokedAt: null,
+    });
+  });
+
+  afterEach(() => {
+    resetElectronMocks();
+  });
+
+  it("binds an unnamed project when the label field is omitted", async () => {
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-unnamed",
+      rootPath: "/tmp/unnamed",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(true);
+    expect(setWorkspaceMock).toHaveBeenCalledWith({
+      conversationId: "v2-unnamed",
+      rootPath: "/tmp/unnamed",
+      label: null,
+    });
+    expect(broadcastSummaryMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves an explicit label", async () => {
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-named",
+      rootPath: "/tmp/named",
+      label: "Client Site",
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(true);
+    expect(setWorkspaceMock).toHaveBeenCalledWith({
+      conversationId: "v2-named",
+      rootPath: "/tmp/named",
+      label: "Client Site",
+    });
+  });
+
+  it("rejects an explicit null label before any binding is attempted", async () => {
+    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-null-label",
+      rootPath: "/tmp/unnamed",
+      label: null,
+    })) as CommonMessage<unknown>;
+
+    expect(result.status).toBe(false);
+    expect(setWorkspaceMock).not.toHaveBeenCalled();
+    expect(broadcastSummaryMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("AI workspace IPC folder picker", () => {
   const win = new MockBrowserWindow();
 
