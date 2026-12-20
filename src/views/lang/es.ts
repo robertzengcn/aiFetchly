@@ -3763,6 +3763,11 @@ export default {
       body: "Elige una carpeta para el espacio de trabajo de esta conversación.",
       pick: "Elegir carpeta",
       cancel: "Cancelar",
+      pendingBody:
+        'Esta conversación ya está vinculada a "{folder}". Apruébala para usar esa carpeta aquí.',
+      pendingApprove: "Aprobar carpeta",
+      pendingPickAnother: "Elegir otra carpeta",
+      approveFailed: "No se pudo aprobar el espacio de trabajo.",
     },
     chooseAction: "Elegir espacio de trabajo",
     loading: "Cargando espacio de trabajo…",

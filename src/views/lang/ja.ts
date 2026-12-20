@@ -3679,6 +3679,11 @@ export default {
       body: "この会話のワークスペース用フォルダを選択してください。",
       pick: "フォルダを選択",
       cancel: "キャンセル",
+      pendingBody:
+        "この会話はすでに「{folder}」にバインドされています。ここでそのフォルダを使用するには承認してください。",
+      pendingApprove: "フォルダを承認",
+      pendingPickAnother: "別のフォルダを選択",
+      approveFailed: "ワークスペースを承認できませんでした。",
     },
     chooseAction: "ワークスペースを選択",
     loading: "ワークスペースを読み込み中…",

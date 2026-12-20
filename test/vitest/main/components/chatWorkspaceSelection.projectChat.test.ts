@@ -178,6 +178,75 @@ describe("createAndSelectWorkspaceChat(target) — FR-02 / AC-03", () => {
     expect(loadSelectionMock).not.toHaveBeenCalled();
   });
 
+  /**
+   * TODO-03: AI_WORKSPACE_SET broadcasts a summary BEFORE this coordinator
+   * resumes, so the row the bind created may already be rendered in the
+   * folder when approval fails. The compensating delete must clear that live
+   * row too — no empty chat may survive in the sidebar or in persisted data.
+   */
+  it("clears the row the bind broadcast already placed when approval fails (TODO-03)", async () => {
+    seedGroup();
+    const store = useChatWorkspaceStore();
+    // Emulates the broadcast landing first: the store already shows the chat.
+    store.upsertLocalConversation({
+      conversationId: "v2-new",
+      workspaceKey: "ws_a",
+      title: "",
+      preview: "",
+      lastActivityAt: "2026-12-09T00:00:00.000Z",
+      unread: false,
+      attention: "none",
+      runtimeStatus: "idle",
+      activeRunId: null,
+    });
+    approveWorkspaceMock.mockResolvedValue(null);
+
+    await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+      "Failed to approve workspace for new chat"
+    );
+
+    expect(deleteConversationMock).toHaveBeenCalledWith("v2-new");
+    expect(
+      store.workspaces[0].conversations.map((c) => c.conversationId)
+    ).toEqual([]);
+    expect(store.unassigned).toEqual([]);
+    expect(store.conversationsById.has("v2-new")).toBe(false);
+    expect(loadSelectionMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed compensating delete instead of swallowing it (TODO-03)", async () => {
+    seedGroup();
+    const store = useChatWorkspaceStore();
+    store.upsertLocalConversation({
+      conversationId: "v2-new",
+      workspaceKey: "ws_a",
+      title: "",
+      preview: "",
+      lastActivityAt: "2026-12-09T00:00:00.000Z",
+      unread: false,
+      attention: "none",
+      runtimeStatus: "idle",
+      activeRunId: null,
+    });
+    approveWorkspaceMock.mockResolvedValue(null);
+    deleteConversationMock.mockRejectedValue(new Error("ipc down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await expect(createAndSelectWorkspaceChat(TARGET)).rejects.toThrow(
+        "Failed to approve workspace for new chat"
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("v2-new"),
+        expect.anything()
+      );
+      // The live row is still cleared — the persisted leftover is what the
+      // warning is about, and the next bootstrap reconciles it.
+      expect(store.conversationsById.has("v2-new")).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("does not delete anything when the bind itself fails", async () => {
     seedGroup();
     setWorkspaceMock.mockResolvedValue(null);

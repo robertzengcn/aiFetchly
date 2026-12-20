@@ -3741,6 +3741,11 @@ export default {
       body: "Choisissez un dossier pour l'espace de travail de cette conversation.",
       pick: "Choisir un dossier",
       cancel: "Annuler",
+      pendingBody:
+        'Cette discussion est déjà liée à « {folder} ». Approuvez-le pour utiliser ce dossier ici.',
+      pendingApprove: "Approuver le dossier",
+      pendingPickAnother: "Choisir un autre dossier",
+      approveFailed: "Impossible d'approuver l'espace de travail.",
     },
     chooseAction: "Choisir un espace de travail",
     loading: "Chargement de l'espace de travail…",

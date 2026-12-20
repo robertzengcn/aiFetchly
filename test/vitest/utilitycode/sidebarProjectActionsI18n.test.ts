@@ -23,6 +23,23 @@ const SIDEBAR_KEYS = [
   "openFolderNotFound",
   "openFolderFailed",
   "newChatInProjectFailed",
+  // TODO-02: strict project binding denial for a folder that moved.
+  "newChatInProjectFolderChanged",
+] as const;
+
+/**
+ * TODO-03 (pending approval): the required card's approve-the-pre-bound-folder
+ * copy lives under `workspace.required`, next to the existing pick copy.
+ */
+const REQUIRED_CARD_KEYS = [
+  "title",
+  "body",
+  "pick",
+  "cancel",
+  "pendingBody",
+  "pendingApprove",
+  "pendingPickAnother",
+  "approveFailed",
 ] as const;
 
 const DIALOG_KEYS = [
@@ -98,6 +115,22 @@ describe("sidebar project actions translations (PRD FR-08 / AC-13)", () => {
           );
         }
       }
+    }
+  );
+
+  it.each(locales)(
+    "%s carries every required-card key (pending approval) and keeps {folder} intact",
+    (locale, messages) => {
+      const required = (messages.workspace as UnknownRecord).required as UnknownRecord;
+      for (const key of REQUIRED_CARD_KEYS) {
+        expect(
+          String(required[key]).length,
+          `${locale} workspace.required.${key}`
+        ).toBeGreaterThan(0);
+      }
+      expect(String(required.pendingBody), `${locale} {folder}`).toContain(
+        "{folder}"
+      );
     }
   );
 

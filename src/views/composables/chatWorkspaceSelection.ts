@@ -67,12 +67,24 @@ function newConversationRow(
   };
 }
 
-/** Remove a half-registered project chat so no phantom row survives (best effort). */
+/**
+ * Remove a half-registered project chat so no phantom survives (FR-02.3):
+ * the persisted binding + projection row, AND the live sidebar row that the
+ * bind broadcast may already have rendered (TODO-03). A failed persisted
+ * delete is reported — never swallowed — the original failure still wins.
+ */
 async function discardHalfRegisteredChat(conversationId: string): Promise<void> {
-  // FR-02.3: the binding + projection row already exist — remove them so
-  // no empty "phantom" chat lingers in the folder after the next bootstrap
-  // (best effort; the original failure is what the user sees).
-  await deleteConversation(conversationId).catch(() => undefined);
+  const workspaceStore = useChatWorkspaceStore();
+  try {
+    await deleteConversation(conversationId);
+  } catch (err) {
+    console.warn(
+      `[chatWorkspaceSelection] persisted cleanup failed for discarded chat ${conversationId}:`,
+      err
+    );
+  }
+  // Always clear the live row: a summary that lands late must not bring it back.
+  workspaceStore.discardLocalConversation(conversationId);
 }
 
 /**

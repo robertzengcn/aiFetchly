@@ -3753,6 +3753,11 @@ export default {
       body: "Pick a folder for this conversation's workspace.",
       pick: "Pick folder",
       cancel: "Cancel",
+      pendingBody:
+        'This chat is already bound to "{folder}". Approve it to use that folder here.',
+      pendingApprove: "Approve folder",
+      pendingPickAnother: "Pick another folder",
+      approveFailed: "Failed to approve workspace.",
     },
     chooseAction: "Choose workspace",
     chooseHint: "Pick a folder for this conversation's workspace.",

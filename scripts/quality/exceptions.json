@@ -13062,23 +13062,6 @@
       "expiresOn": "2027-01-31"
     },
     {
-      "path": "src/views/store/chatWorkspace.ts",
-      "ruleId": "sonarjs/cognitive-complexity",
-      "maxCount": 1,
-      "reason": "Onboarded at the 2026-10-26 dev merge: 1 pre-existing finding(s) on the merged tree (dev-side changes); counts and per-function identities pinned — may only shrink.; re-pinned for the sidebar project actions change (applySummaryEvent unchanged, moved 304 -> 342 by the pin-state additions)",
-      "owner": "maintainer",
-      "expiresOn": "2027-01-31",
-      "functions": [
-        {
-          "line": 342,
-          "column": 12,
-          "maxComplexity": 17
-        }
-      ],
-      "maxComplexity": 17,
-      "maxTotalComplexity": 17
-    },
-    {
       "path": "src/views/store/historySelection.ts",
       "ruleId": "@typescript-eslint/no-unused-vars",
       "maxCount": 1,

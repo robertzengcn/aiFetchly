@@ -173,6 +173,13 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
    */
   const titleVersionedKnown = new Set<string>();
   /**
+   * Sidebar project actions TODO-03: ids of chats discarded locally (a
+   * project chat whose approval failed after its binding broadcast already
+   * rendered a row). A summary that lands late for such an id must not
+   * resurrect the row; the next authoritative projection clears the guard.
+   */
+  const discardedConversationIds = new Set<string>();
+  /**
    * B17: title events arriving while a bootstrap response is in flight.
    * Buffered (newest revision per id) and reconciled after install so a
    * newer event can never be lost to the empty local index.
@@ -263,6 +270,8 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       workspaces.value = mergeGroupTitles(response.workspaces);
       unassigned.value = mergeUnassignedTitles(response.unassigned);
       rebuildConversationIndex();
+      // The projection is authoritative: whatever it lists may render again.
+      discardedConversationIds.clear();
       // B17/B18: the response is a versioned source — every delivered row
       // now has authoritative title state.
       for (const conversation of conversationsById.value.values()) {
@@ -335,18 +344,71 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     return rows.map(mergeConversationTitle);
   }
 
+  /** Whether the sidebar already renders a folder for this workspace key. */
+  function hasFolder(workspaceKey: string): boolean {
+    return workspaces.value.some((g) => g.workspaceKey === workspaceKey);
+  }
+
+  /**
+   * Put a row in exactly ONE place: its folder when that folder is rendered,
+   * else "Other chats". Any previous placement of the same id is removed
+   * first, so a row can never render twice or stay in a stale group.
+   */
+  function placeConversationRow(row: WorkspaceConversationSummary): void {
+    const { conversationId, workspaceKey } = row;
+    workspaces.value = workspaces.value.map((group) => ({
+      ...group,
+      conversations: group.conversations.filter(
+        (c) => c.conversationId !== conversationId
+      ),
+    }));
+    unassigned.value = unassigned.value.filter(
+      (c) => c.conversationId !== conversationId
+    );
+    if (workspaceKey !== null && hasFolder(workspaceKey)) {
+      workspaces.value = workspaces.value.map((group) =>
+        group.workspaceKey === workspaceKey
+          ? { ...group, conversations: [row, ...group.conversations] }
+          : group
+      );
+    } else {
+      unassigned.value = [row, ...unassigned.value];
+    }
+    rebuildConversationIndex();
+  }
+
+  /**
+   * TODO-03 summary placement: when the event's key names a folder that is
+   * already rendered and is not where the row sits, the row moves there now.
+   * Returns false when the row must take the legacy path instead (in-place
+   * update, or Unassigned until the debounced authoritative refresh).
+   */
+  function placeSummaryRow(
+    existing: WorkspaceConversationSummary | undefined,
+    updated: WorkspaceConversationSummary
+  ): boolean {
+    const key = updated.workspaceKey;
+    if (key === null || !hasFolder(key)) return false;
+    if (existing?.workspaceKey === key) return false;
+    placeConversationRow(updated);
+    return true;
+  }
+
   /**
    * Apply one redacted summary event to the sidebar projection. Only status
    * metadata is present — no content bodies ever arrive here (PRD §18.3).
    */
-  function applySummaryEvent(event: ConversationSummaryEvent): void {
-    const existing = conversationsById.value.get(event.conversationId);
-    // Titles PRD §10.3: apply a summary-carried title only when versioned
-    // at least as new as the stored revision; an unversioned legacy title
-    // cannot replace a versioned one (first-seen rows still accept it).
+  /**
+   * Titles PRD §10.3 + B18: the title a summary event may install. A
+   * summary-carried title applies only when versioned at least as new as the
+   * stored revision; an unversioned legacy title initializes only never-known
+   * rows (a versioned summary marks the row known).
+   */
+  function mergeSummaryTitle(
+    event: ConversationSummaryEvent,
+    existing: WorkspaceConversationSummary | undefined
+  ): { title: string; titleRevision: number } {
     const storedRevision = existing?.titleRevision ?? 0;
-    // B18: a versioned summary marks the row known; a legacy unversioned
-    // title initializes only never-known rows (never a cleared-known one).
     if (event.titleRevision !== undefined) {
       titleVersionedKnown.add(event.conversationId);
     }
@@ -354,16 +416,26 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       event.titleRevision === undefined
         ? !titleVersionedKnown.has(event.conversationId)
         : event.titleRevision > storedRevision;
-    const mergedTitle = event.title !== undefined && titleIsNewer;
+    if (event.title === undefined || !titleIsNewer) {
+      return { title: existing?.title ?? "", titleRevision: storedRevision };
+    }
+    return {
+      title: event.title,
+      titleRevision: event.titleRevision ?? storedRevision,
+    };
+  }
+
+  function applySummaryEvent(event: ConversationSummaryEvent): void {
+    const existing = conversationsById.value.get(event.conversationId);
+    // TODO-03: a chat discarded locally (approval failed after its bind
+    // broadcast) must never be resurrected by a summary that lands late.
+    if (!existing && discardedConversationIds.has(event.conversationId)) return;
+    const { title, titleRevision } = mergeSummaryTitle(event, existing);
     const updated: WorkspaceConversationSummary = {
       conversationId: event.conversationId,
       workspaceKey: event.workspaceKey ?? existing?.workspaceKey ?? null,
-      title: mergedTitle ? (event.title ?? "") : (existing?.title ?? ""),
-      titleRevision: mergedTitle
-        ? event.titleRevision !== undefined
-          ? event.titleRevision
-          : storedRevision
-        : storedRevision,
+      title,
+      titleRevision,
       preview: existing?.preview ?? "",
       lastActivityAt: event.lastActivityAt,
       unread: event.unread,
@@ -379,6 +451,14 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       bootstrapped.value &&
       updated.workspaceKey !== null &&
       (!existing || existing.workspaceKey !== updated.workspaceKey);
+    // TODO-03: a row whose key names a folder that already exists goes
+    // straight into that folder — whether it is first seen via this event
+    // (a project chat's bind broadcast) or it outgrows "Other chats". Only
+    // an unseen folder waits for the debounced authoritative refresh.
+    if (placeSummaryRow(existing, updated)) {
+      if (needsGroupingRefresh) scheduleGroupingRefresh();
+      return;
+    }
     if (!existing) {
       // A conversation first seen via an event (e.g. a brand-new chat)
       // appears under Unassigned until the next bootstrap refresh.
@@ -498,18 +578,31 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       ...conversation,
       titleRevision: conversation.titleRevision ?? 0,
     };
-    if (
-      row.workspaceKey !== null &&
-      workspaces.value.some((g) => g.workspaceKey === row.workspaceKey)
-    ) {
-      workspaces.value = workspaces.value.map((g) =>
-        g.workspaceKey === row.workspaceKey
-          ? { ...g, conversations: [row, ...g.conversations] }
-          : g
-      );
+    if (row.workspaceKey !== null && hasFolder(row.workspaceKey)) {
+      placeConversationRow(row);
     } else {
       unassigned.value = [row, ...unassigned.value];
+      rebuildConversationIndex();
     }
+  }
+
+  /**
+   * TODO-03: remove a locally discarded chat from the live projection and
+   * guard against a late summary resurrecting it. The persisted removal is
+   * the caller's responsibility (deleteConversation); this only keeps the
+   * sidebar consistent with it.
+   */
+  function discardLocalConversation(conversationId: string): void {
+    discardedConversationIds.add(conversationId);
+    workspaces.value = workspaces.value.map((group) => ({
+      ...group,
+      conversations: group.conversations.filter(
+        (c) => c.conversationId !== conversationId
+      ),
+    }));
+    unassigned.value = unassigned.value.filter(
+      (c) => c.conversationId !== conversationId
+    );
     rebuildConversationIndex();
   }
 
@@ -748,6 +841,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     conversationsById.value = new Map();
     titleVersionedKnown.clear();
     pendingTitleEvents.clear();
+    discardedConversationIds.clear();
     bootstrapInFlight = false;
     bootstrapped.value = false;
     bootstrapError.value = null;
@@ -829,6 +923,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     applyTitleUpdate,
     resetForScopeChange,
     upsertLocalConversation,
+    discardLocalConversation,
     markConversationReadLocally,
     requestedArtifactId,
     requestArtifactPreview,

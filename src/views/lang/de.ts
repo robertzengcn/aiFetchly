@@ -3754,6 +3754,11 @@ export default {
       body: "Wählen Sie einen Ordner für den Arbeitsbereich dieser Unterhaltung.",
       pick: "Ordner wählen",
       cancel: "Abbrechen",
+      pendingBody:
+        'Diese Unterhaltung ist bereits an „{folder}" gebunden. Genehmigen Sie den Ordner, um ihn hier zu verwenden.',
+      pendingApprove: "Ordner genehmigen",
+      pendingPickAnother: "Anderen Ordner wählen",
+      approveFailed: "Arbeitsbereich konnte nicht genehmigt werden.",
     },
     chooseAction: "Arbeitsbereich wählen",
     loading: "Arbeitsbereich wird geladen…",
