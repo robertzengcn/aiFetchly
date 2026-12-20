@@ -294,11 +294,32 @@ describe("AiChatWorkspaceSidebar — folder action intents (FR-01/FR-03)", () =>
       projectGroup("ws_a", "Alpha", []),
       projectGroup("ws_b", "Beta", []),
     ];
-    const wrapper = mountSidebar({ creatingChatWorkspaceKey: "ws_a" });
+    const wrapper = mountSidebar({ creatingChatWorkspaceKeys: ["ws_a"] });
     await flushPromises();
     expect(
       wrapper.get('[data-testid="workspace-group-new-chat-ws_a"]').attributes("disabled")
     ).toBeDefined();
+    expect(
+      wrapper.get('[data-testid="workspace-group-new-chat-ws_b"]').attributes("disabled")
+    ).toBeUndefined();
+  });
+
+  it("disables + on EVERY in-flight folder, in Pinned and Project alike (TODO-04)", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [
+      projectGroup("ws_a", "Alpha", []),
+      projectGroup("ws_b", "Beta", []),
+      projectGroup("ws_c", "Gamma", []),
+    ];
+    store.pinWorkspace("ws_c");
+    const wrapper = mountSidebar({ creatingChatWorkspaceKeys: ["ws_a", "ws_c"] });
+    await flushPromises();
+
+    for (const key of ["ws_a", "ws_c"]) {
+      expect(
+        wrapper.get(`[data-testid="workspace-group-new-chat-${key}"]`).attributes("disabled")
+      ).toBeDefined();
+    }
     expect(
       wrapper.get('[data-testid="workspace-group-new-chat-ws_b"]').attributes("disabled")
     ).toBeUndefined();

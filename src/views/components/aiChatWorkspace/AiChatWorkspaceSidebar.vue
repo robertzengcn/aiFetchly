@@ -121,7 +121,7 @@
             :key="group.workspaceKey"
             :group="group"
             :pinned="true"
-            :creating-chat="creatingChatWorkspaceKey === group.workspaceKey"
+            :creating-chat="(creatingChatWorkspaceKeys ?? []).includes(group.workspaceKey)"
             :chat-route-active="chatRouteActive"
             @toggle-collapse="workspaceStore.toggleWorkspaceCollapsed($event)"
             @select-conversation="emit('select', $event)"
@@ -196,7 +196,7 @@
           :key="group.workspaceKey"
           :group="group"
           :pinned="false"
-          :creating-chat="creatingChatWorkspaceKey === group.workspaceKey"
+          :creating-chat="(creatingChatWorkspaceKeys ?? []).includes(group.workspaceKey)"
           :chat-route-active="chatRouteActive"
           @toggle-collapse="workspaceStore.toggleWorkspaceCollapsed($event)"
           @select-conversation="emit('select', $event)"
@@ -330,11 +330,12 @@ import { workspaceGroupAttentionCount } from "./workspaceGroupPresentation";
 import { enqueueRoutePush } from "@/views/utils/enqueueRoutePush";
 
 /**
- * Sidebar project actions FR-02.4: the folder whose per-project new chat is
- * in flight — its `+` stays disabled until the creation settles.
+ * Sidebar project actions FR-02.4 / TODO-04: the folders whose per-project
+ * new chat is in flight — each of those `+` buttons stays disabled until its
+ * own creation settles.
  */
 defineProps<{
-  creatingChatWorkspaceKey?: string | null;
+  creatingChatWorkspaceKeys?: readonly string[];
 }>();
 
 const emit = defineEmits<{

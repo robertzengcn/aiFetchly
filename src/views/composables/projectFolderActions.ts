@@ -29,7 +29,8 @@ export interface DeleteProjectTarget {
 }
 
 export interface ProjectFolderActions {
-  readonly creatingChatWorkspaceKey: Ref<string | null>;
+  /** FR-02.4 / TODO-04: folders whose `+` is in flight, tracked PER folder. */
+  readonly creatingChatWorkspaceKeys: Ref<readonly string[]>;
   readonly deleteTarget: Ref<DeleteProjectTarget | null>;
   readonly deleteProjectLoading: Ref<boolean>;
   readonly deleteProjectError: Ref<DeleteProjectErrorCode | null>;
@@ -109,8 +110,13 @@ export function useProjectFolderActions(
   const chatWorkspace = useChatWorkspaceStore();
   const selectedStore = useSelectedConversationStore();
 
-  /** FR-02.4: folder whose `+` is in flight (the sidebar disables that button). */
-  const creatingChatWorkspaceKey = ref<string | null>(null);
+  /**
+   * FR-02.4 / TODO-04: folders whose `+` is in flight (the sidebar disables
+   * those buttons). Tracked PER folder: a single shared key let a second
+   * folder's request re-enable the first folder's button, and whichever
+   * request settled first cleared the busy state of the one still pending.
+   */
+  const creatingChatWorkspaceKeys = ref<readonly string[]>([]);
 
   const deleteTarget = ref<DeleteProjectTarget | null>(null);
   const deleteProjectLoading = ref(false);
@@ -127,13 +133,16 @@ export function useProjectFolderActions(
 
   async function onNewChatInProject(workspaceKey: string): Promise<void> {
     // Duplicate-click protection: one in-flight creation per folder.
-    if (creatingChatWorkspaceKey.value === workspaceKey) return;
+    if (creatingChatWorkspaceKeys.value.includes(workspaceKey)) return;
     const group = findGroup(workspaceKey);
     if (!group?.canonicalRootPath) {
       host.showNotice(host.t("workspaceChat.sidebar.newChatInProjectUnavailable"));
       return;
     }
-    creatingChatWorkspaceKey.value = workspaceKey;
+    creatingChatWorkspaceKeys.value = [
+      ...creatingChatWorkspaceKeys.value,
+      workspaceKey,
+    ];
     try {
       await host.ensureChatRoute();
       await createAndSelectWorkspaceChat({
@@ -147,7 +156,10 @@ export function useProjectFolderActions(
       // TODO-02: a missing/changed folder gets its own localized notice.
       host.showNotice(host.t(newChatFailureNotice(errorMessage(err))));
     } finally {
-      creatingChatWorkspaceKey.value = null;
+      // Only THIS folder's request settled — other in-flight folders stay busy.
+      creatingChatWorkspaceKeys.value = creatingChatWorkspaceKeys.value.filter(
+        (key) => key !== workspaceKey
+      );
     }
   }
 
@@ -231,7 +243,7 @@ export function useProjectFolderActions(
   }
 
   return {
-    creatingChatWorkspaceKey,
+    creatingChatWorkspaceKeys,
     deleteTarget,
     deleteProjectLoading,
     deleteProjectError,

@@ -142,7 +142,7 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
 
     const pending = actions.onNewChatInProject("ws_a");
-    expect(actions.creatingChatWorkspaceKey.value).toBe("ws_a");
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual(["ws_a"]);
     await pending;
 
     expect(ensureChatRoute).toHaveBeenCalledTimes(1);
@@ -156,12 +156,90 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     });
     expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
     expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
-    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
     expect(
       store.workspaces.find((g) => g.workspaceKey === "ws_a")?.conversations.map(
         (c) => c.conversationId
       )
     ).toEqual(["v2-new", "v2-a1"]);
+  });
+
+  /**
+   * TODO-04: the in-flight guard used to be ONE shared key. Starting a slow
+   * creation for A and then B overwrote it, so a second click on A started a
+   * second request, and whichever request settled first cleared the busy
+   * state for the one still pending. Each folder now owns its own entry.
+   */
+  it("tracks in-flight creations PER folder: concurrent folders never clear each other (TODO-04)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [
+      projectGroup("ws_a", [], "/tmp/project-a"),
+      projectGroup("ws_b", [], "/tmp/project-b"),
+    ];
+    const releases = new Map<string, (record: WorkspaceRecord) => void>();
+    setWorkspaceMock.mockImplementation(
+      (payload: { expectedWorkspaceKey: string }): Promise<WorkspaceRecord> =>
+        new Promise<WorkspaceRecord>((resolve): void => {
+          releases.set(payload.expectedWorkspaceKey, resolve);
+        })
+    );
+
+    const firstA = actions.onNewChatInProject("ws_a");
+    const firstB = actions.onNewChatInProject("ws_b");
+    // Repeated clicks are dropped — per folder, not globally.
+    await actions.onNewChatInProject("ws_a");
+    await actions.onNewChatInProject("ws_b");
+    expect(setWorkspaceMock).toHaveBeenCalledTimes(2);
+    expect([...actions.creatingChatWorkspaceKeys.value].sort()).toEqual(["ws_a", "ws_b"]);
+
+    releases.get("ws_a")?.(bindingRecord());
+    await firstA;
+    // Only A settled: B stays busy.
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual(["ws_b"]);
+
+    // A is free again while B is still pending.
+    const secondA = actions.onNewChatInProject("ws_a");
+    await flushPromises();
+    expect(setWorkspaceMock).toHaveBeenCalledTimes(3);
+    expect([...actions.creatingChatWorkspaceKeys.value].sort()).toEqual(["ws_a", "ws_b"]);
+
+    // B settling must not clear A's newer in-flight request.
+    releases.get("ws_b")?.(bindingRecord({ workspaceKey: "ws_b", rootPath: "/tmp/project-b" }));
+    await firstB;
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual(["ws_a"]);
+
+    releases.get("ws_a")?.(bindingRecord());
+    await secondA;
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
+  });
+
+  it("clears only the failing folder's entry when one of two concurrent creations fails", async () => {
+    const { actions, store, notices } = setup();
+    store.workspaces = [
+      projectGroup("ws_a", [], "/tmp/project-a"),
+      projectGroup("ws_b", [], "/tmp/project-b"),
+    ];
+    let releaseB: (record: WorkspaceRecord) => void = () => undefined;
+    setWorkspaceMock.mockImplementation(
+      (payload: { expectedWorkspaceKey: string }): Promise<WorkspaceRecord> => {
+        if (payload.expectedWorkspaceKey === "ws_a") {
+          return Promise.reject(new Error("project_folder_not_found"));
+        }
+        return new Promise<WorkspaceRecord>((resolve): void => {
+          releaseB = resolve;
+        });
+      }
+    );
+
+    const a = actions.onNewChatInProject("ws_a");
+    const b = actions.onNewChatInProject("ws_b");
+    await a;
+    expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectUnavailable"]);
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual(["ws_b"]);
+
+    releaseB(bindingRecord({ workspaceKey: "ws_b", rootPath: "/tmp/project-b" }));
+    await b;
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
   });
 
   it("ignores a repeated click on the same folder while in flight (FR-02.4)", async () => {
@@ -181,7 +259,7 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
 
     release(bindingRecord());
     await first;
-    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
   });
 
   it("shows the unavailable notice and routes nowhere for a folder without a path", async () => {
@@ -190,7 +268,7 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     await actions.onNewChatInProject("ws_a");
     expect(ensureChatRoute).not.toHaveBeenCalled();
     expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectUnavailable"]);
-    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
   });
 
   it("shows the failure notice and clears the in-flight key when binding fails (FR-02.3)", async () => {
@@ -200,7 +278,7 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     await actions.onNewChatInProject("ws_a");
     expect(notices).toEqual(["workspaceChat.sidebar.newChatInProjectFailed"]);
     expect(loadSelectionMock).not.toHaveBeenCalled();
-    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
   });
 
   /**
@@ -224,7 +302,7 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
     expect(notices).toEqual([notice]);
     expect(loadSelectionMock).not.toHaveBeenCalled();
     expect(approveWorkspaceMock).not.toHaveBeenCalled();
-    expect(actions.creatingChatWorkspaceKey.value).toBeNull();
+    expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
     // The folder's existing rows are untouched.
     expect(store.workspaces[0].conversations.map((c) => c.conversationId)).toEqual([
       "v2-a1",

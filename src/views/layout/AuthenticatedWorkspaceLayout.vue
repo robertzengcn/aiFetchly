@@ -9,7 +9,7 @@
   <AppWorkspaceShell>
     <template #navigation>
       <AiChatWorkspaceSidebar
-        :creating-chat-workspace-key="projectActions.creatingChatWorkspaceKey.value"
+        :creating-chat-workspace-keys="projectActions.creatingChatWorkspaceKeys.value"
         @select="(id) => void openConversation(id)"
         @new-chat="() => void createChat()"
         @retry="() => void chatWorkspace.bootstrap()"
