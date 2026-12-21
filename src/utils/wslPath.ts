@@ -1,6 +1,12 @@
-import { spawnSync } from "child_process";
+import { execFile } from "child_process";
 import { readFileSync } from "fs";
 import { platform } from "os";
+import { promisify } from "util";
+
+const execFileAsync = promisify(execFile);
+
+/** A hung `wslpath` must never block the main process longer than this (TODO-08). */
+export const WSLPATH_TIMEOUT_MS = 2_000;
 
 // WSL detection is memoized — /proc/sys/kernel/osrelease only changes on
 // kernel upgrade, so we read it once per process lifetime.
@@ -29,16 +35,21 @@ export function isWsl(): boolean {
  * Translate a WSL/Linux absolute path to a Windows path the Windows shell can
  * open (e.g. \\wsl.localhost\<distro>\home\...). Returns null when the
  * translation fails — callers fall back to xdg-open.
+ *
+ * Asynchronous and time-bounded (TODO-08): the translation used to be a
+ * synchronous subprocess with no timeout, so a hung `wslpath` froze the
+ * Electron main process for as long as the child chose to run.
  */
-export function wslPathToWindows(linuxPath: string): string | null {
+export async function wslPathToWindows(
+  linuxPath: string
+): Promise<string | null> {
   try {
-    const result = spawnSync("wslpath", ["-w", linuxPath], {
+    const { stdout } = await execFileAsync("wslpath", ["-w", linuxPath], {
       encoding: "utf8",
+      timeout: WSLPATH_TIMEOUT_MS,
     });
-    if (result.status === 0 && result.stdout) {
-      return result.stdout.trim();
-    }
-    return null;
+    const translated = stdout.trim();
+    return translated.length > 0 ? translated : null;
   } catch {
     return null;
   }

@@ -262,7 +262,20 @@ describe("AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER (FR-04, AC-05)", () => {
     });
     expect(res.status).toBe(false);
     expect(res.msg).toBe("project_folder_not_found");
-    expect(actionCount("project_open_folder", "not_found")).toBe(1);
+    // Design §9: one bounded `failed` outcome for every terminal open failure.
+    expect(actionCount("project_open_folder", "failed")).toBe(1);
+  });
+
+  it("counts an opener exception as a terminal failure too (TODO-08)", async () => {
+    await seedConversation("v2-a", "ws_a", projectDir);
+    openDirectoryMock.mockRejectedValue(new Error("exploded"));
+    const before = actionCount("project_open_folder", "failed");
+
+    const res = await invoke<OpenResult>(AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER, {
+      workspaceKey: "ws_a",
+    });
+    expect(res.status).toBe(false);
+    expect(actionCount("project_open_folder", "failed")).toBe(before + 1);
   });
 
   it("denies an unknown key without calling the opener", async () => {

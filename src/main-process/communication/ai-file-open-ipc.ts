@@ -44,7 +44,7 @@ async function openFileInDefaultApp(filePath: string): Promise<void> {
   // On WSL, open via the Windows host default association.
   // Falls through to xdg-open on plain Linux or if path translation fails.
   if (isWsl()) {
-    const winPath = wslPathToWindows(filePath);
+    const winPath = await wslPathToWindows(filePath);
     if (winPath) {
       await openWindowsFileFromWsl(winPath);
       return;

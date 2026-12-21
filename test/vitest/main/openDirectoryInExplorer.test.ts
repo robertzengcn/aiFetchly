@@ -25,7 +25,7 @@ interface Spies {
   openWindowsFromWsl: Mock<(winPath: string) => Promise<void>>;
   openMac: Mock<(dirPath: string) => Promise<string>>;
   openLinux: Mock<(dirPath: string) => Promise<void>>;
-  wslPathToWindows: Mock<(linuxPath: string) => string | null>;
+  wslPathToWindows: Mock<(linuxPath: string) => Promise<string | null>>;
 }
 
 function makeDeps(
@@ -42,8 +42,8 @@ function makeDeps(
     openMac: vi.fn<(dirPath: string) => Promise<string>>().mockResolvedValue(""),
     openLinux: vi.fn<(dirPath: string) => Promise<void>>().mockResolvedValue(undefined),
     wslPathToWindows: vi
-      .fn<(linuxPath: string) => string | null>()
-      .mockReturnValue("C:\\wsl\\project"),
+      .fn<(linuxPath: string) => Promise<string | null>>()
+      .mockResolvedValue("C:\\wsl\\project"),
   };
   const deps: OpenDirectoryDeps = {
     stat: spies.stat,
@@ -151,10 +151,78 @@ describe("openDirectoryInExplorer — platform dispatch (FR-04.4)", () => {
     const { deps, spies } = makeDeps({
       getPlatform: () => "linux",
       isWsl: () => true,
-      wslPathToWindows: vi.fn().mockReturnValue(null),
+      wslPathToWindows: vi.fn().mockResolvedValue(null),
     });
     await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true });
     expect(spies.openLinux).toHaveBeenCalledWith(DIR);
+  });
+
+  /**
+   * TODO-08: results are REAL. A Windows host opener that rejects the
+   * translated path falls back to the Linux opener; a helper that exits
+   * nonzero is a failure; an unreadable folder is `inaccessible`, not missing.
+   */
+  it("falls back to the Linux opener when the Windows host opener rejects the translated path (TODO-08)", async () => {
+    const rejectingHostOpener = vi.fn().mockRejectedValue(
+      new Error("rundll32.exe exited with code 1")
+    );
+    const { deps, spies } = makeDeps({
+      getPlatform: () => "linux",
+      isWsl: () => true,
+      openWindowsFromWsl: rejectingHostOpener,
+    });
+    await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true });
+    expect(rejectingHostOpener).toHaveBeenCalledWith("C:\\wsl\\project");
+    expect(spies.openLinux).toHaveBeenCalledWith(DIR);
+  });
+
+  it("falls back to the Linux opener when the WSL translation itself fails (TODO-08)", async () => {
+    const { deps, spies } = makeDeps({
+      getPlatform: () => "linux",
+      isWsl: () => true,
+      wslPathToWindows: vi.fn().mockRejectedValue(new Error("wslpath timed out")),
+    });
+    await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true });
+    expect(spies.openWindowsFromWsl).not.toHaveBeenCalled();
+    expect(spies.openLinux).toHaveBeenCalledWith(DIR);
+  });
+
+  it("reports the Linux opener's failure exit after a rejected host hand-off (TODO-08)", async () => {
+    const { deps } = makeDeps({
+      getPlatform: () => "linux",
+      isWsl: () => true,
+      openWindowsFromWsl: vi.fn().mockRejectedValue(new Error("rundll32.exe exited with code 1")),
+      openLinux: vi.fn().mockRejectedValue(new Error("xdg-open exited with code 2")),
+    });
+    await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({
+      ok: false,
+      code: "open_failed",
+      message: "xdg-open exited with code 2",
+    });
+  });
+
+  it("reports inaccessible — not not_found — when the folder exists but cannot be read (TODO-08)", async () => {
+    const { deps, spies } = makeDeps();
+    spies.stat.mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+    await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({
+      ok: false,
+      code: "inaccessible",
+      message: "Project folder could not be accessed on disk.",
+    });
+    expect(spies.openLinux).not.toHaveBeenCalled();
+  });
+
+  it("still reports not_found for ENOENT and ENOTDIR (TODO-08)", async () => {
+    for (const code of ["ENOENT", "ENOTDIR"]) {
+      const { deps, spies } = makeDeps();
+      spies.stat.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      const result = await openDirectoryInExplorer(DIR, deps);
+      expect(result).toEqual({
+        ok: false,
+        code: "not_found",
+        message: "Project folder not found on disk.",
+      });
+    }
   });
 
   it("reports open_failed when the platform opener throws", async () => {

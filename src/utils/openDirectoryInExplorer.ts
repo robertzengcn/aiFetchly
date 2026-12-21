@@ -3,9 +3,9 @@ import { platform } from "os";
 import { openMacFile } from "@/utils/macOpenWith";
 import { isWsl, wslPathToWindows } from "@/utils/wslPath";
 import {
-  launchDetachedProcess,
-  openWindowsFile,
-  openWindowsFileFromWsl,
+  launchDetachedProcessChecked,
+  openWindowsFileChecked,
+  openWindowsFileFromWslChecked,
 } from "@/utils/windowsOpenWith";
 
 /**
@@ -18,16 +18,25 @@ import {
  *
  * Every dependency is injectable so unit tests cover all platforms without
  * spawning real OS processes.
+ *
+ * TODO-08: results are REAL, not "the helper spawned". A helper that exits
+ * nonzero (xdg-open with no file manager, a protocol handler rejecting the
+ * path) is `open_failed`; an unreadable folder is `inaccessible` rather than
+ * "missing"; under WSL a Windows host opener that fails falls back to the
+ * Linux opener instead of giving up.
  */
 
 export interface OpenDirectoryDeps {
   readonly stat?: (targetPath: string) => Promise<{ isDirectory(): boolean }>;
   readonly getPlatform?: () => NodeJS.Platform;
   readonly isWsl?: () => boolean;
-  readonly wslPathToWindows?: (linuxPath: string) => string | null;
+  readonly wslPathToWindows?: (linuxPath: string) => Promise<string | null>;
+  /** Resolves with "" when opened (or handed off); any other string is the failure. */
   readonly openWindows?: (winPath: string) => Promise<string>;
+  /** Rejects when the Windows host opener fails. */
   readonly openWindowsFromWsl?: (winPath: string) => Promise<void>;
   readonly openMac?: (dirPath: string) => Promise<string>;
+  /** Rejects when the Linux helper fails (spawn error or nonzero exit). */
   readonly openLinux?: (dirPath: string) => Promise<void>;
 }
 
@@ -35,6 +44,7 @@ export type OpenDirectoryFailureCode =
   | "invalid_path"
   | "not_found"
   | "not_directory"
+  | "inaccessible"
   | "open_failed";
 
 export type OpenDirectoryResult =
@@ -50,7 +60,7 @@ type StatFn = (targetPath: string) => Promise<{ isDirectory(): boolean }>;
 interface PlatformOpeners {
   readonly getPlatform: () => NodeJS.Platform;
   readonly isWsl: () => boolean;
-  readonly wslPathToWindows: (linuxPath: string) => string | null;
+  readonly wslPathToWindows: (linuxPath: string) => Promise<string | null>;
   readonly openWindows: (winPath: string) => Promise<string>;
   readonly openWindowsFromWsl: (winPath: string) => Promise<void>;
   readonly openMac: (dirPath: string) => Promise<string>;
@@ -64,6 +74,16 @@ function isAbsolutePath(targetPath: string): boolean {
     /^[A-Za-z]:[\\/]/.test(targetPath) ||
     targetPath.startsWith("\\\\")
   );
+}
+
+/**
+ * A stat failure is "missing" only when the OS says so (ENOENT / ENOTDIR);
+ * a permission or I/O failure means the folder EXISTS but cannot be used —
+ * a different user-facing message (TODO-08).
+ */
+function isMissingPathError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 /** Validation + stat (FR-04.2/04.3) — null means "proceed to open". */
@@ -87,12 +107,18 @@ async function validateDirectory(
   let stats: { isDirectory(): boolean };
   try {
     stats = await stat(dirPath);
-  } catch {
-    return {
-      ok: false,
-      code: "not_found",
-      message: "Project folder not found on disk.",
-    };
+  } catch (err) {
+    return isMissingPathError(err)
+      ? {
+          ok: false,
+          code: "not_found",
+          message: "Project folder not found on disk.",
+        }
+      : {
+          ok: false,
+          code: "inaccessible",
+          message: "Project folder could not be accessed on disk.",
+        };
   }
   if (!stats.isDirectory()) {
     return {
@@ -104,13 +130,40 @@ async function validateDirectory(
   return null;
 }
 
+/**
+ * Hand the translated path to the Windows host. Returns null when there was
+ * no translation (fall through to Linux), true when the host accepted it, and
+ * false when the host opener REJECTED it — the caller then falls back to the
+ * Linux opener (TODO-08) instead of reporting a failure outright.
+ */
+async function tryWindowsHostFromWsl(
+  dirPath: string,
+  deps: PlatformOpeners
+): Promise<boolean | null> {
+  let winPath: string | null;
+  try {
+    winPath = await deps.wslPathToWindows(dirPath);
+  } catch {
+    // A translation that failed outright is "no translation" — fall through.
+    return null;
+  }
+  if (!winPath) return null;
+  try {
+    await deps.openWindowsFromWsl(winPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function openByPlatform(
   dirPath: string,
   deps: PlatformOpeners
 ): Promise<{ readonly errorMessage: string | null }> {
   const targetPlatform = deps.getPlatform();
   if (targetPlatform === "win32") {
-    // shell.openPath opens Windows File Explorer directly at the folder.
+    // shell.openPath opens Windows File Explorer directly at the folder; a
+    // failed association falls back to the protocol handler with a real result.
     return { errorMessage: await deps.openWindows(dirPath) };
   }
   if (targetPlatform === "darwin") {
@@ -118,15 +171,15 @@ async function openByPlatform(
   }
   if (deps.isWsl()) {
     // Electron is a Linux process under WSL: hand the translated path to the
-    // Windows host; fall through to xdg-open when translation fails.
-    const winPath = deps.wslPathToWindows(dirPath);
-    if (winPath) {
-      await deps.openWindowsFromWsl(winPath);
+    // Windows host. No translation OR a host opener that rejects it falls
+    // through to the Linux opener, which reports its own real result.
+    const handedOff = await tryWindowsHostFromWsl(dirPath, deps);
+    if (handedOff === true) {
       return { errorMessage: null };
     }
   }
   // Native Linux: shell.openPath blocks the Electron main process on
-  // system("xdg-open ..."), so spawn detached instead.
+  // system("xdg-open ..."), so spawn detached instead — but watch the exit.
   await deps.openLinux(dirPath);
   return { errorMessage: null };
 }
@@ -136,13 +189,13 @@ function resolveOpeners(deps: OpenDirectoryDeps): PlatformOpeners {
     getPlatform: deps.getPlatform ?? platform,
     isWsl: deps.isWsl ?? isWsl,
     wslPathToWindows: deps.wslPathToWindows ?? wslPathToWindows,
-    openWindows: deps.openWindows ?? openWindowsFile,
-    openWindowsFromWsl: deps.openWindowsFromWsl ?? openWindowsFileFromWsl,
+    openWindows: deps.openWindows ?? openWindowsFileChecked,
+    openWindowsFromWsl: deps.openWindowsFromWsl ?? openWindowsFileFromWslChecked,
     openMac: deps.openMac ?? openMacFile,
     openLinux:
       deps.openLinux ??
       ((linuxPath: string): Promise<void> =>
-        launchDetachedProcess("xdg-open", [linuxPath])),
+        launchDetachedProcessChecked("xdg-open", [linuxPath])),
   };
 }
 

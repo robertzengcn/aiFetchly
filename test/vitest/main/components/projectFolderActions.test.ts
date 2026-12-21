@@ -326,8 +326,10 @@ describe("useProjectFolderActions — show in file explorer (FR-04.5)", () => {
   it.each([
     ["project_folder_not_found", "workspaceChat.sidebar.openFolderNotFound"],
     ["project_folder_unavailable", "workspaceChat.sidebar.openFolderNotFound"],
-    ["project_folder_not_directory", "workspaceChat.sidebar.openFolderNotFound"],
-    ["project_folder_invalid_path", "workspaceChat.sidebar.openFolderNotFound"],
+    // TODO-08: a replaced folder is not "missing", an unreadable one is neither.
+    ["project_folder_not_directory", "workspaceChat.sidebar.openFolderNotDirectory"],
+    ["project_folder_inaccessible", "workspaceChat.sidebar.openFolderInaccessible"],
+    ["project_folder_invalid_path", "workspaceChat.sidebar.openFolderFailed"],
     ["project_folder_open_failed", "workspaceChat.sidebar.openFolderFailed"],
     [
       "Error invoking remote method 'ai-chat-workspace:open-project-folder': Error: x",

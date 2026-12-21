@@ -4119,6 +4119,9 @@ export default {
       pinProject: "Épingler le projet",
       unpinProject: "Désépingler le projet",
       deleteProject: "Supprimer le projet",
+      openFolderNotDirectory: "Ce chemin de projet n'est pas un dossier.",
+      openFolderInaccessible:
+        "Ce dossier de projet n'a pas pu être accédé. Vérifiez ses autorisations.",
       openFolderNotFound:
         "Le dossier du projet est introuvable sur le disque.",
       openFolderFailed:

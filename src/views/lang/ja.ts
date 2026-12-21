@@ -4048,6 +4048,9 @@ export default {
       pinProject: "プロジェクトをピン留め",
       unpinProject: "ピン留めを解除",
       deleteProject: "プロジェクトを削除",
+      openFolderNotDirectory: "このプロジェクトパスはフォルダではありません。",
+      openFolderInaccessible:
+        "このプロジェクトフォルダにアクセスできませんでした。アクセス権限を確認してください。",
       openFolderNotFound:
         "プロジェクトフォルダがディスク上で見つかりませんでした。",
       openFolderFailed:

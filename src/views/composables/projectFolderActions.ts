@@ -104,12 +104,49 @@ export interface ProjectFolderActions {
 const FOLDER_MISSING_CODES: readonly string[] = [
   "project_folder_unavailable",
   "project_folder_not_found",
-  "project_folder_not_directory",
-  "project_folder_invalid_path",
 ];
 
 function isMissingFolderError(message: string): boolean {
   return FOLDER_MISSING_CODES.some((code) => message.startsWith(code));
+}
+
+/**
+ * Codes that mean a project chat cannot be started IN this folder: no usable
+ * folder on disk (missing, replaced by a file, unresolvable).
+ */
+const NEW_CHAT_UNAVAILABLE_CODES: readonly string[] = [
+  ...FOLDER_MISSING_CODES,
+  "project_folder_not_directory",
+  "project_folder_invalid_path",
+];
+
+function isNewChatUnavailableError(message: string): boolean {
+  return NEW_CHAT_UNAVAILABLE_CODES.some((code) => message.startsWith(code));
+}
+
+/** i18n key for a failed "Show in File Explorer", by the main-process code. */
+export type OpenFolderFailureNotice =
+  | "workspaceChat.sidebar.openFolderNotFound"
+  | "workspaceChat.sidebar.openFolderNotDirectory"
+  | "workspaceChat.sidebar.openFolderInaccessible"
+  | "workspaceChat.sidebar.openFolderFailed";
+
+/**
+ * TODO-08: each open failure the main process can prove gets its own
+ * localized notice — a replaced folder is not "missing", and an unreadable
+ * one is neither.
+ */
+export function openFolderFailureNotice(message: string): OpenFolderFailureNotice {
+  if (message.startsWith("project_folder_not_directory")) {
+    return "workspaceChat.sidebar.openFolderNotDirectory";
+  }
+  if (message.startsWith("project_folder_inaccessible")) {
+    return "workspaceChat.sidebar.openFolderInaccessible";
+  }
+  if (isMissingFolderError(message)) {
+    return "workspaceChat.sidebar.openFolderNotFound";
+  }
+  return "workspaceChat.sidebar.openFolderFailed";
 }
 
 /** The clicked folder now resolves to a different canonical project. */
@@ -122,7 +159,7 @@ export type NewChatFailureNotice =
   | "workspaceChat.sidebar.newChatInProjectFailed";
 
 export function newChatFailureNotice(message: string): NewChatFailureNotice {
-  if (isMissingFolderError(message)) {
+  if (isNewChatUnavailableError(message)) {
     return "workspaceChat.sidebar.newChatInProjectUnavailable";
   }
   if (message.startsWith(FOLDER_CHANGED_CODE)) {
@@ -224,14 +261,7 @@ export function useProjectFolderActions(
     try {
       await openProjectFolder(workspaceKey);
     } catch (err) {
-      const missing = isMissingFolderError(errorMessage(err));
-      host.showNotice(
-        host.t(
-          missing
-            ? "workspaceChat.sidebar.openFolderNotFound"
-            : "workspaceChat.sidebar.openFolderFailed"
-        )
-      );
+      host.showNotice(host.t(openFolderFailureNotice(errorMessage(err))));
     }
   }
 

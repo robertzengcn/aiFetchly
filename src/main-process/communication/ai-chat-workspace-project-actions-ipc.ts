@@ -64,7 +64,9 @@ async function handleOpenProjectFolder(
   }
   const result = await openDirectoryInExplorer(resolvedPath);
   if (!result.ok) {
-    countProjectAction("project_open_folder", result.code);
+    // Design §9: bounded outcomes only — every terminal open failure
+    // (missing, not a folder, inaccessible, invalid, helper exit) is `failed`.
+    countProjectAction("project_open_folder", "failed");
     return denied(`project_folder_${result.code}`);
   }
   countProjectAction("project_open_folder", "opened");
@@ -319,6 +321,8 @@ export function registerAiChatWorkspaceProjectActionsIpcHandlers(): void {
       try {
         return await handleOpenProjectFolder(data);
       } catch (err) {
+        // Exception paths are terminal failures too (TODO-08).
+        countProjectAction("project_open_folder", "failed");
         return denied(userSafeError(err));
       }
     }
@@ -329,6 +333,7 @@ export function registerAiChatWorkspaceProjectActionsIpcHandlers(): void {
       try {
         return await handleDeleteProject(data);
       } catch (err) {
+        countProjectAction("project_delete", "failed");
         return denied(userSafeError(err));
       }
     }

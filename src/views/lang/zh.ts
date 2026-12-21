@@ -3911,6 +3911,8 @@ export default {
       unpinProject: "取消固定项目",
       deleteProject: "删除项目",
       openFolderNotFound: "在磁盘上找不到项目文件夹。",
+      openFolderNotDirectory: "此项目路径不是文件夹。",
+      openFolderInaccessible: "无法访问此项目文件夹。请检查其权限。",
       openFolderFailed: "无法在文件资源管理器中打开项目文件夹。",
       newChatInProjectFailed: "无法在此项目中新建聊天。",
       deleteProjectCleanupWarnings: "已删除聊天的 {count} 个缓存项无法清理。您的文件不受影响。",

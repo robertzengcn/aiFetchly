@@ -4135,6 +4135,9 @@ export default {
       pinProject: "Projekt anheften",
       unpinProject: "Projekt lösen",
       deleteProject: "Projekt löschen",
+      openFolderNotDirectory: "Dieser Projektpfad ist kein Ordner.",
+      openFolderInaccessible:
+        "Auf diesen Projektordner konnte nicht zugegriffen werden. Prüfen Sie seine Berechtigungen.",
       openFolderNotFound:
         "Der Projektordner wurde auf dem Datenträger nicht gefunden.",
       openFolderFailed:

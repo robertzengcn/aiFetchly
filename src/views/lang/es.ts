@@ -4139,6 +4139,9 @@ export default {
       unpinProject: "Desfijar proyecto",
       deleteProject: "Eliminar proyecto",
       openFolderNotFound: "No se encontró la carpeta del proyecto en el disco.",
+      openFolderNotDirectory: "Esta ruta de proyecto no es una carpeta.",
+      openFolderInaccessible:
+        "No se pudo acceder a esta carpeta del proyecto. Comprueba sus permisos.",
       openFolderFailed:
         "No se pudo abrir la carpeta del proyecto en el explorador de archivos.",
       newChatInProjectFailed: "No se pudo iniciar un chat nuevo en este proyecto.",

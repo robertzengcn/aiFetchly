@@ -21,6 +21,9 @@ const SIDEBAR_KEYS = [
   "unpinProject",
   "deleteProject",
   "openFolderNotFound",
+  // TODO-08: a replaced folder and an unreadable one are not "missing".
+  "openFolderNotDirectory",
+  "openFolderInaccessible",
   "openFolderFailed",
   "newChatInProjectFailed",
   // TODO-02: strict project binding denial for a folder that moved.

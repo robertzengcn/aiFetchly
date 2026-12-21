@@ -4126,6 +4126,9 @@ export default {
       unpinProject: "Unpin Project",
       deleteProject: "Delete project",
       openFolderNotFound: "Project folder could not be found on disk.",
+      openFolderNotDirectory: "This project path is not a folder.",
+      openFolderInaccessible:
+        "This project folder could not be accessed. Check its permissions.",
       openFolderFailed: "Could not open project folder in File Explorer.",
       newChatInProjectFailed: "Could not start a new chat in this project.",
       deleteProjectCleanupWarnings:
