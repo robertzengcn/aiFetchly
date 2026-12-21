@@ -371,7 +371,7 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
     await wrapper.get('[data-testid="delete-project-confirm"]').trigger("click");
     await flushPromises();
 
-    expect(apiMocks.deleteProject).toHaveBeenCalledWith("ws_a");
+    expect(apiMocks.deleteProject).toHaveBeenCalledWith("ws_a", ["v2-a1"]);
     const alert = wrapper.get('[data-testid="delete-project-error"]');
     expect(alert.text()).toContain("currently running");
     expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(true);

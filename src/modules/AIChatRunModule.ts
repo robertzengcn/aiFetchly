@@ -45,6 +45,19 @@ export class AIChatRunModule extends BaseModule {
     return this.getModel().listByConversation(conversationId, limit);
   }
 
+  /**
+   * Every NON-TERMINAL run envelope for the given conversations (status
+   * predicate in SQL). The authoritative "is anything still writing" input
+   * for delete protection — a bounded newest-N window can miss an active
+   * envelope that sits behind terminal history (sidebar actions TODO-05).
+   */
+  async listActiveByConversationIds(
+    conversationIds: string[]
+  ): Promise<AIChatRunEntity[]> {
+    await this.ensureConnection();
+    return this.getModel().listActiveByConversationIds(conversationIds);
+  }
+
   /** Transition rules per the §9.1 state machine. Throws on violations. */
   async transition(
     runId: string,

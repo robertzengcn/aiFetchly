@@ -4065,6 +4065,8 @@ export default {
       clearFailed: "Dieser Chat konnte nicht geleert werden. Versuche es erneut.",
     },
     errors: {
+      conversationDeleting:
+        "Diese Unterhaltung wird gerade gelöscht. Wähle eine andere Unterhaltung.",
       queueLimit:
         "Die Nachrichtenwarteschlange ist voll. Warte auf die aktuelle Antwort oder stoppe sie vor dem Senden.",
       contentTooLong: "Die Nachricht ist zu lang. Kürze sie und versuche es erneut.",
@@ -4188,6 +4190,12 @@ export default {
         "Ein Chat in diesem Projekt läuft gerade. Stoppen Sie ihn, bevor Sie das Projekt löschen.",
       errorFailed:
         "Dieses Projekt konnte nicht gelöscht werden. Bitte erneut versuchen.",
+      errorQueued:
+        "Eine Unterhaltung in diesem Projekt hat einen wartenden Auftrag. Warten Sie, bis er fertig ist, oder brechen Sie ihn ab, bevor Sie das Projekt löschen.",
+      errorUnverifiable:
+        "Es konnte nicht geprüft werden, ob in diesem Projekt gerade eine Unterhaltung läuft. Bitte versuchen Sie es gleich erneut.",
+      errorChanged:
+        "Die Chats dieses Projekts haben sich seit dem Öffnen dieses Dialogs geändert. Es enthält jetzt {count} Chat(s). Prüfen Sie sie und bestätigen Sie erneut.",
     },
     renameDialog: {
       title: "Chat umbenennen",

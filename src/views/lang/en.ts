@@ -4054,6 +4054,8 @@ export default {
       clearFailed: "Could not clear this chat. Try again.",
     },
     errors: {
+      conversationDeleting:
+        "This conversation is being deleted. Choose another conversation.",
       queueLimit:
         "The message queue is full. Wait for the current reply or stop it before sending again.",
       contentTooLong: "The message is too long. Shorten it and try again.",
@@ -4174,6 +4176,12 @@ export default {
       errorBusy:
         "A conversation in this project is currently running. Stop it before deleting the project.",
       errorFailed: "Could not delete this project. Please try again.",
+      errorQueued:
+        "A conversation in this project has a queued turn. Wait for it to finish or cancel it before deleting the project.",
+      errorUnverifiable:
+        "Could not verify that no chat in this project is running. Try again in a moment.",
+      errorChanged:
+        "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
     },
     renameDialog: {
       title: "Rename chat",

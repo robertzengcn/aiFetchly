@@ -3851,6 +3851,7 @@ export default {
       clearFailed: "无法清空此对话。请重试。",
     },
     errors: {
+      conversationDeleting: "此对话正在被删除。请选择其他对话。",
       queueLimit: "消息队列已满。请等待当前回复完成或先将其停止后再发送。",
       contentTooLong: "消息过长。请缩短后再试。",
       emptyMessage: "消息为空。请先输入内容再发送。",
@@ -3957,6 +3958,9 @@ export default {
       confirm: "删除项目",
       errorBusy: "此项目中有一个聊天正在运行。请先停止该聊天，再删除项目。",
       errorFailed: "无法删除此项目。请重试。",
+      errorQueued: "此项目中有一个对话正在排队等待执行。请等待其完成或先取消，再删除项目。",
+      errorUnverifiable: "无法确认此项目中是否有对话正在运行。请稍后重试。",
+      errorChanged: "自您打开此对话框以来，此项目中的聊天已发生变化，现在有 {count} 个聊天。请查看后再次确认。",
     },
     renameDialog: {
       title: "重命名聊天",

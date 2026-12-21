@@ -20,6 +20,12 @@ const i18n = createI18n({
           errorBusy:
             "A conversation in this project is currently running. Stop it before deleting the project.",
           errorFailed: "Could not delete this project. Please try again.",
+          errorQueued:
+            "A conversation in this project has a queued turn. Wait for it to finish or cancel it before deleting the project.",
+          errorUnverifiable:
+            "Could not verify that no chat in this project is running. Try again in a moment.",
+          errorChanged:
+            "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
         },
       },
     },
@@ -120,6 +126,25 @@ describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
     expect(alert.attributes("role")).toBe("alert");
     expect(alert.text()).toContain("currently running");
     expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(true);
+  });
+
+  it.each([
+    ["queued", "has a queued turn"],
+    ["unverifiable", "Could not verify that no chat in this project is running"],
+  ])("shows actionable copy for the %s denial (TODO-05)", (error, text) => {
+    const wrapper = mountDialog({ error });
+    const alert = wrapper.get('[data-testid="delete-project-error"]');
+    expect(alert.text()).toContain(text);
+    expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(true);
+  });
+
+  it("tells the user the membership changed, with the refreshed count, and keeps asking (TODO-05)", () => {
+    const wrapper = mountDialog({ error: "changed", conversationCount: 5 });
+    const alert = wrapper.get('[data-testid="delete-project-error"]');
+    expect(alert.text()).toContain("This project's chats changed since you opened this dialog.");
+    expect(alert.text()).toContain("5");
+    expect(wrapper.get('[data-testid="delete-project-description"]').text()).toContain("5");
+    expect(wrapper.find('[data-testid="delete-project-confirm"]').exists()).toBe(true);
   });
 
   it("shows the generic failure message for other errors", () => {

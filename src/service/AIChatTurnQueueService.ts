@@ -21,6 +21,7 @@ import {
   type AIChatPendingModuleErrorCode,
 } from "@/modules/AIChatPendingMessageModule";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
+import { isConversationFenced } from "@/service/ConversationDeletionFence";
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { userSafeError, pendingErrorCode } from "@/service/AIChatErrorMapper";
 import { log } from "@/modules/Logger";
@@ -256,7 +257,8 @@ export type AIChatQueueErrorCode =
   | "INVALID_REQUEST"
   | "STEERING_DISABLED"
   | "TURN_NOT_STEERABLE"
-  | "STEERING_COMMIT_RACE";
+  | "STEERING_COMMIT_RACE"
+  | "CONVERSATION_DELETE_IN_PROGRESS";
 
 export class AIChatTurnQueueError extends Error {
   readonly code: AIChatQueueErrorCode;
@@ -597,6 +599,16 @@ export class AIChatTurnQueueService {
       throw new AIChatTurnQueueError(
         "AI_FEATURE_DISABLED",
         "AI features are not enabled on this plan."
+      );
+    }
+    // Sidebar project actions TODO-05: a conversation whose records are being
+    // deleted admits no new turn — the queue is the single dispatch authority,
+    // so refusing here keeps a member that passed the delete preflight idle
+    // until its records are gone.
+    if (isConversationFenced(input.request.conversationId ?? "")) {
+      throw new AIChatTurnQueueError(
+        "CONVERSATION_DELETE_IN_PROGRESS",
+        "This conversation is being deleted. Choose another conversation."
       );
     }
 

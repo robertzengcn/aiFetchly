@@ -390,12 +390,23 @@ export async function openProjectFolder(
  * never touches files on disk. Rejects with `project_delete_busy: <reason>`
  * when any conversation still has an active or queued run.
  */
+/**
+ * Delete every chat of a project (AiFetchly records only — never disk files).
+ * `expectedConversationIds` is the membership the user confirmed (TODO-05):
+ * main re-resolves it at confirmation and refuses with
+ * `project_delete_membership_changed` when it differs, so the confirmed set
+ * and the destroyed set can never disagree.
+ */
 export async function deleteProject(
-  workspaceKey: string
+  workspaceKey: string,
+  expectedConversationIds?: readonly string[]
 ): Promise<DeleteProjectResponse> {
   return windowInvoke(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
     workspaceKey,
     confirm: true,
+    ...(expectedConversationIds
+      ? { expectedConversationIds: [...expectedConversationIds] }
+      : {}),
   });
 }
 

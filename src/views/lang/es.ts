@@ -4069,6 +4069,8 @@ export default {
       clearFailed: "No se pudo vaciar este chat. Inténtalo de nuevo.",
     },
     errors: {
+      conversationDeleting:
+        "Esta conversación se está eliminando. Elige otra conversación.",
       queueLimit:
         "La cola de mensajes está llena. Espera la respuesta actual o detenla antes de enviar.",
       contentTooLong: "El mensaje es demasiado largo. Acórtalo e inténtalo de nuevo.",
@@ -4188,6 +4190,12 @@ export default {
       errorBusy:
         "Una conversación de este proyecto se está ejecutando. Deténla antes de eliminar el proyecto.",
       errorFailed: "No se pudo eliminar este proyecto. Inténtalo de nuevo.",
+      errorQueued:
+        "Una conversación de este proyecto tiene un turno en cola. Espera a que termine o cancélalo antes de eliminar el proyecto.",
+      errorUnverifiable:
+        "No se pudo comprobar que ninguna conversación de este proyecto esté en ejecución. Inténtalo de nuevo en un momento.",
+      errorChanged:
+        "Los chats de este proyecto cambiaron desde que abriste este diálogo. Ahora tiene {count} chat(s). Revísalos y confirma de nuevo.",
     },
     renameDialog: {
       title: "Cambiar nombre del chat",

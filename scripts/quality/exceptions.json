@@ -2310,17 +2310,17 @@
       "path": "src/main-process/communication/ai-chat-workspace-ipc.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 2,
-      "reason": "Onboarded at the 2026-10-26 dev merge: 2 pre-existing finding(s) on the merged tree (dev-side changes); counts and per-function identities pinned — may only shrink.",
+      "reason": "Onboarded at the 2026-10-26 dev merge: 2 pre-existing finding(s) on the merged tree (dev-side changes); counts and per-function identities pinned — may only shrink.; re-pinned for the project deletion hardening (TODO-05): handlers unchanged, moved 324 -> 362 and 549 -> 587 by the verifiable busy-state helper above them",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "functions": [
         {
-          "line": 324,
+          "line": 362,
           "column": 73,
           "maxComplexity": 18
         },
         {
-          "line": 549,
+          "line": 587,
           "column": 73,
           "maxComplexity": 17
         }
@@ -6048,7 +6048,7 @@
       "path": "src/service/AIChatErrorMapper.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 2,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 33, total 33) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned for the project deletion hardening (TODO-05): userSafeError unchanged, moved 360 -> 361 by the new bounded code",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 36,
@@ -6060,7 +6060,7 @@
           "maxComplexity": 17
         },
         {
-          "line": 360,
+          "line": 361,
           "column": 17,
           "maxComplexity": 36
         }
@@ -6550,17 +6550,17 @@
       "maxTotalComplexity": 79,
       "functions": [
         {
-          "line": 854,
+          "line": 866,
           "column": 9,
           "maxComplexity": 16
         },
         {
-          "line": 997,
+          "line": 1009,
           "column": 17,
           "maxComplexity": 63
         }
       ],
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline)",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the project deletion hardening (TODO-05): methods unchanged, moved 854 -> 866 and 997 -> 1009 by the deletion-fence admission check in submit",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },

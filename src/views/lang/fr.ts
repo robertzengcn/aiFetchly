@@ -4051,6 +4051,8 @@ export default {
       clearFailed: "Impossible de vider cette conversation. Réessayez.",
     },
     errors: {
+      conversationDeleting:
+        "Cette discussion est en cours de suppression. Choisissez une autre discussion.",
       queueLimit:
         "La file de messages est pleine. Attendez la réponse en cours ou arrêtez-la avant d'envoyer.",
       contentTooLong: "Le message est trop long. Raccourcissez-le et réessayez.",
@@ -4172,6 +4174,12 @@ export default {
         "Une discussion de ce projet est en cours. Arrêtez-la avant de supprimer le projet.",
       errorFailed:
         "Impossible de supprimer ce projet. Veuillez réessayer.",
+      errorQueued:
+        "Une discussion de ce projet a un tour en file d'attente. Attendez qu'il se termine ou annulez-le avant de supprimer le projet.",
+      errorUnverifiable:
+        "Impossible de vérifier qu'aucune discussion de ce projet n'est en cours. Réessayez dans un instant.",
+      errorChanged:
+        "Les discussions de ce projet ont changé depuis l'ouverture de cette boîte de dialogue. Il en compte maintenant {count}. Vérifiez puis confirmez à nouveau.",
     },
     renameDialog: {
       title: "Renommer la conversation",

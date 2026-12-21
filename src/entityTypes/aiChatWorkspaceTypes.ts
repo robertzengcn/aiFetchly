@@ -314,4 +314,21 @@ export interface DeleteProjectResponse {
   readonly workspaceKey: string;
   readonly deletedConversationIds: readonly string[];
   readonly deletedCount: number;
+  /** TODO-05: members that left the project while the deletion ran — never deleted. */
+  readonly movedConversationIds: readonly string[];
+  /** TODO-05: conversations that joined the project while the deletion ran — never deleted. */
+  readonly joinedConversationIds: readonly string[];
+}
+
+/**
+ * TODO-06: progress of a project deletion that stopped part-way (a member
+ * became busy/unverifiable, or a delete threw). Carried on a `status:false`
+ * envelope so the renderer can reconcile exactly what WAS removed.
+ */
+export interface DeleteProjectFailureProgress {
+  readonly workspaceKey: string;
+  readonly deletedConversationIds: readonly string[];
+  readonly movedConversationIds: readonly string[];
+  /** Member at which the loop stopped, when it stopped on one. */
+  readonly failedConversationId: string | null;
 }

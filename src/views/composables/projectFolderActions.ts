@@ -26,6 +26,33 @@ export interface DeleteProjectTarget {
   readonly workspaceKey: string;
   readonly displayName: string;
   readonly conversationCount: number;
+  /**
+   * TODO-05: the membership the user saw. Sent with the confirmation so main
+   * can refuse when it differs from what is about to be destroyed; refreshed
+   * in place when the dialog asks for renewed confirmation.
+   */
+  readonly conversationIds: readonly string[];
+}
+
+/** Stable main-process denial prefixes for project deletion (TODO-05). */
+const DELETE_BUSY_PREFIX = "project_delete_busy";
+const DELETE_UNVERIFIABLE_PREFIX = "project_delete_unverifiable";
+const DELETE_CHANGED_PREFIX = "project_delete_membership_changed";
+
+/** Renderer-side code for a failed project deletion, by main-process message. */
+export function deleteProjectErrorCode(message: string): DeleteProjectErrorCode {
+  if (message.startsWith(DELETE_BUSY_PREFIX)) {
+    return message.startsWith(`${DELETE_BUSY_PREFIX}: queued`) ? "queued" : "busy";
+  }
+  if (message.startsWith(DELETE_UNVERIFIABLE_PREFIX)) return "unverifiable";
+  if (message.startsWith(DELETE_CHANGED_PREFIX)) return "changed";
+  return "failed";
+}
+
+/** Member count main reported with a `project_delete_membership_changed` denial. */
+export function changedMembershipCount(message: string): number | null {
+  const match = /^project_delete_membership_changed: (\d+)$/.exec(message);
+  return match ? Number(match[1]) : null;
 }
 
 export interface ProjectFolderActions {
@@ -178,22 +205,49 @@ export function useProjectFolderActions(
     }
   }
 
-  function onRequestDeleteProject(
-    workspaceKey: string,
-    activatorEl?: HTMLElement | null
-  ): void {
+  function requestDeleteTarget(
+    workspaceKey: string
+  ): DeleteProjectTarget | null {
     const group = findGroup(workspaceKey);
-    if (!group) return;
-    deleteActivatorEl = activatorEl ?? null;
-    deleteTarget.value = {
+    if (!group) return null;
+    return {
       workspaceKey,
       displayName: workspaceGroupDisplayName(
         group,
         host.t("workspaceChat.sidebar.workspace")
       ),
       conversationCount: group.conversations.length,
+      conversationIds: group.conversations.map((c) => c.conversationId),
     };
+  }
+
+  function onRequestDeleteProject(
+    workspaceKey: string,
+    activatorEl?: HTMLElement | null
+  ): void {
+    const target = requestDeleteTarget(workspaceKey);
+    if (!target) return;
+    deleteActivatorEl = activatorEl ?? null;
+    deleteTarget.value = target;
     deleteProjectError.value = null;
+  }
+
+  /**
+   * TODO-05: the membership changed since the user confirmed. Re-read the
+   * authoritative projection, show the refreshed set and ask again — or close
+   * when the project itself is gone.
+   */
+  async function reconcileChangedMembership(
+    workspaceKey: string
+  ): Promise<void> {
+    await chatWorkspace.bootstrap();
+    const refreshed = requestDeleteTarget(workspaceKey);
+    if (!refreshed) {
+      closeDeleteDialog();
+      return;
+    }
+    deleteTarget.value = refreshed;
+    deleteProjectError.value = "changed";
   }
 
   async function onConfirmDeleteProject(): Promise<void> {
@@ -202,7 +256,10 @@ export function useProjectFolderActions(
     deleteProjectLoading.value = true;
     deleteProjectError.value = null;
     try {
-      const result = await deleteProject(target.workspaceKey);
+      const result = await deleteProject(
+        target.workspaceKey,
+        target.conversationIds
+      );
       chatWorkspace.removeWorkspacePrefs(target.workspaceKey);
       // FR-06.5: no stale transcript stays open when the active chat was deleted.
       const selectedId = chatWorkspace.selectedConversationId;
@@ -213,11 +270,13 @@ export function useProjectFolderActions(
       closeDeleteDialog();
     } catch (err) {
       // FR-06.6: the dialog stays open so the user can stop the run and retry.
-      deleteProjectError.value = errorMessage(err).startsWith(
-        "project_delete_busy"
-      )
-        ? "busy"
-        : "failed";
+      const message = errorMessage(err);
+      const code = deleteProjectErrorCode(message);
+      if (code === "changed") {
+        await reconcileChangedMembership(target.workspaceKey);
+      } else {
+        deleteProjectError.value = code;
+      }
     } finally {
       deleteProjectLoading.value = false;
     }

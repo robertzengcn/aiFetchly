@@ -132,6 +132,28 @@ const errorText = computed<string | null>(() => {
       "A conversation in this project is currently running. Stop it before deleting the project."
     );
   }
+  // TODO-05: a queued turn, an unverifiable busy check and a changed
+  // membership each get actionable copy instead of the generic failure.
+  if (props.error === "queued") {
+    return (
+      t("workspaceChat.deleteProjectDialog.errorQueued") ||
+      "A conversation in this project has a queued turn. Wait for it to finish or cancel it before deleting the project."
+    );
+  }
+  if (props.error === "unverifiable") {
+    return (
+      t("workspaceChat.deleteProjectDialog.errorUnverifiable") ||
+      "Could not verify that no chat in this project is running. Try again in a moment."
+    );
+  }
+  if (props.error === "changed") {
+    return (
+      t("workspaceChat.deleteProjectDialog.errorChanged", {
+        count: props.conversationCount,
+      }) ||
+      "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again."
+    ).replace("{count}", String(props.conversationCount));
+  }
   if (props.error === "failed") {
     return (
       t("workspaceChat.deleteProjectDialog.errorFailed") ||

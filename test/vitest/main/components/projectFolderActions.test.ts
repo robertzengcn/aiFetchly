@@ -350,6 +350,8 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
       workspaceKey: "ws_a",
       displayName: "aiFetchly",
       conversationCount: 2,
+      // TODO-05: the confirmed membership snapshot travels with the request.
+      conversationIds: ["v2-a1", "v2-a2"],
     });
     expect(actions.deleteProjectError.value).toBeNull();
   });
@@ -376,7 +378,7 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
 
     await actions.onConfirmDeleteProject();
 
-    expect(deleteProjectMock).toHaveBeenCalledWith("ws_a");
+    expect(deleteProjectMock).toHaveBeenCalledWith("ws_a", ["v2-a1"]);
     expect(store.pinnedWorkspaceKeys).toEqual([]);
     expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
     expect(loadSelectionMock).toHaveBeenCalledWith(null);
@@ -415,6 +417,105 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
     expect(store.pinnedWorkspaceKeys).toEqual(["ws_a"]);
     expect(bootstrapWorkspaceMock).not.toHaveBeenCalled();
     expect(actions.deleteProjectLoading.value).toBe(false);
+  });
+
+  /**
+   * TODO-05: main re-resolves membership at confirmation and refuses when it
+   * differs from what the user saw, so the dialog must send that snapshot.
+   */
+  it("captures the membership at open and confirms with exactly that snapshot (TODO-05)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1", "v2-a2"])];
+    actions.onRequestDeleteProject("ws_a", null);
+    expect(actions.deleteTarget.value?.conversationIds).toEqual(["v2-a1", "v2-a2"]);
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: ["v2-a1", "v2-a2"],
+      deletedCount: 2,
+      movedConversationIds: [],
+      joinedConversationIds: [],
+    });
+
+    await actions.onConfirmDeleteProject();
+
+    expect(deleteProjectMock).toHaveBeenCalledWith("ws_a", ["v2-a1", "v2-a2"]);
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+
+  it.each([
+    ["project_delete_busy: active (durable run active)", "busy"],
+    ["project_delete_busy: active (live run)", "busy"],
+    ["project_delete_busy: queued (queued execution)", "queued"],
+    [
+      "project_delete_unverifiable: queue list unavailable: database is locked",
+      "unverifiable",
+    ],
+    ["project_delete_failed: disk I/O error", "failed"],
+    ["Error invoking remote method 'x': Error: boom", "failed"],
+  ])("classifies %s as %s and deletes nothing (TODO-05)", async (message, code) => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    actions.onRequestDeleteProject("ws_a", null);
+    deleteProjectMock.mockRejectedValue(new Error(message));
+
+    await actions.onConfirmDeleteProject();
+
+    expect(actions.deleteProjectError.value).toBe(code);
+    expect(actions.deleteTarget.value?.workspaceKey).toBe("ws_a");
+    expect(store.pinnedWorkspaceKeys).toEqual([]);
+    expect(actions.deleteProjectLoading.value).toBe(false);
+  });
+
+  it("a membership change refreshes the sidebar, updates the confirmed set and asks again (TODO-05)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    actions.onRequestDeleteProject("ws_a", null);
+    deleteProjectMock.mockRejectedValue(new Error("project_delete_membership_changed: 3"));
+    // The authoritative projection now lists three members.
+    const refreshed = projectGroup("ws_a", ["v2-a1", "v2-a2", "v2-a3"]);
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [refreshed],
+      unassigned: [],
+      selectedConversationId: null,
+    });
+
+    await actions.onConfirmDeleteProject();
+
+    expect(bootstrapWorkspaceMock).toHaveBeenCalledTimes(1);
+    expect(actions.deleteProjectError.value).toBe("changed");
+    expect(actions.deleteTarget.value?.conversationCount).toBe(3);
+    expect(actions.deleteTarget.value?.conversationIds).toEqual(["v2-a1", "v2-a2", "v2-a3"]);
+
+    // The renewed confirmation carries the refreshed snapshot.
+    deleteProjectMock.mockResolvedValue({
+      deleted: true,
+      workspaceKey: "ws_a",
+      deletedConversationIds: ["v2-a1", "v2-a2", "v2-a3"],
+      deletedCount: 3,
+      movedConversationIds: [],
+      joinedConversationIds: [],
+    });
+    await actions.onConfirmDeleteProject();
+    expect(deleteProjectMock).toHaveBeenLastCalledWith("ws_a", ["v2-a1", "v2-a2", "v2-a3"]);
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+
+  it("closes the dialog when a membership change reveals the project is already gone (TODO-05)", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    actions.onRequestDeleteProject("ws_a", null);
+    deleteProjectMock.mockRejectedValue(new Error("project_delete_membership_changed: 0"));
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [],
+      unassigned: [],
+      selectedConversationId: null,
+    });
+
+    await actions.onConfirmDeleteProject();
+
+    expect(actions.deleteTarget.value).toBeNull();
+    expect(actions.deleteProjectError.value).toBeNull();
   });
 
   it("reports any other failure as failed", async () => {

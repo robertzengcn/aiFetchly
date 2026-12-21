@@ -331,11 +331,18 @@ export const openProjectFolderRequestSchema = z
   })
   .strict();
 
-/** Confirmed destructive project deletion — deletes AiFetchly chats only, never disk files. */
+/**
+ * Confirmed destructive project deletion — deletes AiFetchly chats only,
+ * never disk files. `expectedConversationIds` is the membership the user saw
+ * when confirming (TODO-05): main re-resolves membership at confirmation and
+ * refuses with `project_delete_membership_changed` when it differs, so the
+ * confirmed set and the destroyed set can never disagree.
+ */
 export const deleteProjectRequestSchema = z
   .object({
     workspaceKey: workspaceKeySchema,
     confirm: z.literal(true),
+    expectedConversationIds: z.array(conversationIdSchema).max(5_000).optional(),
   })
   .strict();
 

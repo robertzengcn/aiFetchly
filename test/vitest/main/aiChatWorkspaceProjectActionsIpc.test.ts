@@ -8,6 +8,8 @@ const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
 const tokenValues = new Map<string, string>();
 const openDirectoryMock = vi.hoisted(() => vi.fn());
 const titleCancelMock = vi.hoisted(() => vi.fn());
+/** TODO-05: controllable queue lookup so a case can land mid-deletion. */
+const queueListMock = vi.hoisted(() => vi.fn());
 
 vi.mock("electron", () => ({
   ipcMain: {
@@ -54,10 +56,10 @@ vi.mock("@/main-process/communication/ai-chat-v2-ipc", () => ({
     getConversationRuntimeStatus: (): string => "idle",
   }),
   getQueueService: (): {
-    list(): Promise<never[]>;
+    list(conversationId: string): Promise<never[]>;
     notifyExternalTurnTerminal(): Promise<undefined>;
   } => ({
-    list: async (): Promise<never[]> => [],
+    list: (conversationId: string): Promise<never[]> => queueListMock(conversationId),
     notifyExternalTurnTerminal: async (): Promise<undefined> => undefined,
   }),
   canUseChat: (): { ok: boolean; message: string } => ({ ok: true, message: "" }),
@@ -122,6 +124,7 @@ vi.mock("@/service/AIChatCoordinator", () => ({
 
 import { SqliteDb } from "@/config/SqliteDb";
 import { USERSDBPATH } from "@/config/usersetting";
+import { isConversationFenced } from "@/service/ConversationDeletionFence";
 import {
   AI_CHAT_WORKSPACE_DELETE_PROJECT,
   AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER,
@@ -133,12 +136,14 @@ import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { aiChatQueueCounters } from "@/service/AIChatQueueCounters";
 import type { CommonMessage } from "@/entityTypes/commonType";
 import type {
+  DeleteProjectFailureProgress,
   DeleteProjectResponse,
   OpenProjectFolderResponse,
 } from "@/entityTypes/aiChatWorkspaceTypes";
 
 type OpenResult = CommonMessage<OpenProjectFolderResponse>;
 type DeleteResult = CommonMessage<DeleteProjectResponse>;
+type DeleteFailure = CommonMessage<DeleteProjectFailureProgress>;
 
 let projectDir = "";
 let sentinelPath = "";
@@ -208,6 +213,8 @@ beforeEach(async () => {
   fs.writeFileSync(sentinelPath, "user code lives here\n");
   openDirectoryMock.mockReset();
   titleCancelMock.mockReset();
+  queueListMock.mockReset();
+  queueListMock.mockResolvedValue([]);
   registerAiChatWorkspaceProjectActionsIpcHandlers();
 });
 
@@ -381,5 +388,282 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
       expect(res.msg).toBe("Invalid delete-project request");
     }
     expect(titleCancelMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Sidebar project actions TODO-05 — authoritative membership and busy check.
+ *
+ * The handler used to snapshot membership, check each member asynchronously
+ * and then run an unguarded delete loop: a checked chat could become active
+ * before its turn, a chat moved to another project could still be deleted
+ * from the stale snapshot, a chat that joined could survive a "successful"
+ * deletion, and the dialog's confirmed count could differ from what was
+ * destroyed. Membership is now confirmed against the renderer's snapshot,
+ * re-read before every destructive step, busy state is verified with an
+ * active-status query (never a newest-10 window) and an incomplete lookup is
+ * a retriable denial; run admission is fenced for the whole loop.
+ */
+describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy check (TODO-05)", () => {
+  it("refuses when the confirmed membership no longer matches and deletes nothing", async () => {
+    await seedConversation("v2-a1", "ws_a", projectDir);
+    await seedConversation("v2-a2", "ws_a", projectDir);
+    await seedConversation("v2-a3", "ws_a", projectDir);
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+      // The user confirmed a set of two — a third chat joined since.
+      expectedConversationIds: ["v2-a1", "v2-a2"],
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg).toBe("project_delete_membership_changed: 3");
+    expect(await projectionExists("v2-a1")).toBe(true);
+    expect(await projectionExists("v2-a3")).toBe(true);
+    expect(titleCancelMock).not.toHaveBeenCalled();
+    expect(actionCount("project_delete", "membership_changed")).toBe(1);
+  });
+
+  it("refuses when a confirmed chat left the project, even though the count would match", async () => {
+    await seedConversation("v2-a1", "ws_a", projectDir);
+    await seedConversation("v2-a2", "ws_a", projectDir);
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+      expectedConversationIds: ["v2-a1", "v2-gone"],
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg.startsWith("project_delete_membership_changed")).toBe(true);
+    expect(await projectionExists("v2-a2")).toBe(true);
+  });
+
+  it("deletes exactly the confirmed membership when it still matches (order-insensitive)", async () => {
+    await seedConversation("v2-a1", "ws_a", projectDir);
+    await seedConversation("v2-a2", "ws_a", projectDir);
+    await seedConversation("v2-b1", "ws_b", "/tmp/other");
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+      expectedConversationIds: ["v2-a2", "v2-a1"],
+    });
+    expect(res.status).toBe(true);
+    expect([...res.data!.deletedConversationIds].sort()).toEqual(["v2-a1", "v2-a2"]);
+    expect(res.data!.movedConversationIds).toEqual([]);
+    expect(res.data!.joinedConversationIds).toEqual([]);
+    expect(await projectionExists("v2-b1")).toBe(true);
+  });
+
+  it("stops before a member that became active AFTER its preflight and reports the verified progress", async () => {
+    await seedConversation("v2-c1", "ws_a", projectDir);
+    await seedConversation("v2-c2", "ws_a", projectDir);
+    await seedConversation("v2-c3", "ws_a", projectDir);
+    // The loop walks the members in the Module's order; target the LAST one.
+    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
+      "ws_a"
+    );
+    const lateBusy = order[order.length - 1];
+    // Preflight = 3 lookups; the 4th is the first member's re-check inside
+    // the delete loop. A run starts on the LAST member right then — it
+    // already passed the preflight, so only the before-delete re-check and
+    // the admission fence stand between it and deletion under a live writer.
+    const runModel = new AIChatRunModel(tmpDir);
+    let lookups = 0;
+    queueListMock.mockImplementation(async (): Promise<never[]> => {
+      lookups += 1;
+      if (lookups === 4) {
+        await runModel.createRun({ conversationId: lateBusy, owner: "interactive" });
+      }
+      return [];
+    });
+
+    const deniedBusyBefore = actionCount("project_delete", "denied_busy");
+    const res = await invoke<DeleteFailure>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg).toContain("project_delete_busy");
+    expect(res.msg).toContain("durable run active");
+    expect(res.data?.deletedConversationIds).toEqual(order.slice(0, -1));
+    expect(res.data?.failedConversationId).toBe(lateBusy);
+    // The busy member is intact; every member before it was removed.
+    expect(await projectionExists(lateBusy)).toBe(true);
+    for (const deleted of order.slice(0, -1)) {
+      expect(await projectionExists(deleted)).toBe(false);
+    }
+    expect(titleCancelMock).not.toHaveBeenCalledWith(lateBusy);
+    expect(actionCount("project_delete", "denied_busy")).toBe(deniedBusyBefore + 1);
+  });
+
+  it("skips and reports a member that moved to another project during the loop", async () => {
+    await seedConversation("v2-m1", "ws_a", projectDir);
+    await seedConversation("v2-m2", "ws_a", projectDir);
+    await seedConversation("v2-m3", "ws_a", projectDir);
+    // The loop walks the Module's order; move the LAST member right after
+    // the first member's re-check, so it still sits in the stale snapshot.
+    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
+      "ws_a"
+    );
+    const moved = order[order.length - 1];
+    let lookups = 0;
+    queueListMock.mockImplementation(async (): Promise<never[]> => {
+      lookups += 1;
+      if (lookups === 4) {
+        await new WorkspaceModel(tmpDir).upsert({
+          conversationId: moved,
+          rootPath: "/tmp/project-b",
+          label: null,
+          approvalState: "approved",
+          workspaceKey: "ws_b",
+          canonicalRootPath: "/tmp/project-b",
+        });
+      }
+      return [];
+    });
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(true);
+    expect(res.data?.deletedConversationIds).toEqual(order.slice(0, -1));
+    expect(res.data?.movedConversationIds).toEqual([moved]);
+    expect(res.data?.deletedCount).toBe(2);
+    expect(await projectionExists(moved)).toBe(true);
+    expect(titleCancelMock).not.toHaveBeenCalledWith(moved);
+    expect(
+      (await new WorkspaceModel(tmpDir).listByConversation(moved))[0].approvalState
+    ).toBe("approved");
+  });
+
+  it("keeps and reports a chat that joined the project during the loop", async () => {
+    await seedConversation("v2-j1", "ws_a", projectDir);
+    let lookups = 0;
+    queueListMock.mockImplementation(async (): Promise<never[]> => {
+      lookups += 1;
+      if (lookups === 2) await seedConversation("v2-j9", "ws_a", projectDir);
+      return [];
+    });
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(true);
+    expect(res.data?.deletedConversationIds).toEqual(["v2-j1"]);
+    expect(res.data?.joinedConversationIds).toEqual(["v2-j9"]);
+    expect(await projectionExists("v2-j9")).toBe(true);
+  });
+
+  it("denies with a retriable code when the busy check cannot be completed", async () => {
+    await seedConversation("v2-u1", "ws_a", projectDir);
+    queueListMock.mockRejectedValue(new Error("database is locked"));
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg.startsWith("project_delete_unverifiable")).toBe(true);
+    expect(res.msg).toContain("queue list unavailable");
+    expect(await projectionExists("v2-u1")).toBe(true);
+    expect(titleCancelMock).not.toHaveBeenCalled();
+    expect(actionCount("project_delete", "denied_unverifiable")).toBe(1);
+  });
+
+  it("denies for an active envelope that sits behind more than ten terminal rows", async () => {
+    await seedConversation("v2-old", "ws_a", projectDir);
+    const runModel = new AIChatRunModel(tmpDir);
+    // The ACTIVE envelope is the OLDEST row; eleven newer rows are terminal.
+    const active = await runModel.createRun({ conversationId: "v2-old", owner: "interactive" });
+    for (let i = 0; i < 11; i += 1) {
+      const terminal = await runModel.createRun({ conversationId: "v2-old", owner: "interactive" });
+      await runModel.transition(terminal.runId, "completed", ["queued", "running"]);
+    }
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg).toContain("durable run active");
+    expect(await projectionExists("v2-old")).toBe(true);
+    expect((await runModel.getByRunId(active.runId))?.status).toBe("queued");
+  });
+
+  it("labels a queued turn as queued in the denial", async () => {
+    await seedConversation("v2-q1", "ws_a", projectDir);
+    queueListMock.mockResolvedValue([{ status: "queued" }] as never[]);
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(false);
+    expect(res.msg).toBe("project_delete_busy: queued (queued execution)");
+    expect(await projectionExists("v2-q1")).toBe(true);
+  });
+
+  it("fences every member for the whole loop and releases them afterwards", async () => {
+    await seedConversation("v2-f1", "ws_a", projectDir);
+    await seedConversation("v2-f2", "ws_a", projectDir);
+    const seenFenced: boolean[] = [];
+    queueListMock.mockImplementation(async (): Promise<never[]> => {
+      seenFenced.push(
+        isConversationFenced("v2-f1") && isConversationFenced("v2-f2")
+      );
+      return [];
+    });
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(true);
+    // Preflight lookups happen BEFORE the fence is installed (nothing is
+    // being destroyed yet); every lookup from the delete loop on is fenced.
+    expect(seenFenced.slice(0, 2)).toEqual([false, false]);
+    expect(seenFenced.slice(2).every(Boolean)).toBe(true);
+    expect(isConversationFenced("v2-f1")).toBe(false);
+    expect(isConversationFenced("v2-f2")).toBe(false);
+  });
+
+  it("releases the fence and reports the exact progress when a member's delete throws", async () => {
+    await seedConversation("v2-f1", "ws_a", projectDir);
+    await seedConversation("v2-f2", "ws_a", projectDir);
+    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
+      "ws_a"
+    );
+    const failing = order[1];
+    const realDelete = AIChatConversationModule.prototype.deleteConversation;
+    const spy = vi
+      .spyOn(AIChatConversationModule.prototype, "deleteConversation")
+      .mockImplementation(async function mockDelete(
+        this: AIChatConversationModule,
+        conversationId: string
+      ): Promise<void> {
+        if (conversationId === failing) throw new Error("disk I/O error");
+        await realDelete.call(this, conversationId);
+      });
+    try {
+      const res = await invoke<DeleteFailure>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+        workspaceKey: "ws_a",
+        confirm: true,
+      });
+      expect(res.status).toBe(false);
+      expect(res.msg).toContain("project_delete_failed");
+      expect(res.data?.deletedConversationIds).toEqual([order[0]]);
+      expect(res.data?.failedConversationId).toBe(failing);
+      expect(await projectionExists(order[0])).toBe(false);
+      expect(await projectionExists(failing)).toBe(true);
+      // Nobody stays fenced once the deletion stopped.
+      expect(isConversationFenced(order[0])).toBe(false);
+      expect(isConversationFenced(failing)).toBe(false);
+      expect(actionCount("project_delete", "failed")).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
