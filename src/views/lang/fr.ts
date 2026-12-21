@@ -4125,6 +4125,8 @@ export default {
         "Impossible d'ouvrir le dossier du projet dans l'explorateur de fichiers.",
       newChatInProjectFailed:
         "Impossible de démarrer une nouvelle discussion dans ce projet.",
+      deleteProjectCleanupWarnings:
+        "{count} élément(s) en cache des discussions supprimées n'ont pas pu être nettoyés. Vos fichiers ne sont pas affectés.",
     },
     status: {
       running: "En cours",
@@ -4180,6 +4182,7 @@ export default {
         "Impossible de vérifier qu'aucune discussion de ce projet n'est en cours. Réessayez dans un instant.",
       errorChanged:
         "Les discussions de ce projet ont changé depuis l'ouverture de cette boîte de dialogue. Il en compte maintenant {count}. Vérifiez puis confirmez à nouveau.",
+      partialDeleted: "{count} discussion(s) ont déjà été supprimées.",
     },
     renameDialog: {
       title: "Renommer la conversation",

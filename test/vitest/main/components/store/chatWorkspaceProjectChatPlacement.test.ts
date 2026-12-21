@@ -227,6 +227,19 @@ describe("chatWorkspace store — project chat placement during creation (TODO-0
     expect(folderIds(store, "ws_a")).toEqual(["v2-a1", "v2-new"]);
   });
 
+  it("removeWorkspaceLocally drops the folder, its prefs and its rows (TODO-06)", () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [group("ws_a", [summary("v2-a1", { workspaceKey: "ws_a" })]), group("ws_b", [])];
+    store.pinWorkspace("ws_a");
+    store.collapseWorkspace("ws_a");
+
+    store.removeWorkspaceLocally("ws_a");
+
+    expect(store.workspaces.map((g) => g.workspaceKey)).toEqual(["ws_b"]);
+    expect(store.pinnedWorkspaceKeys).toEqual([]);
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
+  });
+
   it("ignores an unknown id and leaves every other row untouched", () => {
     const store = useChatWorkspaceStore();
     store.workspaces = [group("ws_a", [summary("v2-a1", { workspaceKey: "ws_a" })])];

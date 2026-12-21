@@ -50,6 +50,15 @@ vi.mock("@/utils/openDirectoryInExplorer", () => ({
   openDirectoryInExplorer: openDirectoryMock,
 }));
 
+// TODO-06 disk-containment: the plugin artifact service resolves Electron's
+// userData path through require("electron"), which vitest cannot provide —
+// point it at this harness's app-data directory (the same dir app.getPath
+// returns above) so the owned-copy removal can be observed in isolation.
+vi.mock("@/service/SkillEnvironmentManager", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getElectronUserDataPath: (): string => tmpDir };
+});
+
 // Heavy runtime collaborators are stubbed so the handler graph stays hermetic.
 vi.mock("@/main-process/communication/ai-chat-v2-ipc", () => ({
   getQueryEngine: (): { getConversationRuntimeStatus: () => string } => ({
@@ -131,6 +140,9 @@ import {
 } from "@/config/channellist";
 import { registerAiChatWorkspaceProjectActionsIpcHandlers } from "@/main-process/communication/ai-chat-workspace-project-actions-ipc";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
+import { PluginFileArtifactModule } from "@/modules/PluginFileArtifactModule";
+import { resolvePluginArtifactScopeId } from "@/service/PluginFileArtifactService";
+import { getElectronUserDataPath } from "@/service/SkillEnvironmentManager";
 import { WorkspaceModel } from "@/model/Workspace.model";
 import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { aiChatQueueCounters } from "@/service/AIChatQueueCounters";
@@ -645,7 +657,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
         conversationId: string
       ): Promise<void> {
         if (conversationId === failing) throw new Error("disk I/O error");
-        await realDelete.call(this, conversationId);
+        return realDelete.call(this, conversationId);
       });
     try {
       const res = await invoke<DeleteFailure>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
@@ -665,5 +677,108 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+/**
+ * Sidebar project actions TODO-06 — recoverable failures and disk containment.
+ *
+ * Best-effort conversation-scoped cleanup (session memory, compact records,
+ * artifacts, plugin file artifact copies) used to fail silently behind a
+ * clean success. It is now counted on the response. On disk, the project
+ * folder, its `.aifetchly/` folder and portable workspace files must survive;
+ * the ONLY copies the cascade may remove are plugin-owned artifact copies
+ * under Electron app data — and that removal must stay contained there even
+ * when the project folder itself lives under app data (design §4.3).
+ */
+describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — recoverable failures + disk containment (TODO-06)", () => {
+  function seedPluginArtifact(id: string, conversationId: string): string {
+    // The userData path and the scope are resolved the way the production
+    // service resolves them (mocked app data; no user id in this harness).
+    const dir = path.join(
+      getElectronUserDataPath(),
+      "plugin-artifacts",
+      resolvePluginArtifactScopeId(),
+      "artifacts",
+      id
+    );
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "metadata.json"),
+      JSON.stringify({ id, conversationId, format: "csv" })
+    );
+    fs.writeFileSync(path.join(dir, "payload.csv"), "name\nalice\n");
+    return dir;
+  }
+
+  it("reports best-effort cleanup failures instead of a silently clean success", async () => {
+    await seedConversation("v2-w1", "ws_a", projectDir);
+    await seedConversation("v2-w2", "ws_a", projectDir);
+    const spy = vi
+      .spyOn(PluginFileArtifactModule.prototype, "removeForConversation")
+      .mockRejectedValue(new Error("artifact directory busy"));
+
+    try {
+      const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+        workspaceKey: "ws_a",
+        confirm: true,
+      });
+      expect(res.status).toBe(true);
+      expect(res.data?.deletedCount).toBe(2);
+      // One failed cleanup step per deleted chat — reported, never fatal.
+      expect(res.data?.cleanupFailureCount).toBe(2);
+      expect(await projectionExists("v2-w1")).toBe(false);
+      expect(await projectionExists("v2-w2")).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps the project directory, its .aifetchly/ folder and portable workspace files", async () => {
+    const dotDir = path.join(projectDir, ".aifetchly");
+    fs.mkdirSync(dotDir, { recursive: true });
+    const portable = path.join(dotDir, "portable-workspace.json");
+    fs.writeFileSync(portable, '{"memory":"user authored"}\n');
+    const notes = path.join(projectDir, "NOTES.md");
+    fs.writeFileSync(notes, "user notes\n");
+    await seedConversation("v2-a1", "ws_a", projectDir);
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(true);
+    expect(fs.existsSync(projectDir)).toBe(true);
+    expect(fs.readFileSync(sentinelPath, "utf8")).toBe("user code lives here\n");
+    expect(fs.readFileSync(notes, "utf8")).toBe("user notes\n");
+    expect(fs.readFileSync(portable, "utf8")).toBe('{"memory":"user authored"}\n');
+  });
+
+  it("removes only the conversation's plugin-owned artifact copy, contained under app data, even when the project lives under app data", async () => {
+    // tmpDir IS the mocked Electron userData path in this harness.
+    const appDataProject = path.join(tmpDir, "projects", "client-site");
+    fs.mkdirSync(appDataProject, { recursive: true });
+    const sentinel = path.join(appDataProject, "SENTINEL.md");
+    fs.writeFileSync(sentinel, "user code lives here\n");
+    const dotDir = path.join(appDataProject, ".aifetchly");
+    fs.mkdirSync(dotDir, { recursive: true });
+    const portable = path.join(dotDir, "portable-workspace.json");
+    fs.writeFileSync(portable, "{}\n");
+    const owned = seedPluginArtifact("art-owned", "v2-a1");
+    const foreign = seedPluginArtifact("art-foreign", "v2-b1");
+    await seedConversation("v2-a1", "ws_a", appDataProject);
+
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a",
+      confirm: true,
+    });
+    expect(res.status).toBe(true);
+    // Plugin-owned copy for the deleted chat: gone. Nobody else's: kept.
+    expect(fs.existsSync(owned)).toBe(false);
+    expect(fs.existsSync(foreign)).toBe(true);
+    // The project folder — which sits INSIDE app data — is untouched.
+    expect(fs.readFileSync(sentinel, "utf8")).toBe("user code lives here\n");
+    expect(fs.readFileSync(portable, "utf8")).toBe("{}\n");
+    expect(fs.existsSync(path.join(appDataProject, ".aifetchly"))).toBe(true);
   });
 });

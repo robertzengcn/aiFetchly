@@ -4141,6 +4141,8 @@ export default {
         "Der Projektordner konnte nicht im Datei-Explorer geöffnet werden.",
       newChatInProjectFailed:
         "In diesem Projekt konnte kein neuer Chat gestartet werden.",
+      deleteProjectCleanupWarnings:
+        "{count} zwischengespeicherte(s) Element(e) der gelöschten Chats konnte nicht bereinigt werden. Ihre Dateien sind nicht betroffen.",
     },
     status: {
       running: "Läuft",
@@ -4196,6 +4198,7 @@ export default {
         "Es konnte nicht geprüft werden, ob in diesem Projekt gerade eine Unterhaltung läuft. Bitte versuchen Sie es gleich erneut.",
       errorChanged:
         "Die Chats dieses Projekts haben sich seit dem Öffnen dieses Dialogs geändert. Es enthält jetzt {count} Chat(s). Prüfen Sie sie und bestätigen Sie erneut.",
+      partialDeleted: "{count} Chat(s) wurden bereits gelöscht.",
     },
     renameDialog: {
       title: "Chat umbenennen",

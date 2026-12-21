@@ -29,6 +29,17 @@
           <v-icon icon="mdi-information-outline" size="16" aria-hidden="true" />
           {{ diskSafetyNotice }}
         </p>
+        <!-- TODO-06: a retry after a partial failure must say what already
+             happened, so the user never assumes nothing was deleted. -->
+        <p
+          v-if="partialDeletedCount !== null && partialDeletedCount > 0"
+          role="status"
+          class="text-caption mt-2"
+          data-testid="delete-project-partial"
+        >
+          <v-icon icon="mdi-information-outline" size="14" aria-hidden="true" />
+          {{ partialText }}
+        </p>
         <p
           v-if="errorText"
           role="alert"
@@ -84,6 +95,8 @@ const props = defineProps<{
   deleting: boolean;
   /** External failure hint shown inline (dialog stays open). */
   error: DeleteProjectErrorCode | null;
+  /** TODO-06: chats a partially failed deletion already removed (null = none). */
+  partialDeletedCount?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -124,6 +137,14 @@ const cancelLabel = computed<string>(
 const confirmLabel = computed<string>(
   () => t("workspaceChat.deleteProjectDialog.confirm") || "Delete project"
 );
+
+const partialText = computed<string>(() => {
+  const count = props.partialDeletedCount ?? 0;
+  return (
+    t("workspaceChat.deleteProjectDialog.partialDeleted", { count }) ||
+    "{count} chat(s) were already deleted."
+  ).replace("{count}", String(count));
+});
 
 const errorText = computed<string | null>(() => {
   if (props.error === "busy") {

@@ -587,6 +587,20 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   }
 
   /**
+   * TODO-06: drop a deleted project's folder from the live projection once
+   * its last members were discarded locally, so a failed follow-up refresh
+   * can never leave an empty — or worse, stale — folder clickable. The
+   * folder's pinned/collapsed prefs go with it.
+   */
+  function removeWorkspaceLocally(workspaceKey: string): void {
+    workspaces.value = workspaces.value.filter(
+      (group) => group.workspaceKey !== workspaceKey
+    );
+    removeWorkspacePrefs(workspaceKey);
+    rebuildConversationIndex();
+  }
+
+  /**
    * TODO-03: remove a locally discarded chat from the live projection and
    * guard against a late summary resurrecting it. The persisted removal is
    * the caller's responsibility (deleteConversation); this only keeps the
@@ -924,6 +938,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     resetForScopeChange,
     upsertLocalConversation,
     discardLocalConversation,
+    removeWorkspaceLocally,
     markConversationReadLocally,
     requestedArtifactId,
     requestArtifactPreview,

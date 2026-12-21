@@ -25,6 +25,8 @@ const SIDEBAR_KEYS = [
   "newChatInProjectFailed",
   // TODO-02: strict project binding denial for a folder that moved.
   "newChatInProjectFolderChanged",
+  // TODO-06: best-effort cleanup failures reported after a deletion.
+  "deleteProjectCleanupWarnings",
 ] as const;
 
 /**
@@ -50,6 +52,12 @@ const DIALOG_KEYS = [
   "confirm",
   "errorBusy",
   "errorFailed",
+  // TODO-05: actionable denials — queued turn, unverifiable busy check, changed membership.
+  "errorQueued",
+  "errorUnverifiable",
+  "errorChanged",
+  // TODO-06: what a partial failure already deleted.
+  "partialDeleted",
 ] as const;
 
 type SectionName = "sidebar" | "deleteProjectDialog";
@@ -59,6 +67,9 @@ const PLACEHOLDER_KEYS: Record<string, readonly string[]> = {
   "sidebar.newChatInProject": ["{project}"],
   "sidebar.projectActions": ["{project}"],
   "deleteProjectDialog.description": ["{project}", "{count}"],
+  "sidebar.deleteProjectCleanupWarnings": ["{count}"],
+  "deleteProjectDialog.errorChanged": ["{count}"],
+  "deleteProjectDialog.partialDeleted": ["{count}"],
 };
 
 function section(messages: UnknownRecord, name: SectionName): UnknownRecord {

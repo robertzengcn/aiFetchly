@@ -58,6 +58,7 @@
       :conversation-count="projectActions.deleteTarget.value?.conversationCount ?? 0"
       :deleting="projectActions.deleteProjectLoading.value"
       :error="projectActions.deleteProjectError.value"
+      :partial-deleted-count="projectActions.deletePartialDeletedCount.value"
       @confirm="() => void projectActions.onConfirmDeleteProject()"
       @cancel="projectActions.onCancelDeleteProject()"
       @update:model-value="(v) => !v && projectActions.onCancelDeleteProject()"

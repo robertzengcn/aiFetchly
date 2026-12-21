@@ -23,6 +23,7 @@ import type {
   PreparedTitleCandidate,
 } from "@/service/aiChatTitle/AIChatTitleTypes";
 import type {
+  ClearConversationReport,
   ConversationAttention,
   ConversationRuntimeStatus,
   WorkspaceConversationSummary,
@@ -836,12 +837,21 @@ export class AIChatConversationModule extends BaseModule {
    * summaries, session memory, and artifacts via the V2 module, then removes
    * the workspace binding and the sidebar projection row.
    */
-  async deleteConversation(conversationId: string): Promise<void> {
+  /**
+   * Delete every record of a conversation (messages, fences, bindings, the
+   * projection row). Returns the best-effort cleanup failure count (TODO-06)
+   * so a project deletion can surface "deleted, but N records were left
+   * behind" instead of a silently clean success.
+   */
+  async deleteConversation(
+    conversationId: string
+  ): Promise<ClearConversationReport> {
     await this.ensureConnection();
     const v2 = new AIChatV2Module();
-    await v2.clearConversation(conversationId);
+    const report = await v2.clearConversationReporting(conversationId);
     await this.workspaceModel().repository.delete({ conversationId });
     await this.convModel().deleteByConversationId(conversationId);
+    return report;
   }
 
   /**

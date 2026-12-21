@@ -4054,6 +4054,8 @@ export default {
         "ファイルマネージャーでプロジェクトフォルダを開けませんでした。",
       newChatInProjectFailed:
         "このプロジェクトで新しいチャットを開始できませんでした。",
+      deleteProjectCleanupWarnings:
+        "削除されたチャットのキャッシュ {count} 件をクリーンアップできませんでした。ファイルには影響しません。",
     },
     status: {
       running: "実行中",
@@ -4109,6 +4111,7 @@ export default {
         "このプロジェクトで実行中の会話がないことを確認できませんでした。しばらくしてからもう一度お試しください。",
       errorChanged:
         "このダイアログを開いてからこのプロジェクトのチャットが変更されました。現在 {count} 件のチャットがあります。確認してもう一度承認してください。",
+      partialDeleted: "{count} 件のチャットはすでに削除されました。",
     },
     renameDialog: {
       title: "チャットの名前を変更",

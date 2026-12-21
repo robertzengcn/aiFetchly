@@ -92,6 +92,8 @@ type DeleteLoopOutcome =
       readonly deleted: readonly string[];
       readonly moved: readonly string[];
       readonly joined: readonly string[];
+      /** TODO-06: best-effort conversation-scoped cleanup steps that failed. */
+      readonly cleanupFailures: number;
     }
   | {
       readonly ok: false;
@@ -205,6 +207,7 @@ async function deleteMembers(
   const conversationModule = new AIChatConversationModule();
   const deleted: string[] = [];
   const moved: string[] = [];
+  let cleanupFailures = 0;
   for (const conversationId of conversationIds) {
     const membersNow =
       await conversationModule.listConversationIdsByWorkspaceKey(workspaceKey);
@@ -225,7 +228,9 @@ async function deleteMembers(
     // Titles FR-09: a late naming result can never recreate the conversation.
     getSharedAIChatTitleService().cancelConversation(conversationId);
     try {
-      await conversationModule.deleteConversation(conversationId);
+      cleanupFailures += (
+        await conversationModule.deleteConversation(conversationId)
+      ).cleanupFailures;
     } catch (err) {
       return {
         ok: false,
@@ -245,6 +250,7 @@ async function deleteMembers(
     deleted,
     moved,
     joined: remaining.filter((id) => !confirmed.has(id)),
+    cleanupFailures,
   };
 }
 
@@ -300,6 +306,7 @@ async function handleDeleteProject(
     workspaceKey,
     deletedConversationIds: outcome.deleted,
     deletedCount: outcome.deleted.length,
+    cleanupFailureCount: outcome.cleanupFailures,
     movedConversationIds: outcome.moved,
     joinedConversationIds: outcome.joined,
   });

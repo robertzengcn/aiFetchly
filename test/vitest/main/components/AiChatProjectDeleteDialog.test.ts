@@ -26,6 +26,7 @@ const i18n = createI18n({
             "Could not verify that no chat in this project is running. Try again in a moment.",
           errorChanged:
             "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
+          partialDeleted: "{count} chat(s) were already deleted.",
         },
       },
     },
@@ -145,6 +146,20 @@ describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
     expect(alert.text()).toContain("5");
     expect(wrapper.get('[data-testid="delete-project-description"]').text()).toContain("5");
     expect(wrapper.find('[data-testid="delete-project-confirm"]').exists()).toBe(true);
+  });
+
+  it("says how many chats a partial failure already deleted, and nothing when none did (TODO-06)", () => {
+    const partial = mountDialog({ error: "busy", partialDeletedCount: 2 });
+    const note = partial.get('[data-testid="delete-project-partial"]');
+    expect(note.text()).toContain("2 chat(s) were already deleted.");
+    expect(partial.get('[data-testid="delete-project-error"]').text()).toContain(
+      "currently running"
+    );
+
+    const none = mountDialog({ error: "busy", partialDeletedCount: null });
+    expect(none.find('[data-testid="delete-project-partial"]').exists()).toBe(false);
+    const zero = mountDialog({ error: "busy", partialDeletedCount: 0 });
+    expect(zero.find('[data-testid="delete-project-partial"]').exists()).toBe(false);
   });
 
   it("shows the generic failure message for other errors", () => {

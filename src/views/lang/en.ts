@@ -4128,6 +4128,8 @@ export default {
       openFolderNotFound: "Project folder could not be found on disk.",
       openFolderFailed: "Could not open project folder in File Explorer.",
       newChatInProjectFailed: "Could not start a new chat in this project.",
+      deleteProjectCleanupWarnings:
+        "{count} cached item(s) for the deleted chats could not be cleaned up. Your files are not affected.",
     },
     status: {
       running: "Running",
@@ -4182,6 +4184,7 @@ export default {
         "Could not verify that no chat in this project is running. Try again in a moment.",
       errorChanged:
         "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
+      partialDeleted: "{count} chat(s) were already deleted.",
     },
     renameDialog: {
       title: "Rename chat",

@@ -4142,6 +4142,8 @@ export default {
       openFolderFailed:
         "No se pudo abrir la carpeta del proyecto en el explorador de archivos.",
       newChatInProjectFailed: "No se pudo iniciar un chat nuevo en este proyecto.",
+      deleteProjectCleanupWarnings:
+        "No se pudieron limpiar {count} elemento(s) en caché de los chats eliminados. Tus archivos no se ven afectados.",
     },
     status: {
       running: "En ejecución",
@@ -4196,6 +4198,7 @@ export default {
         "No se pudo comprobar que ninguna conversación de este proyecto esté en ejecución. Inténtalo de nuevo en un momento.",
       errorChanged:
         "Los chats de este proyecto cambiaron desde que abriste este diálogo. Ahora tiene {count} chat(s). Revísalos y confirma de nuevo.",
+      partialDeleted: "{count} chat(s) ya se eliminaron.",
     },
     renameDialog: {
       title: "Cambiar nombre del chat",

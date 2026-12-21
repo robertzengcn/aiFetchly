@@ -40,6 +40,8 @@ import {
   type ProjectFolderActions,
   type ProjectFolderActionsHost,
 } from "@/views/composables/projectFolderActions";
+import { IpcRequestError } from "@/views/utils/apirequest";
+import type { DeleteProjectResponse } from "@/entityTypes/aiChatWorkspaceTypes";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
 import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 import type {
@@ -373,6 +375,9 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
       workspaceKey: "ws_a",
       deletedConversationIds: ["v2-a1"],
       deletedCount: 1,
+      cleanupFailureCount: 0,
+      movedConversationIds: [],
+      joinedConversationIds: [],
     });
     actions.onRequestDeleteProject("ws_a", null);
 
@@ -535,6 +540,9 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
       workspaceKey: "ws_a",
       deletedConversationIds: ["v2-a1"],
       deletedCount: 1,
+      cleanupFailureCount: 0,
+      movedConversationIds: [],
+      joinedConversationIds: [],
     });
     // Stand-in for the deleted folder's (now unmounted) menu button + tree.
     const detachedActivator = document.createElement("button");
@@ -562,6 +570,9 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
       workspaceKey: "ws_a",
       deletedConversationIds: [],
       deletedCount: 0,
+      cleanupFailureCount: 0,
+      movedConversationIds: [],
+      joinedConversationIds: [],
     });
     const activator = document.createElement("button");
     document.body.appendChild(activator);
@@ -593,6 +604,9 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
               workspaceKey: "ws_a",
               deletedConversationIds: [],
               deletedCount: 0,
+              cleanupFailureCount: 0,
+              movedConversationIds: [],
+              joinedConversationIds: [],
             });
         })
     );
@@ -602,6 +616,153 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
     expect(actions.deleteTarget.value?.workspaceKey).toBe("ws_a");
     release();
     await inFlight;
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+});
+
+function deletedResponse(
+  overrides: Partial<DeleteProjectResponse> = {}
+): DeleteProjectResponse {
+  return {
+    deleted: true,
+    workspaceKey: "ws_a",
+    deletedConversationIds: ["v2-a1", "v2-a2"],
+    deletedCount: 2,
+    cleanupFailureCount: 0,
+    movedConversationIds: [],
+    joinedConversationIds: [],
+    ...overrides,
+  };
+}
+
+/**
+ * TODO-06: deletion failures and retries must be recoverable. The store used
+ * to learn about deleted chats only from the follow-up bootstrap — which
+ * captures its own errors and always resolves — so a failed refresh left
+ * deleted rows clickable and a deleted transcript selected. Main now reports
+ * the exact progress on a partial failure; the renderer reconciles that
+ * BEFORE refreshing, keeps the dialog open for the remainder, and surfaces
+ * best-effort cleanup failures instead of a silently clean success.
+ */
+describe("useProjectFolderActions — recoverable deletion (TODO-06)", () => {
+  it("drops deleted chats and the emptied folder locally even when the follow-up refresh fails", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1", "v2-a2"])];
+    store.pinWorkspace("ws_a");
+    store.setSelected("v2-a1");
+    bootstrapWorkspaceMock.mockRejectedValue(new Error("ipc down"));
+    deleteProjectMock.mockResolvedValue(deletedResponse());
+
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+
+    expect(loadSelectionMock).toHaveBeenCalledWith(null);
+    expect(store.workspaces.map((g) => g.workspaceKey)).toEqual([]);
+    expect(store.conversationsById.has("v2-a1")).toBe(false);
+    expect(store.conversationsById.has("v2-a2")).toBe(false);
+    expect(store.pinnedWorkspaceKeys).toEqual([]);
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+
+  it("keeps the folder when a chat joined during the deletion", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    deleteProjectMock.mockResolvedValue(
+      deletedResponse({
+        deletedConversationIds: ["v2-a1"],
+        deletedCount: 1,
+        joinedConversationIds: ["v2-j9"],
+      })
+    );
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [projectGroup("ws_a", ["v2-j9"])],
+      unassigned: [],
+      selectedConversationId: null,
+    });
+
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+
+    expect(store.workspaces.map((g) => g.workspaceKey)).toEqual(["ws_a"]);
+    expect(store.conversationsById.has("v2-j9")).toBe(true);
+    expect(actions.deleteTarget.value).toBeNull();
+  });
+
+  it("reconciles a partial failure locally, narrows the retry to the remainder and says what was deleted", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1", "v2-a2", "v2-a3"])];
+    store.setSelected("v2-a1");
+    deleteProjectMock.mockRejectedValue(
+      new IpcRequestError("project_delete_busy: active (durable run active)", {
+        data: {
+          workspaceKey: "ws_a",
+          deletedConversationIds: ["v2-a1"],
+          movedConversationIds: ["v2-a2"],
+          failedConversationId: "v2-a3",
+        },
+      })
+    );
+    // The follow-up refresh fails too — the arithmetic remainder must stand.
+    bootstrapWorkspaceMock.mockRejectedValue(new Error("ipc down"));
+
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+
+    // Deleted chat gone locally, deleted selection cleared.
+    expect(store.conversationsById.has("v2-a1")).toBe(false);
+    expect(loadSelectionMock).toHaveBeenCalledWith(null);
+    expect(actions.deleteProjectError.value).toBe("busy");
+    expect(actions.deletePartialDeletedCount.value).toBe(1);
+    // Dialog stays open for exactly what remains: the busy member only.
+    expect(actions.deleteTarget.value?.conversationIds).toEqual(["v2-a3"]);
+    expect(actions.deleteTarget.value?.conversationCount).toBe(1);
+
+    // The retry confirms with the remainder and then closes.
+    deleteProjectMock.mockResolvedValue(
+      deletedResponse({ deletedConversationIds: ["v2-a3"], deletedCount: 1 })
+    );
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [],
+      unassigned: [],
+      selectedConversationId: null,
+    });
+    await actions.onConfirmDeleteProject();
+    expect(deleteProjectMock).toHaveBeenLastCalledWith("ws_a", ["v2-a3"]);
+    expect(actions.deleteTarget.value).toBeNull();
+    expect(actions.deletePartialDeletedCount.value).toBeNull();
+  });
+
+  it("ignores malformed progress data on a failure envelope", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    deleteProjectMock.mockRejectedValue(
+      new IpcRequestError("project_delete_busy: active (live run)", {
+        data: { deletedConversationIds: "v2-a1" },
+      })
+    );
+    actions.onRequestDeleteProject("ws_a", null);
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [projectGroup("ws_a", ["v2-a1"])],
+      unassigned: [],
+      selectedConversationId: null,
+    });
+    await actions.onConfirmDeleteProject();
+    expect(
+      store.workspaces[0].conversations.map((c) => c.conversationId)
+    ).toEqual(["v2-a1"]);
+    expect(actions.deletePartialDeletedCount.value).toBeNull();
+    expect(actions.deleteProjectError.value).toBe("busy");
+  });
+
+  it("surfaces best-effort cleanup failures as a notice while the deletion still succeeds", async () => {
+    const { actions, store, notices } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    deleteProjectMock.mockResolvedValue(
+      deletedResponse({ deletedConversationIds: ["v2-a1"], deletedCount: 1, cleanupFailureCount: 2 })
+    );
+    actions.onRequestDeleteProject("ws_a", null);
+    await actions.onConfirmDeleteProject();
+    expect(notices).toEqual(["workspaceChat.sidebar.deleteProjectCleanupWarnings"]);
     expect(actions.deleteTarget.value).toBeNull();
   });
 });

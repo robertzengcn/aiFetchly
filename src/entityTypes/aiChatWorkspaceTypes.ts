@@ -309,11 +309,25 @@ export interface DeleteProjectRequest {
   readonly confirm: true;
 }
 
+/**
+ * TODO-06: outcome of one conversation's clear/delete. The mandatory steps
+ * complete or throw; `cleanupFailures` counts the best-effort conversation-
+ * scoped cleanup steps (session memory, compact records, artifacts, plugin
+ * file artifacts) that failed, so a caller never reports a clean success that
+ * left records behind.
+ */
+export interface ClearConversationReport {
+  readonly deletedMessages: number;
+  readonly cleanupFailures: number;
+}
+
 export interface DeleteProjectResponse {
   readonly deleted: true;
   readonly workspaceKey: string;
   readonly deletedConversationIds: readonly string[];
   readonly deletedCount: number;
+  /** TODO-06: best-effort conversation-scoped cleanup steps that failed. */
+  readonly cleanupFailureCount: number;
   /** TODO-05: members that left the project while the deletion ran — never deleted. */
   readonly movedConversationIds: readonly string[];
   /** TODO-05: conversations that joined the project while the deletion ran — never deleted. */

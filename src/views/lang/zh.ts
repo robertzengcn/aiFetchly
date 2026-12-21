@@ -3913,6 +3913,7 @@ export default {
       openFolderNotFound: "在磁盘上找不到项目文件夹。",
       openFolderFailed: "无法在文件资源管理器中打开项目文件夹。",
       newChatInProjectFailed: "无法在此项目中新建聊天。",
+      deleteProjectCleanupWarnings: "已删除聊天的 {count} 个缓存项无法清理。您的文件不受影响。",
     },
     status: {
       running: "运行中",
@@ -3961,6 +3962,7 @@ export default {
       errorQueued: "此项目中有一个对话正在排队等待执行。请等待其完成或先取消，再删除项目。",
       errorUnverifiable: "无法确认此项目中是否有对话正在运行。请稍后重试。",
       errorChanged: "自您打开此对话框以来，此项目中的聊天已发生变化，现在有 {count} 个聊天。请查看后再次确认。",
+      partialDeleted: "已删除 {count} 个聊天。",
     },
     renameDialog: {
       title: "重命名聊天",
