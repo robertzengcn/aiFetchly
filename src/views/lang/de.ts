@@ -1355,6 +1355,13 @@ export default {
     chatApproveSend: "Genehmigen und senden",
     chatSending: "Wird gesendet…",
     chatSent: "E-Mail gesendet",
+    chatEdit: "Bearbeiten",
+    chatSave: "Speichern",
+    chatSaving: "Wird gespeichert…",
+    chatCancel: "Abbrechen",
+    chatSubjectLabel: "Betreff",
+    chatBodyLabel: "Antworttext",
+    chatEditValidationError: "Betreff und Antworttext dürfen nicht leer sein.",
     chatError: "Aktion konnte nicht abgeschlossen werden. Laden Sie den Chat neu, um den Status zu prüfen.",
 
     drafts_title: "Antwortentwürfe",

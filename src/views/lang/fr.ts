@@ -1345,6 +1345,13 @@ export default {
     chatApproveSend: "Approuver et envoyer",
     chatSending: "Envoi en cours…",
     chatSent: "Message envoyé",
+    chatEdit: "Modifier",
+    chatSave: "Enregistrer",
+    chatSaving: "Enregistrement…",
+    chatCancel: "Annuler",
+    chatSubjectLabel: "Objet",
+    chatBodyLabel: "Corps de la réponse",
+    chatEditValidationError: "L'objet et le corps de la réponse ne peuvent pas être vides.",
     chatError: "Impossible de terminer cette action. Rechargez la conversation pour vérifier le statut.",
 
     drafts_title: "Brouillons de Réponse",

@@ -1356,6 +1356,13 @@ export default {
     chatApproveSend: "Approve and send",
     chatSending: "Sending…",
     chatSent: "Email sent",
+    chatEdit: "Edit",
+    chatSave: "Save",
+    chatSaving: "Saving…",
+    chatCancel: "Cancel",
+    chatSubjectLabel: "Subject",
+    chatBodyLabel: "Reply body",
+    chatEditValidationError: "Subject and reply body cannot be empty.",
     chatError: "Unable to complete this action. Reload the conversation to check the email status.",
 
     drafts_title: "Reply Drafts",

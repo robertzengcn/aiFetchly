@@ -1356,6 +1356,13 @@ export default {
     chatApproveSend: "Aprobar y enviar",
     chatSending: "Enviando…",
     chatSent: "Correo enviado",
+    chatEdit: "Editar",
+    chatSave: "Guardar",
+    chatSaving: "Guardando…",
+    chatCancel: "Cancelar",
+    chatSubjectLabel: "Asunto",
+    chatBodyLabel: "Cuerpo de la respuesta",
+    chatEditValidationError: "El asunto y el cuerpo de la respuesta no pueden estar vacíos.",
     chatError: "No se pudo completar la acción. Recarga la conversación para consultar el estado.",
 
     drafts_title: "Borradores de Respuesta",

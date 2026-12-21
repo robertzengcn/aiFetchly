@@ -1311,6 +1311,13 @@ export default {
     chatApproveSend: "批准并发送",
     chatSending: "发送中…",
     chatSent: "邮件已发送",
+    chatEdit: "编辑",
+    chatSave: "保存",
+    chatSaving: "保存中…",
+    chatCancel: "取消",
+    chatSubjectLabel: "主题",
+    chatBodyLabel: "回复正文",
+    chatEditValidationError: "主题和回复正文不能为空。",
     chatError: "无法完成操作。请重新加载对话以检查邮件状态。",
 
     drafts_title: "回复草稿",

@@ -1336,6 +1336,13 @@ export default {
     chatApproveSend: "承認して送信",
     chatSending: "送信中…",
     chatSent: "メールを送信しました",
+    chatEdit: "編集",
+    chatSave: "保存",
+    chatSaving: "保存中…",
+    chatCancel: "キャンセル",
+    chatSubjectLabel: "件名",
+    chatBodyLabel: "返信本文",
+    chatEditValidationError: "件名と返信本文は空にできません。",
     chatError: "操作を完了できませんでした。会話を再読み込みしてメールの状態を確認してください。",
 
     drafts_title: "返信下書き",
