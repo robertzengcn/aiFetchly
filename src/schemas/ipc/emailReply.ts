@@ -35,8 +35,11 @@ export const emailReplyDraftDetailInputSchema = lazySchema(() =>
 export const emailReplyDraftUpdateInputSchema = lazySchema(() =>
   z.strictObject({
     id: z.number().int().positive("Draft id is required"),
-    subject: z.string().min(1).max(998),
-    bodyText: z.string().min(1),
+    subject: z.string().trim().min(1, "Subject cannot be empty").max(998),
+    bodyText: z
+      .string()
+      .min(1, "Reply body cannot be empty")
+      .refine((v) => v.trim().length > 0, "Reply body cannot be empty"),
     bodyHtml: z.string().nullable().optional(),
   })
 );

@@ -425,6 +425,11 @@ export function registerEmailReceiveIpcHandlers(): void {
   );
 
   // ---- Reply draft body edit (user reviews/edits an AI draft) ----
+  const EDITABLE_REPLY_DRAFT_STATUSES = new Set([
+    "draft",
+    "approved",
+    "failed",
+  ]);
   registerValidatedHandler(
     EMAIL_REPLY_DRAFT_UPDATE,
     emailReplyDraftUpdateInputSchema,
@@ -432,6 +437,11 @@ export function registerEmailReceiveIpcHandlers(): void {
       const module = new EmailReplyDraftModule();
       const existing = await module.read(input.id);
       if (!existing) throw new Error("emailreceive.draft_not_found");
+      if (!EDITABLE_REPLY_DRAFT_STATUSES.has(existing.status)) {
+        throw new Error(
+          `Cannot edit draft in '${existing.status}' state`
+        );
+      }
 
       // Reliability: route the edit through materializeRevision1 so it appends
       // an immutable revision (subject + body), invalidates any active approval
@@ -828,25 +838,8 @@ export function toAutoReplyAuditDto(e: {
   // structured-data extraction, not English-text parsing (B12 allows deriving
   // from the typed store; parsing `reason`'s [code] bracket is forbidden).
   // Malformed/missing metadata → null fields, never a guessed code.
-  let metadataStage: string | null = null;
-  let metadataCode: string | null = null;
-  if (e.metadataJson) {
-    try {
-      const meta = JSON.parse(e.metadataJson) as unknown;
-      if (meta && typeof meta === "object" && !Array.isArray(meta)) {
-        const stage = (meta as Record<string, unknown>).stage;
-        const code = (meta as Record<string, unknown>).code;
-        if (typeof stage === "string" && stage.length > 0) {
-          metadataStage = stage;
-        }
-        if (typeof code === "string" && code.length > 0) {
-          metadataCode = code;
-        }
-      }
-    } catch {
-      // Malformed metadata — leave both fields null.
-    }
-  }
+  const { stage: metadataStage, code: metadataCode } =
+    parseMetadataStageAndCode(e.metadataJson);
   return {
     id: e.id,
     emailServiceId: e.emailServiceId,
@@ -873,6 +866,31 @@ export function toAutoReplyAuditDto(e: {
     metadataCode,
     createdAt: iso(e.createdAt),
   };
+}
+
+function parseMetadataStageAndCode(metadataJson?: string | null): {
+  stage: string | null;
+  code: string | null;
+} {
+  let stage: string | null = null;
+  let code: string | null = null;
+  if (!metadataJson) return { stage, code };
+  try {
+    const meta = JSON.parse(metadataJson) as unknown;
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+      const rawStage = (meta as Record<string, unknown>).stage;
+      const rawCode = (meta as Record<string, unknown>).code;
+      if (typeof rawStage === "string" && rawStage.length > 0) {
+        stage = rawStage;
+      }
+      if (typeof rawCode === "string" && rawCode.length > 0) {
+        code = rawCode;
+      }
+    }
+  } catch {
+    // Malformed metadata — leave both fields null.
+  }
+  return { stage, code };
 }
 
 function iso(d: Date | null | undefined): string {
