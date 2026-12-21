@@ -123,50 +123,120 @@ describe("WorkspaceModel.findCanonicalPathByWorkspaceKey (FR-04.2)", () => {
     );
   });
 
-  it("prefers a canonical root over the raw pick path", async () => {
-    const model = new WorkspaceModel(tmpDir);
-    await model.upsert({
-      conversationId: "v2-canonical",
-      rootPath: "/tmp/picked-canonical",
+  /**
+   * Design §4.1 precedence (TODO-07): the newest NON-REVOKED row with a
+   * canonical root; else the newest row of any state with a canonical root;
+   * else the NEWEST row's raw pick path. The previous lookup preferred the
+   * newest canonical root even when its binding was revoked, and fell back
+   * to the newest non-revoked raw path instead of the newest row's.
+   */
+  async function seedBinding(
+    conversationId: string,
+    workspaceKey: string,
+    options: {
+      rootPath: string;
+      canonicalRootPath: string | null;
+      approvalState: WorkspaceApprovalState;
+    }
+  ): Promise<void> {
+    await new WorkspaceModel(tmpDir).upsert({
+      conversationId,
       label: null,
+      workspaceKey,
+      ...options,
+    });
+  }
+
+  it("prefers the newest NON-REVOKED canonical root over a newer revoked one", async () => {
+    await seedBinding("v2-older", "ws_mixed", {
+      rootPath: "/tmp/picked-older",
+      canonicalRootPath: "/tmp/canonical-older",
+      approvalState: "approved",
+    });
+    await seedBinding("v2-newer", "ws_mixed", {
+      rootPath: "/tmp/picked-newer",
+      canonicalRootPath: "/tmp/canonical-newer",
       approvalState: "revoked",
-      workspaceKey: "ws_raw",
-      canonicalRootPath: "/tmp/canonical",
     });
-    await model.upsert({
-      conversationId: "v2-raw",
-      rootPath: "/tmp/picked-raw",
-      label: null,
-      approvalState: "pending",
-      workspaceKey: "ws_raw",
+    const model = new WorkspaceModel(tmpDir);
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_mixed")).toBe(
+      "/tmp/canonical-older"
+    );
+  });
+
+  it("falls back to the newest canonical root of ANY state when no eligible row has one", async () => {
+    await seedBinding("v2-older", "ws_allrevoked", {
+      rootPath: "/tmp/picked-older",
+      canonicalRootPath: "/tmp/canonical-older",
+      approvalState: "revoked",
+    });
+    await seedBinding("v2-newer", "ws_allrevoked", {
+      rootPath: "/tmp/picked-newer",
+      canonicalRootPath: "/tmp/canonical-newer",
+      approvalState: "revoked",
+    });
+    const model = new WorkspaceModel(tmpDir);
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_allrevoked")).toBe(
+      "/tmp/canonical-newer"
+    );
+  });
+
+  it("falls back to the NEWEST row's pick path when no canonical root exists (design §4.1)", async () => {
+    await seedBinding("v2-older", "ws_nocan", {
+      rootPath: "/tmp/picked-older",
       canonicalRootPath: null,
+      approvalState: "approved",
     });
-    expect(await model.findCanonicalPathByWorkspaceKey("ws_raw")).toBe(
+    await seedBinding("v2-newer", "ws_nocan", {
+      rootPath: "/tmp/picked-newer",
+      canonicalRootPath: null,
+      approvalState: "revoked",
+    });
+    const model = new WorkspaceModel(tmpDir);
+    // The newest row wins even though it is revoked — the design specifies
+    // "newest row's rootPath", never an approval-filtered raw fallback.
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_nocan")).toBe(
+      "/tmp/picked-newer"
+    );
+  });
+
+  it("resolves raw-only legacy rows (pre-backfill) to the newest pick path", async () => {
+    await seedBinding("v2-legacy-1", "ws_legacy", {
+      rootPath: "/tmp/picked-1",
+      canonicalRootPath: null,
+      approvalState: "approved",
+    });
+    await seedBinding("v2-legacy-2", "ws_legacy", {
+      rootPath: "/tmp/picked-2",
+      canonicalRootPath: null,
+      approvalState: "pending",
+    });
+    const model = new WorkspaceModel(tmpDir);
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_legacy")).toBe(
+      "/tmp/picked-2"
+    );
+  });
+
+  it("an eligible canonical root beats a newer eligible raw path", async () => {
+    await seedBinding("v2-canonical", "ws_pref", {
+      rootPath: "/tmp/picked-canonical",
+      canonicalRootPath: "/tmp/canonical",
+      approvalState: "pending",
+    });
+    await seedBinding("v2-raw", "ws_pref", {
+      rootPath: "/tmp/picked-raw",
+      canonicalRootPath: null,
+      approvalState: "approved",
+    });
+    const model = new WorkspaceModel(tmpDir);
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_pref")).toBe(
       "/tmp/canonical"
     );
   });
 
-  it("falls back to the newest non-revoked row's pick path when no canonical root exists", async () => {
+  it("returns null for a key with no rows", async () => {
     const model = new WorkspaceModel(tmpDir);
-    await model.upsert({
-      conversationId: "v2-y",
-      rootPath: "/tmp/picked-active",
-      label: null,
-      approvalState: "approved",
-      workspaceKey: "ws_nocan",
-      canonicalRootPath: null,
-    });
-    await model.upsert({
-      conversationId: "v2-x",
-      rootPath: "/tmp/picked-revoked",
-      label: null,
-      approvalState: "revoked",
-      workspaceKey: "ws_nocan",
-      canonicalRootPath: null,
-    });
-    expect(await model.findCanonicalPathByWorkspaceKey("ws_nocan")).toBe(
-      "/tmp/picked-active"
-    );
+    expect(await model.findCanonicalPathByWorkspaceKey("ws_absent")).toBeNull();
   });
 });
 

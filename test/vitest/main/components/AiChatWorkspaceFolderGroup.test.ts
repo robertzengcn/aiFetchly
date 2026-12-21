@@ -209,6 +209,26 @@ describe("AiChatWorkspaceFolderGroup — overflow menu (FR-03, AC-04)", () => {
     ).toContain("v-list-item--disabled");
   });
 
+  it("keeps Pin and Delete available for a folder without a canonical path (TODO-07, design §4.1)", async () => {
+    // A folder whose rows carry no resolvable path is exactly the one a user
+    // may want to pin out of the way or delete — only the actions that need
+    // the folder on disk (`+`, Open) are unavailable.
+    const wrapper = mountGroup({ group: visibleGroup({ canonicalRootPath: null }) });
+    expect(wrapper.get('[data-testid="workspace-group-new-chat-ws-a"]').attributes("disabled")).toBeDefined();
+
+    const pin = wrapper.get('[data-testid="workspace-group-pin-ws-a"]');
+    const del = wrapper.get('[data-testid="workspace-group-delete-ws-a"]');
+    expect(pin.classes()).not.toContain("v-list-item--disabled");
+    expect(del.classes()).not.toContain("v-list-item--disabled");
+
+    await wrapper.get('[data-testid="workspace-group-open-folder-ws-a"]').trigger("click");
+    await pin.trigger("click");
+    await del.trigger("click");
+    expect(wrapper.emitted("open-folder")).toBeUndefined();
+    expect(wrapper.emitted("toggle-pin")).toEqual([["ws-a"]]);
+    expect(wrapper.emitted("delete-project")).toEqual([["ws-a"]]);
+  });
+
   it("emits open-folder, toggle-pin and delete-project with the folder key", async () => {
     const wrapper = mountGroup();
     await wrapper.get('[data-testid="workspace-group-open-folder-ws-a"]').trigger("click");

@@ -83,8 +83,13 @@ export class WorkspaceModel extends BaseDb {
    * Sidebar project actions (PRD FR-04): the authoritative on-disk folder for
    * a workspace key, resolved from the DB — never from a renderer-supplied
    * path. Newest row wins (`createdAt` has second precision, so `id` breaks
-   * ties). A row's canonical root is preferred over its raw pick path; when
-   * no row carries one, the newest non-revoked row's pick path is used.
+   * ties).
+   *
+   * Design §4.1 precedence (TODO-07):
+   *   1. the newest NON-REVOKED row that carries a canonical root;
+   *   2. else the newest row of any approval state that carries one;
+   *   3. else the NEWEST row's raw pick path — the design names the newest
+   *      row, never an approval-filtered raw fallback.
    */
   async findCanonicalPathByWorkspaceKey(
     workspaceKey: string
@@ -94,10 +99,14 @@ export class WorkspaceModel extends BaseDb {
       order: { createdAt: "DESC", id: "DESC" },
     });
     if (entities.length === 0) return null;
-    const canonical = entities.find((e) => e.canonicalRootPath);
-    if (canonical?.canonicalRootPath) return canonical.canonicalRootPath;
-    const active = entities.find((e) => e.approvalState !== "revoked");
-    return active?.rootPath ?? entities[0].rootPath ?? null;
+    const eligible = entities.filter((e) => e.approvalState !== "revoked");
+    const preferredCanonical =
+      eligible.find((e) => e.canonicalRootPath) ??
+      entities.find((e) => e.canonicalRootPath);
+    if (preferredCanonical?.canonicalRootPath) {
+      return preferredCanonical.canonicalRootPath;
+    }
+    return entities[0]?.rootPath ?? null;
   }
 
   /**
