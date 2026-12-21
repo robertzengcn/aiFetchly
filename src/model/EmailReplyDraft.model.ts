@@ -174,13 +174,13 @@ export class EmailReplyDraftModel extends BaseDb {
   async updateBody(
     id: number,
     bodyText: string,
-    bodyHtml: string | null
+    bodyHtml: string | null,
+    options?: {
+      allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>;
+      subject?: string;
+    }
   ): Promise<void> {
-    const entity = await this.repository.findOne({ where: { id } });
-    if (!entity) return;
-    entity.bodyText = bodyText;
-    entity.bodyHtml = bodyHtml;
-    await this.repository.save(entity);
+    await this.updateBodyInTxn(id, bodyText, bodyHtml, options);
   }
 
   async markSent(id: number, sentAt: Date): Promise<void> {
@@ -577,10 +577,10 @@ export class EmailReplyDraftModel extends BaseDb {
     const revisionRepo = manager.getRepository(EmailReplyDraftRevisionEntity);
     const approvalRepo = manager.getRepository(EmailReplyApprovalEntity);
 
-    const draft = await draftRepo.findOne({ where: { id: input.draftId } });
-    if (!draft) {
-      throw new Error(`Draft ${input.draftId} not found for revision append`);
-    }
+    const draft = await this.loadDraftForRevisionAppend(
+      draftRepo,
+      input.draftId,
+      input.allowedStatuses);
 
     const latest = await revisionRepo.findOne({
       where: { draftId: input.draftId },
@@ -1932,6 +1932,49 @@ export class EmailReplyDraftModel extends BaseDb {
       return { revisionId: saved.id, status: nextStatus };
     });
   }
+
+  private async updateBodyInTxn(
+    id: number,
+    bodyText: string,
+    bodyHtml: string | null,
+    options?: {
+      allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>;
+      subject?: string;
+    }
+  ): Promise<void> {
+    await runReplyTxn(this.sqliteDb, async (manager) => {
+      const repo = manager.getRepository(EmailReplyDraftEntity);
+      const entity = await repo.findOne({ where: { id } });
+      if (!entity) return;
+      if (
+        options?.allowedStatuses &&
+        !options.allowedStatuses.includes(entity.status)
+      ) {
+        throw new Error(`Cannot edit draft in '${entity.status}' state`);
+      }
+      if (options?.subject !== undefined) {
+        entity.subject = options.subject;
+      }
+      entity.bodyText = bodyText;
+      entity.bodyHtml = bodyHtml;
+      await repo.save(entity);
+    });
+  }
+
+  private async loadDraftForRevisionAppend(
+    draftRepo: Repository<EmailReplyDraftEntity>,
+    draftId: number,
+    allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>
+  ): Promise<EmailReplyDraftEntity> {
+    const draft = await draftRepo.findOne({ where: { id: draftId } });
+    if (!draft) {
+      throw new Error(`Draft ${draftId} not found for revision append`);
+    }
+    if (allowedStatuses && !allowedStatuses.includes(draft.status)) {
+      throw new Error(`Cannot edit draft in '${draft.status}' state`);
+    }
+    return draft;
+  }
 }
 
 /** Inputs and results for the reliability transaction methods above. */
@@ -1967,6 +2010,8 @@ export interface AppendRevisionInput {
    * and for v2 revisions where the service has no configured Reply-To.
    */
   replyToAddress?: string | null;
+  /** Optional transactional status allow-list enforced inside `runReplyTxn`. */
+  allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>;
 }
 
 /**

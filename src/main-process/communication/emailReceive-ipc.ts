@@ -78,6 +78,7 @@ import {
 import {
   EmailMessageClassification,
   EmailReplyStatus,
+  EmailReplyDraftStatus,
 } from "@/entityTypes/emailReceiveTypes";
 import { decodeAddresses } from "@/service/emailReceive/EmailMessageParser";
 import { Token } from "@/modules/token";
@@ -425,11 +426,10 @@ export function registerEmailReceiveIpcHandlers(): void {
   );
 
   // ---- Reply draft body edit (user reviews/edits an AI draft) ----
-  const EDITABLE_REPLY_DRAFT_STATUSES = new Set([
+  const EDITABLE_REPLY_DRAFT_STATUSES: ReadonlyArray<EmailReplyDraftStatus> = [
     "draft",
     "approved",
-    "failed",
-  ]);
+  ];
   registerValidatedHandler(
     EMAIL_REPLY_DRAFT_UPDATE,
     emailReplyDraftUpdateInputSchema,
@@ -437,7 +437,7 @@ export function registerEmailReceiveIpcHandlers(): void {
       const module = new EmailReplyDraftModule();
       const existing = await module.read(input.id);
       if (!existing) throw new Error("emailreceive.draft_not_found");
-      if (!EDITABLE_REPLY_DRAFT_STATUSES.has(existing.status)) {
+      if (!EDITABLE_REPLY_DRAFT_STATUSES.includes(existing.status)) {
         throw new Error(
           `Cannot edit draft in '${existing.status}' state`
         );
@@ -466,12 +466,17 @@ export function registerEmailReceiveIpcHandlers(): void {
           recipientAddress: existing.recipientAddress as string,
           emailServiceId: existing.emailServiceId as number,
           originalMessageId: existing.messageId,
+          allowedStatuses: EDITABLE_REPLY_DRAFT_STATUSES,
         });
       } else {
         await module.updateBody(
           input.id,
           input.bodyText,
-          input.bodyHtml ?? null
+          input.bodyHtml ?? null,
+          {
+            allowedStatuses: EDITABLE_REPLY_DRAFT_STATUSES,
+            subject: input.subject,
+          }
         );
       }
 

@@ -295,6 +295,69 @@ describe("materializeRevision1 — v2 generate/edit wiring core", () => {
       expect(result.smtpUsername).toBe("owner@svc.com");
     });
 
+    it("refuses revision append inside the transaction when draft status is not in allowedStatuses", async () => {
+      const draftId = await seedDraft();
+      await materializeRevision1(draftModel, {
+        draftId,
+        actor: "ai",
+        subject: "Re: Pricing",
+        bodyText: "Original AI body.",
+        bodyHtml: null,
+        senderAddress: "owner@svc.com",
+        recipientAddress: "prospect@example.com",
+        emailServiceId: 7,
+        originalMessageId: 200,
+      });
+
+      for (const blockedStatus of [
+        "sending",
+        "sent",
+        "delivery_unknown",
+        "discarded",
+        "failed",
+      ] as const) {
+        await draftModel.updateStatus(draftId, blockedStatus);
+        await expect(
+          materializeRevision1(draftModel, {
+            draftId,
+            actor: "user",
+            subject: "Re: Concurrent edit",
+            bodyText: "Should not overwrite.",
+            bodyHtml: null,
+            senderAddress: "owner@svc.com",
+            recipientAddress: "prospect@example.com",
+            emailServiceId: 7,
+            originalMessageId: 200,
+            allowedStatuses: ["draft", "approved"],
+          })
+        ).rejects.toThrow(`Cannot edit draft in '${blockedStatus}' state`);
+
+        const after = await draftModel.readAggregate(draftId);
+        expect(after?.status).toBe(blockedStatus);
+        expect(after?.revisionNumber).toBe(1);
+        expect(after?.subject).toBe("Re: Pricing");
+      }
+
+      // Allowed statuses ('draft', 'approved') succeed inside the same gate.
+      await draftModel.updateStatus(draftId, "approved");
+      const edited = await materializeRevision1(draftModel, {
+        draftId,
+        actor: "user",
+        subject: "Re: Approved edit",
+        bodyText: "Updated while approved.",
+        bodyHtml: null,
+        senderAddress: "owner@svc.com",
+        recipientAddress: "prospect@example.com",
+        emailServiceId: 7,
+        originalMessageId: 200,
+        allowedStatuses: ["draft", "approved"],
+      });
+      expect(edited.revisionNumber).toBe(2);
+      const refreshed = await draftModel.readAggregate(draftId);
+      expect(refreshed?.status).toBe("draft");
+      expect(refreshed?.subject).toBe("Re: Approved edit");
+    });
+
     it("fails closed when the email service identity cannot be resolved", async () => {
       // The resolver is fail-closed: it walks ONLY the explicitly named
       // service ids (preferred first, then candidates) and returns null when

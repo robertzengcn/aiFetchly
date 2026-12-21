@@ -145,33 +145,57 @@ function cancelEdit(): void {
   if (saving.value) return;
   editing.value = false;
   validationError.value = false;
+  error.value = false;
 }
 
 async function saveEdit(): Promise<void> {
-  if (saving.value || !draft.value) return;
+  if (
+    saving.value ||
+    busy.value ||
+    !editing.value ||
+    !canEditOrSend.value ||
+    !draft.value
+  ) {
+    return;
+  }
   const trimmedSubject = editSubject.value.trim();
   if (!trimmedSubject || !editBodyText.value.trim()) {
     validationError.value = true;
     return;
   }
   const id = props.draftId;
+  const savedBodyText = editBodyText.value;
   saving.value = true;
   validationError.value = false;
   error.value = false;
+  let persisted = false;
   try {
     await updateEmailReplyDraft({
       id,
       subject: trimmedSubject,
-      bodyText: editBodyText.value,
+      bodyText: savedBodyText,
       bodyHtml: null,
     });
+    persisted = true;
     const refreshed = await getEmailReplyDraft(id);
     if (props.draftId === id) {
       draft.value = refreshed;
       editing.value = false;
     }
   } catch {
-    if (props.draftId === id) error.value = true;
+    if (props.draftId === id) {
+      if (persisted && draft.value) {
+        draft.value = {
+          ...draft.value,
+          subject: trimmedSubject,
+          bodyText: savedBodyText,
+          bodyHtml: null,
+          status: 'draft',
+        };
+        editing.value = false;
+      }
+      error.value = true;
+    }
   } finally {
     if (props.draftId === id) saving.value = false;
   }

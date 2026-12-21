@@ -146,7 +146,9 @@ describe('email review approval', () => {
     );
     await wrapper.get('[data-testid="email-reply-approve-send"]').trigger('click');
     const busyButton = wrapper.get('[data-testid="email-reply-approve-send"]');
+    const editButton = wrapper.get('[data-testid="email-reply-edit"]');
     expect(busyButton.attributes('disabled')).toBeDefined();
+    expect(editButton.attributes('disabled')).toBeDefined();
     expect(busyButton.classes()).toContain('v-btn--loading');
     expect(busyButton.text()).toContain('Sending');
     resolveApprove({ approvalId: 1, token: 'token', revisionId: 1, contentHash: 'hash' });
@@ -156,6 +158,28 @@ describe('email review approval', () => {
 });
 
 describe('email review inline editing', () => {
+  it('shows edit and approve controls when status is approved, and hides both for non-editable statuses', async () => {
+    vi.mocked(getEmailReplyDraft).mockResolvedValueOnce({
+      ...detail,
+      status: 'approved',
+    } as Awaited<ReturnType<typeof getEmailReplyDraft>>);
+    const approvedWrapper = render();
+    await flushPromises();
+    expect(approvedWrapper.find('[data-testid="email-reply-edit"]').exists()).toBe(true);
+    expect(approvedWrapper.find('[data-testid="email-reply-approve-send"]').exists()).toBe(true);
+
+    for (const status of ['failed', 'sending', 'delivery_unknown', 'discarded']) {
+      vi.mocked(getEmailReplyDraft).mockResolvedValueOnce({
+        ...detail,
+        status,
+      } as Awaited<ReturnType<typeof getEmailReplyDraft>>);
+      const w = render();
+      await flushPromises();
+      expect(w.find('[data-testid="email-reply-edit"]').exists()).toBe(false);
+      expect(w.find('[data-testid="email-reply-approve-send"]').exists()).toBe(false);
+    }
+  });
+
   it('opens edit mode with prefilled values, hides approve/send, and cancels cleanly', async () => {
     const wrapper = render();
     await flushPromises();
@@ -177,6 +201,35 @@ describe('email review inline editing', () => {
     expect(wrapper.find('[data-testid="email-reply-approve-send"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('Re: Question');
     expect(wrapper.text()).toContain('Reply content');
+  });
+
+  it('shows saving affordance and disables inputs and buttons while save is in flight', async () => {
+    let resolveSave!: (v: { id: number }) => void;
+    vi.mocked(updateEmailReplyDraft).mockImplementation(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      })
+    );
+    const wrapper = render();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="email-reply-edit"]').trigger('click');
+    await wrapper.get('[data-testid="email-reply-subject-input"]').setValue('Saving subject');
+    await wrapper.get('[data-testid="email-reply-save"]').trigger('click');
+
+    const saveBtn = wrapper.get('[data-testid="email-reply-save"]');
+    const cancelBtn = wrapper.get('[data-testid="email-reply-cancel"]');
+    expect(saveBtn.attributes('disabled')).toBeDefined();
+    expect(saveBtn.classes()).toContain('v-btn--loading');
+    expect(saveBtn.text()).toContain('Saving');
+    expect(cancelBtn.attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="email-reply-subject-input"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="email-reply-body-input"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="email-reply-approve-send"]').exists()).toBe(false);
+
+    resolveSave({ id: 3 });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="email-reply-subject-input"]').exists()).toBe(false);
   });
 
   it('saves edited subject and body, reloads draft, and sends the new revision', async () => {
@@ -254,7 +307,7 @@ describe('email review inline editing', () => {
     expect(wrapper.find('[data-testid="email-reply-validation-error"]').exists()).toBe(true);
   });
 
-  it('keeps edit mode open with user input when save fails', async () => {
+  it('keeps edit mode open with user input when save fails, and clears error on cancel', async () => {
     vi.mocked(updateEmailReplyDraft).mockRejectedValue(new Error('network error'));
     const wrapper = render();
     await flushPromises();
@@ -268,9 +321,39 @@ describe('email review inline editing', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(true);
     expect((wrapper.get('[data-testid="email-reply-subject-input"]').element as HTMLInputElement).value).toBe('Draft subject');
     expect((wrapper.get('[data-testid="email-reply-body-input"]').element as HTMLTextAreaElement).value).toBe('Draft body');
+
+    await wrapper.get('[data-testid="email-reply-cancel"]').trigger('click');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
-  it('exits edit mode when draftId prop changes', async () => {
+  it('exits edit mode with saved text and shows alert if reload fails after updateEmailReplyDraft succeeds', async () => {
+    vi.mocked(updateEmailReplyDraft).mockResolvedValue({ id: 3 });
+    vi.mocked(getEmailReplyDraft)
+      .mockResolvedValueOnce(detail as Awaited<ReturnType<typeof getEmailReplyDraft>>)
+      .mockRejectedValueOnce(new Error('reload failed'));
+
+    const wrapper = render();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="email-reply-edit"]').trigger('click');
+    await wrapper.get('[data-testid="email-reply-subject-input"]').setValue('Persisted subject');
+    await wrapper.get('[data-testid="email-reply-body-input"]').setValue('Persisted body');
+    await wrapper.get('[data-testid="email-reply-save"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="email-reply-subject-input"]').exists()).toBe(false);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Persisted subject');
+    expect(wrapper.text()).toContain('Persisted body');
+  });
+
+  it('exits edit mode, clears validationError and stale inputs on draftId change, and ignores in-flight save from prior draft', async () => {
+    let resolveSave!: (v: { id: number }) => void;
+    vi.mocked(updateEmailReplyDraft).mockImplementation(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      })
+    );
     vi.mocked(getEmailReplyDraft)
       .mockResolvedValueOnce(detail as Awaited<ReturnType<typeof getEmailReplyDraft>>)
       .mockResolvedValueOnce({
@@ -283,13 +366,27 @@ describe('email review inline editing', () => {
     const wrapper = render(3);
     await flushPromises();
     await wrapper.get('[data-testid="email-reply-edit"]').trigger('click');
-    expect(wrapper.find('[data-testid="email-reply-subject-input"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="email-reply-subject-input"]').setValue('   ');
+    await wrapper.get('[data-testid="email-reply-save"]').trigger('click');
+    expect(wrapper.find('[data-testid="email-reply-validation-error"]').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="email-reply-subject-input"]').setValue('Draft 3 unsaved');
+    await wrapper.get('[data-testid="email-reply-save"]').trigger('click');
 
     await wrapper.setProps({ draftId: 4 });
     await flushPromises();
 
     expect(wrapper.find('[data-testid="email-reply-subject-input"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="email-reply-validation-error"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('Re: Other draft');
+
+    // Completing draft 3's save must not overwrite draft 4.
+    resolveSave({ id: 3 });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Re: Other draft');
+
+    await wrapper.get('[data-testid="email-reply-edit"]').trigger('click');
+    expect((wrapper.get('[data-testid="email-reply-subject-input"]').element as HTMLInputElement).value).toBe('Re: Other draft');
   });
 
   it('remounts ReplyDraftReviewCard when currentRevisionId changes after save', async () => {

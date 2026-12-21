@@ -77,11 +77,15 @@ export class EmailReplyDraftModule extends BaseModule {
   async updateBody(
     id: number,
     bodyText: string,
-    bodyHtml: string | null
+    bodyHtml: string | null,
+    options?: {
+      allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>;
+      subject?: string;
+    }
   ): Promise<void> {
     try {
       await this.ensureConnection();
-      await this.draftModel.updateBody(id, bodyText, bodyHtml);
+      await this.draftModel.updateBody(id, bodyText, bodyHtml, options);
     } catch (e) {
       log.error("Error updating draft body:", e);
       throw e;

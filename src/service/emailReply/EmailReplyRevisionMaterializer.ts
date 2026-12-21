@@ -14,6 +14,7 @@ import type {
 } from "@/entityTypes/emailReplyReliabilityTypes";
 import { resolveOutboundIdentity } from "@/service/outboundEmail/resolveOutboundSender";
 import type { ResolvedOutboundIdentity } from "@/service/outboundEmail/resolveOutboundSender";
+import type { EmailReplyDraftStatus } from "@/entityTypes/emailReceiveTypes";
 
 /**
  * Structural type satisfied by both `EmailReplyDraftModel` and
@@ -61,6 +62,8 @@ export async function materializeRevision1(
     originalMessageId: number;
     /** Sanitized generation metadata (prompt/scope/context versions) — no prompts. */
     generationMetadataJson?: string | null;
+    /** Optional transactional status allow-list enforced inside `appendRevision`. */
+    allowedStatuses?: ReadonlyArray<EmailReplyDraftStatus>;
   }
 ): Promise<{
   revisionId: number;
@@ -89,6 +92,7 @@ export async function materializeRevision1(
       sendableAfterApproval: validation.sendableAfterApproval,
       validatorVersion: validation.validatorVersion,
     }),
+    allowedStatuses: input.allowedStatuses,
   });
 
   const envelope: EmailReplyApprovalEnvelope = {

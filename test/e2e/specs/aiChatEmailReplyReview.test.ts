@@ -112,4 +112,5 @@ test('workspace email card lets user edit subject and body before sending', asyn
 
   await card.getByTestId('email-reply-approve-send').click();
   await expect(card).toContainText('Email sent');
+  await expect(card.getByTestId('email-reply-edit')).toHaveCount(0);
 });

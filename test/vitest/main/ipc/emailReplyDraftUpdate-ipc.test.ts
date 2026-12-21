@@ -74,6 +74,9 @@ describe("EMAIL_REPLY_DRAFT_UPDATE IPC & schema", () => {
     expect(
       schema.safeParse({ id: 1, subject: "Re: Hi", bodyText: "  \n\t " }).success
     ).toBe(false);
+    expect(
+      schema.safeParse({ id: 1, subject: "a".repeat(999), bodyText: "Valid" }).success
+    ).toBe(false);
 
     const parsed = schema.parse({
       id: 1,
@@ -84,7 +87,29 @@ describe("EMAIL_REPLY_DRAFT_UPDATE IPC & schema", () => {
     expect(parsed.bodyText).toBe("Updated reply body");
   });
 
-  test.each(["sent", "sending", "delivery_unknown", "discarded"] as const)(
+  test.each([
+    { subject: "", bodyText: "Valid" },
+    { subject: "   ", bodyText: "Valid" },
+    { subject: "Re: Ok", bodyText: "" },
+    { subject: "Re: Ok", bodyText: " \n\t " },
+    { subject: "x".repeat(999), bodyText: "Valid" },
+  ])(
+    "registered handler rejects invalid input end-to-end (%j)",
+    async (badFields) => {
+      const handler = handlers.get(EMAIL_REPLY_DRAFT_UPDATE);
+      expect(handler).toBeDefined();
+      const res = (await handler!(
+        {},
+        JSON.stringify({ id: 10, ...badFields })
+      )) as Envelope;
+
+      expect(res.status).toBe(false);
+      expect(mockDraftRead).not.toHaveBeenCalled();
+      expect(mockMaterializeRevision1).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(["sent", "sending", "delivery_unknown", "discarded", "failed"] as const)(
     "refuses editing draft in '%s' state",
     async (status) => {
       mockDraftRead.mockResolvedValue({
@@ -111,8 +136,8 @@ describe("EMAIL_REPLY_DRAFT_UPDATE IPC & schema", () => {
     }
   );
 
-  test.each(["draft", "approved", "failed"] as const)(
-    "allows editing draft in '%s' state",
+  test.each(["draft", "approved"] as const)(
+    "allows editing draft in '%s' state and passes transactional allowedStatuses",
     async (status) => {
       mockDraftRead.mockResolvedValue({
         id: 11,
@@ -144,8 +169,41 @@ describe("EMAIL_REPLY_DRAFT_UPDATE IPC & schema", () => {
           subject: "Re: Edited",
           bodyText: "Edited body",
           bodyHtml: null,
+          allowedStatuses: ["draft", "approved"],
         })
       );
     }
   );
+
+  test("legacy non-v2 fallback passes subject and allowedStatuses to updateBody", async () => {
+    mockDraftRead.mockResolvedValue({
+      id: 12,
+      status: "draft",
+      senderAddress: null,
+      recipientAddress: null,
+      emailServiceId: null,
+      messageId: 43,
+    });
+
+    const handler = handlers.get(EMAIL_REPLY_DRAFT_UPDATE);
+    const res = (await handler!(
+      {},
+      JSON.stringify({
+        id: 12,
+        subject: "Re: Legacy edit",
+        bodyText: "Legacy edited body",
+      })
+    )) as Envelope<{ id: number }>;
+
+    expect(res.status).toBe(true);
+    expect(mockDraftUpdateBody).toHaveBeenCalledWith(
+      12,
+      "Legacy edited body",
+      null,
+      {
+        allowedStatuses: ["draft", "approved"],
+        subject: "Re: Legacy edit",
+      }
+    );
+  });
 });
