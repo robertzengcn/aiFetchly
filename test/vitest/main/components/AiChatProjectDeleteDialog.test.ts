@@ -176,6 +176,65 @@ describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
     expect(zero.find('[data-testid="delete-project-partial"]').exists()).toBe(false);
   });
 
+  /**
+   * TODO-12: the old code ran `.replace("{count}")` over the ALREADY
+   * translated text, so a project named `Client {count}` was announced as
+   * `Client 2`. Interpolation happens on the untranslated template only.
+   */
+  it("keeps a project name that contains placeholder-like text exactly as spelled (TODO-12)", () => {
+    const wrapper = mountDialog({ projectName: "Client {count}", conversationCount: 2 });
+    const description = wrapper.get('[data-testid="delete-project-description"]').text();
+    expect(description).toContain('Delete "Client {count}" and its 2 chat(s)');
+    expect(description).not.toContain("Client 2");
+
+    const weird = mountDialog({ projectName: "{project} {count}", conversationCount: 3 });
+    expect(weird.get('[data-testid="delete-project-description"]').text()).toContain(
+      '"{project} {count}" and its 3 chat(s)'
+    );
+  });
+
+  it("interpolates the English fallback template correctly when the locale lacks the key (TODO-12)", () => {
+    const bare = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
+    const wrapper = mount(AiChatProjectDeleteDialog, {
+      props: {
+        modelValue: true,
+        projectName: "Client {count}",
+        conversationCount: 2,
+        deleting: false,
+        error: null,
+      },
+      global: {
+        plugins: [bare],
+        stubs: {
+          "v-dialog": {
+            template:
+              '<div v-if="modelValue" role="dialog"><button class="dialog-close-stub" @click="$emit(\'update:modelValue\', false)" /><slot /></div>',
+            props: ["modelValue"],
+            emits: ["update:modelValue"],
+          },
+          "v-card": { template: "<div><slot /></div>" },
+          "v-card-title": { template: "<h2><slot /></h2>" },
+          "v-card-text": { template: "<div><slot /></div>" },
+          "v-card-actions": { template: "<div><slot /></div>" },
+          "v-spacer": { template: "<span />" },
+          "v-icon": { template: "<i />" },
+          "v-btn": {
+            props: ["disabled", "loading"],
+            emits: ["click"],
+            template:
+              '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+          },
+        },
+      },
+    });
+    const description = wrapper.get('[data-testid="delete-project-description"]').text();
+    expect(description).toBe(
+      'Delete "Client {count}" and its 2 chat(s) from AiFetchly? This cannot be undone.'
+    );
+    // The disk-safety notice falls back too, and the title keeps its name.
+    expect(wrapper.text()).toContain("Your local files and folders on disk will not be deleted.");
+  });
+
   it("shows the generic failure message for other errors", () => {
     const wrapper = mountDialog({ error: "failed" });
     expect(wrapper.get('[data-testid="delete-project-error"]').text()).toContain(

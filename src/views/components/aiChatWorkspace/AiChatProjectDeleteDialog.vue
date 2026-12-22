@@ -115,48 +115,74 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const title = computed<string>(
-  () => t("workspaceChat.deleteProjectDialog.title") || "Delete project"
+  () =>
+    translatedOrMissing("workspaceChat.deleteProjectDialog.title", {}) ?? "Delete project"
 );
 
-const description = computed<string>(
-  () =>
-    (
-      t("workspaceChat.deleteProjectDialog.description", {
-        project: props.projectName,
-        count: props.conversationCount,
-      }) ||
-      'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.'
-    )
-      .replace("{project}", props.projectName)
-      .replace("{count}", String(props.conversationCount))
-);
+const DESCRIPTION_FALLBACK =
+  'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.';
+
+/**
+ * TODO-12: interpolate the UNTRANSLATED fallback template only, in a single
+ * pass. The old code ran `.replace("{count}")` on the already-translated text,
+ * so a project named `Client {count}` was shown as `Client 2`.
+ */
+function interpolateTemplate(
+  template: string,
+  params: Record<string, string>
+): string {
+  return template.replace(/\{(\w+)\}/g, (match: string, key: string): string =>
+    Object.prototype.hasOwnProperty.call(params, key) ? params[key] : match
+  );
+}
+
+/** The translated key, or null when the locale has no such message. */
+function translatedOrMissing(key: string, params: Record<string, unknown>): string | null {
+  const text = t(key, params);
+  return text === key ? null : text;
+}
+
+const description = computed<string>(() => {
+  const params = { project: props.projectName, count: props.conversationCount };
+  return (
+    translatedOrMissing("workspaceChat.deleteProjectDialog.description", params) ??
+    interpolateTemplate(DESCRIPTION_FALLBACK, {
+      project: props.projectName,
+      count: String(props.conversationCount),
+    })
+  );
+});
 
 const diskSafetyNotice = computed<string>(
   () =>
-    t("workspaceChat.deleteProjectDialog.diskSafetyNotice") ||
+    translatedOrMissing("workspaceChat.deleteProjectDialog.diskSafetyNotice", {}) ??
     "Your local files and folders on disk will not be deleted."
 );
 
 const cancelLabel = computed<string>(
-  () => t("workspaceChat.deleteProjectDialog.cancel") || "Cancel"
+  () =>
+    translatedOrMissing("workspaceChat.deleteProjectDialog.cancel", {}) ?? "Cancel"
 );
 
 const confirmLabel = computed<string>(
-  () => t("workspaceChat.deleteProjectDialog.confirm") || "Delete project"
+  () =>
+    translatedOrMissing("workspaceChat.deleteProjectDialog.confirm", {}) ?? "Delete project"
 );
 
 const partialText = computed<string>(() => {
   const count = props.partialDeletedCount ?? 0;
   return (
-    t("workspaceChat.deleteProjectDialog.partialDeleted", { count }) ||
-    "{count} chat(s) were already deleted."
-  ).replace("{count}", String(count));
+    translatedOrMissing("workspaceChat.deleteProjectDialog.partialDeleted", { count }) ??
+    interpolateTemplate("{count} chat(s) were already deleted.", {
+      count: String(count),
+    })
+  );
 });
 
 const errorText = computed<string | null>(() => {
   if (props.error === "busy") {
     return (
-      t("workspaceChat.deleteProjectDialog.errorBusy") ||
+      translatedOrMissing("workspaceChat.deleteProjectDialog.errorBusy", {}) ??
       "A conversation in this project is currently running. Stop it before deleting the project."
     );
   }
@@ -164,27 +190,30 @@ const errorText = computed<string | null>(() => {
   // membership each get actionable copy instead of the generic failure.
   if (props.error === "queued") {
     return (
-      t("workspaceChat.deleteProjectDialog.errorQueued") ||
+      translatedOrMissing("workspaceChat.deleteProjectDialog.errorQueued", {}) ??
       "A conversation in this project has a queued turn. Wait for it to finish or cancel it before deleting the project."
     );
   }
   if (props.error === "unverifiable") {
     return (
-      t("workspaceChat.deleteProjectDialog.errorUnverifiable") ||
+      translatedOrMissing("workspaceChat.deleteProjectDialog.errorUnverifiable", {}) ??
       "Could not verify that no chat in this project is running. Try again in a moment."
     );
   }
   if (props.error === "changed") {
     return (
-      t("workspaceChat.deleteProjectDialog.errorChanged", {
+      translatedOrMissing("workspaceChat.deleteProjectDialog.errorChanged", {
         count: props.conversationCount,
-      }) ||
-      "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again."
-    ).replace("{count}", String(props.conversationCount));
+      }) ??
+      interpolateTemplate(
+        "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
+        { count: String(props.conversationCount) }
+      )
+    );
   }
   if (props.error === "failed") {
     return (
-      t("workspaceChat.deleteProjectDialog.errorFailed") ||
+      translatedOrMissing("workspaceChat.deleteProjectDialog.errorFailed", {}) ??
       "Could not delete this project. Please try again."
     );
   }
