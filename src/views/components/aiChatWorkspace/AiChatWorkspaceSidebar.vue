@@ -98,24 +98,25 @@
               variant="text"
               size="x-small"
               class="tree-header-btn"
-              :aria-expanded="!pinnedCollapsed"
+              :aria-expanded="showPinnedSection"
               :aria-label="
-                pinnedCollapsed
-                  ? (t('workspaceChat.sidebar.expandPinned') || 'Expand pinned projects')
-                  : (t('workspaceChat.sidebar.collapsePinned') || 'Collapse pinned projects')
+                showPinnedSection
+                  ? (t('workspaceChat.sidebar.collapsePinned') || 'Collapse pinned projects')
+                  : (t('workspaceChat.sidebar.expandPinned') || 'Expand pinned projects')
               "
+              :disabled="hasSearchQuery"
               data-testid="workspace-pinned-collapse"
               @click="pinnedCollapsed = !pinnedCollapsed"
             >
               <v-icon
-                :icon="pinnedCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up'"
+                :icon="showPinnedSection ? 'mdi-chevron-up' : 'mdi-chevron-down'"
                 size="16"
                 aria-hidden="true"
               />
             </v-btn>
           </span>
         </div>
-        <template v-if="!pinnedCollapsed">
+        <template v-if="showPinnedSection">
           <AiChatWorkspaceFolderGroup
             v-for="group in pinnedGroups"
             :key="group.workspaceKey"
@@ -160,17 +161,18 @@
             variant="text"
             size="x-small"
             class="tree-header-btn"
-            :aria-expanded="!treeCollapsed"
+            :aria-expanded="showTreeSection"
             :aria-label="
-              treeCollapsed
-                ? (t('workspaceChat.sidebar.expand') || 'Expand projects')
-                : (t('workspaceChat.sidebar.collapse') || 'Collapse projects')
+              showTreeSection
+                ? (t('workspaceChat.sidebar.collapse') || 'Collapse projects')
+                : (t('workspaceChat.sidebar.expand') || 'Expand projects')
             "
+            :disabled="hasSearchQuery"
             data-testid="workspace-tree-collapse"
             @click="treeCollapsed = !treeCollapsed"
           >
             <v-icon
-              :icon="treeCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up'"
+              :icon="showTreeSection ? 'mdi-chevron-up' : 'mdi-chevron-down'"
               size="16"
               aria-hidden="true"
             />
@@ -190,7 +192,7 @@
         {{ t('workspaceChat.sidebar.empty') || 'No conversations yet' }}
       </p>
 
-      <template v-if="!treeCollapsed">
+      <template v-if="showTreeSection">
         <AiChatWorkspaceFolderGroup
           v-for="group in unpinnedGroups"
           :key="group.workspaceKey"
@@ -208,7 +210,7 @@
         />
 
       <section
-        v-if="!treeCollapsed && visibleUnassigned.length > 0"
+        v-if="showTreeSection && visibleUnassigned.length > 0"
         class="workspace-group"
         aria-label="Unassigned"
       >
@@ -384,6 +386,22 @@ const treeRefreshing = ref(false);
 
 /** FR-05.3: the Pinned section folds independently of the Project tree. */
 const pinnedCollapsed = ref(false);
+
+/**
+ * TODO-09: a query reveals matches EVERYWHERE. The store already forces each
+ * folder open while searching, but a folded Pinned or Project section used to
+ * unmount every folder inside it, so a query could match a chat and reveal
+ * nothing. While searching, both sections render expanded and their fold
+ * controls are inert; the user's fold preferences are never overwritten, so
+ * clearing the query restores them.
+ */
+const hasSearchQuery = computed(() => workspaceStore.searchQuery.trim().length > 0);
+const showPinnedSection = computed(
+  () => hasSearchQuery.value || !pinnedCollapsed.value
+);
+const showTreeSection = computed(
+  () => hasSearchQuery.value || !treeCollapsed.value
+);
 
 async function refreshTree(): Promise<void> {
   if (treeRefreshing.value) return;

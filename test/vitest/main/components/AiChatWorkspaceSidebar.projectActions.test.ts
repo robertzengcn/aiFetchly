@@ -398,3 +398,86 @@ describe("AiChatWorkspaceSidebar — roving keyboard navigation (FR-07.3, AC-12)
     expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(true);
   });
 });
+
+/**
+ * TODO-09: the store forces individual folders open during a query, but a
+ * COLLAPSED Pinned or Project section unmounted every folder inside it, so a
+ * query could match a chat and reveal nothing. A query now reveals matches in
+ * both sections regardless of their fold; clearing it restores each fold.
+ */
+describe("AiChatWorkspaceSidebar — search across collapsed sections (TODO-09)", () => {
+  it("reveals matches inside a COLLAPSED Project section and restores the fold afterwards", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [projectGroup("ws_a", "Alpha", ["pa1"])];
+    const wrapper = mountSidebar();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="workspace-tree-collapse"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+
+    store.searchQuery = "pa1";
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="workspace-conversation-pa1"]').exists()).toBe(true);
+    const fold = wrapper.get('[data-testid="workspace-tree-collapse"]');
+    expect(fold.attributes("aria-expanded")).toBe("true");
+    // Nothing to fold while searching: the control is inert, the preference untouched.
+    expect(fold.attributes("disabled")).toBeDefined();
+
+    store.searchQuery = "";
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="workspace-tree-collapse"]').attributes("aria-expanded")).toBe("false");
+  });
+
+  it("reveals matches inside a COLLAPSED Pinned section and restores the fold afterwards", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [projectGroup("ws_a", "Alpha", ["pa1"])];
+    store.pinWorkspace("ws_a");
+    const wrapper = mountSidebar();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="workspace-pinned-collapse"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+    // Project stays expanded — the two folds are independent.
+    expect(wrapper.find('[data-testid="workspace-pinned-section"]').exists()).toBe(true);
+
+    store.searchQuery = "pa1";
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-conversation-pa1"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="workspace-pinned-collapse"]').attributes("aria-expanded")).toBe("true");
+
+    store.searchQuery = "";
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workspace-group-ws_a"]').exists()).toBe(false);
+  });
+
+  it("keeps pin order while searching and leaves Project collapsed", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [
+      projectGroup("ws_a", "Alpha", ["pa1"]),
+      projectGroup("ws_b", "Beta", ["pb1"]),
+      projectGroup("ws_c", "Gamma", ["pc1"]),
+    ];
+    store.pinWorkspace("ws_c");
+    store.pinWorkspace("ws_a");
+    const wrapper = mountSidebar();
+    await flushPromises();
+    await wrapper.get('[data-testid="workspace-tree-collapse"]').trigger("click");
+    await flushPromises();
+
+    store.searchQuery = "p";
+    await flushPromises();
+
+    const pinnedSection = wrapper.get('[data-testid="workspace-pinned-section"]');
+    expect(
+      pinnedSection.findAll('[data-testid^="workspace-group-ws_"]').map((g) => g.attributes("data-testid"))
+    ).toEqual(["workspace-group-ws_c", "workspace-group-ws_a"]);
+    // ws_b is not pinned: it sits in the (folded) Project section, revealed by the search.
+    const tree = wrapper.get('[data-testid="workspace-tree"]');
+    expect(tree.find('[data-testid="workspace-group-ws_b"]').exists()).toBe(true);
+    expect(tree.find('[data-testid="workspace-conversation-pb1"]').exists()).toBe(true);
+  });
+});
