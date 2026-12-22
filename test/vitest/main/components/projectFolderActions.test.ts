@@ -83,7 +83,7 @@ function projectGroup(
   };
 }
 
-function bindingRecord(): WorkspaceRecord {
+function bindingRecord(overrides: Partial<WorkspaceRecord> = {}): WorkspaceRecord {
   return {
     id: 7,
     conversationId: "v2-new",
@@ -94,6 +94,7 @@ function bindingRecord(): WorkspaceRecord {
     createdAt: "2026-12-09T00:00:00.000Z",
     approvedAt: null,
     revokedAt: null,
+    ...overrides,
   };
 }
 

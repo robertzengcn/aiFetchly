@@ -148,6 +148,7 @@ import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { aiChatQueueCounters } from "@/service/AIChatQueueCounters";
 import type { CommonMessage } from "@/entityTypes/commonType";
 import type {
+  ClearConversationReport,
   DeleteProjectFailureProgress,
   DeleteProjectResponse,
   OpenProjectFolderResponse,
@@ -668,7 +669,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
       .mockImplementation(async function mockDelete(
         this: AIChatConversationModule,
         conversationId: string
-      ): Promise<void> {
+      ): Promise<ClearConversationReport> {
         if (conversationId === failing) throw new Error("disk I/O error");
         return realDelete.call(this, conversationId);
       });

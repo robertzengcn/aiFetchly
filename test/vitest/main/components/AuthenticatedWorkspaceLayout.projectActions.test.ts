@@ -107,6 +107,10 @@ const ChatStub = defineComponent({
 
 /** Captures the selection API the layout provides to the center surface. */
 let capturedSelectionApi: ChatWorkspaceSelectionApi | null = null;
+/** TS cannot see assignments made inside the probe's setup closure. */
+function selectionApi(): ChatWorkspaceSelectionApi | null {
+  return capturedSelectionApi;
+}
 const SelectionProbe = defineComponent({
   setup() {
     capturedSelectionApi = inject(CHAT_WORKSPACE_SELECTION_KEY, null);
@@ -262,8 +266,11 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
   it("+ on an UNNAMED project folder sends a payload the production IPC schema accepts (TODO-01, AC-03)", async () => {
     // No explicit label on the binding: displayName is "" and the sidebar
     // derives the visible name from the folder path.
-    const unnamed = sidebarResponse();
-    unnamed.workspaces[0] = { ...unnamed.workspaces[0], displayName: "" };
+    const named = sidebarResponse();
+    const unnamed = {
+      ...named,
+      workspaces: [{ ...named.workspaces[0], displayName: "" }],
+    };
     apiMocks.bootstrapWorkspace.mockResolvedValue(unnamed);
     setWorkspaceMock.mockResolvedValue(bindingRecord("pending"));
     approveWorkspaceMock.mockResolvedValue(bindingRecord("approved"));
@@ -291,7 +298,7 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
     await mountLayout({ routeComponent: SelectionProbe, landOnChatRoute: true });
     expect(capturedSelectionApi).not.toBeNull();
 
-    await capturedSelectionApi?.createChat({
+    await selectionApi()?.createChat({
       workspaceKey: "ws_a",
       rootPath: "/tmp/project-a",
       label: "Alpha",
@@ -336,7 +343,7 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
     capturedSelectionApi = null;
     await mountLayout({ routeComponent: SelectionProbe, landOnChatRoute: true });
 
-    await capturedSelectionApi?.createChat();
+    await selectionApi()?.createChat();
     await flushPromises();
 
     expect(setWorkspaceMock).not.toHaveBeenCalled();

@@ -53,6 +53,12 @@ export function deleteProjectErrorCode(message: string): DeleteProjectErrorCode 
   return "failed";
 }
 
+/** The slice of a failure envelope's progress the renderer acts on (TODO-06). */
+export type DeleteProjectProgress = Pick<
+  DeleteProjectFailureProgress,
+  "deletedConversationIds" | "movedConversationIds"
+>;
+
 /**
  * TODO-06: progress a `status:false` delete envelope carries next to `msg`
  * (which chats WERE removed before the loop stopped). Untrusted shape —
@@ -60,7 +66,7 @@ export function deleteProjectErrorCode(message: string): DeleteProjectErrorCode 
  */
 export function deleteFailureProgress(
   err: unknown
-): DeleteProjectFailureProgress | null {
+): DeleteProjectProgress | null {
   if (!(err instanceof IpcRequestError) || !err.data || typeof err.data !== "object") {
     return null;
   }
@@ -336,7 +342,7 @@ export function useProjectFolderActions(
    */
   async function reconcilePartialDeletion(
     target: DeleteProjectTarget,
-    progress: DeleteProjectFailureProgress
+    progress: DeleteProjectProgress
   ): Promise<void> {
     await reconcileDeletedConversations(progress.deletedConversationIds);
     deletePartialDeletedCount.value = progress.deletedConversationIds.length;

@@ -72,8 +72,11 @@ describe("wslPathToWindows (TODO-08)", () => {
         _options: unknown,
         callback: (err: NodeJS.ErrnoException | null, stdout: string) => void
       ): void => {
-        const err = new Error("wslpath: timeout") as NodeJS.ErrnoException;
-        err.killed = true;
+        // promisify reports a timeout as an error with `killed` (a spawn
+        // timeout field, not part of ErrnoException's declared shape).
+        const err = Object.assign(new Error("wslpath: timeout"), {
+          killed: true,
+        }) as NodeJS.ErrnoException;
         callback(err, "");
       }
     );

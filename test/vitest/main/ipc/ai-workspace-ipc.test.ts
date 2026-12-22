@@ -406,7 +406,7 @@ describe("AI workspace IPC strict project binding", () => {
     })) as CommonMessage<{ id: number }>;
 
     expect(result.status).toBe(true);
-    expect(result.data.id).toBe(12);
+    expect(result.data?.id).toBe(12);
     expect(removeBindingMock).not.toHaveBeenCalled();
   });
 });
