@@ -481,3 +481,92 @@ describe("AiChatWorkspaceSidebar — search across collapsed sections (TODO-09)"
     expect(tree.find('[data-testid="workspace-conversation-pb1"]').exists()).toBe(true);
   });
 });
+
+/**
+ * TODO-10: keyboard focus must survive the folder menu, pin/unpin and the
+ * dialog. ArrowUp/ArrowDown on the More activator used to open the menu AND
+ * fall through to the tree's "non-row → first row" fallback; pinning moved the
+ * folder to another section and stranded focus on the document body.
+ */
+describe("AiChatWorkspaceSidebar — focus across menu and pin transitions (TODO-10)", () => {
+  it("leaves ArrowDown on the More activator to Vuetify — focus is not yanked to the first row", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [projectGroup("ws_a", "Alpha", ["pa1"])];
+    const wrapper = mountSidebar({}, true);
+    await flushPromises();
+
+    const activator = wrapper.get('[data-testid="workspace-group-menu-ws_a"]');
+    (activator.element as HTMLElement).focus();
+    expect(document.activeElement).toBe(activator.element);
+
+    await activator.trigger("keydown", { key: "ArrowDown" });
+    await activator.trigger("keydown", { key: "ArrowUp" });
+    expect(document.activeElement).toBe(activator.element);
+
+    wrapper.unmount();
+  });
+
+  it("ignores an arrow key another control already handled (defaultPrevented)", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [projectGroup("ws_a", "Alpha", ["pa1"])];
+    const wrapper = mountSidebar({}, true);
+    await flushPromises();
+
+    const rows = wrapper.findAll('button[data-nav-row]');
+    const header = rows.find((r) => r.attributes("data-nav-row") === "group")!;
+    const headerEl = header.element as HTMLElement;
+    headerEl.addEventListener("keydown", (event: Event): void => event.preventDefault());
+    headerEl.focus();
+    headerEl.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })
+    );
+    expect(document.activeElement).toBe(headerEl);
+    // The folder's collapsed state is untouched too (ArrowDown was not ours).
+    expect(store.collapsedWorkspaceKeys.has("ws_a")).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it("still enters the roving chain when the tree container itself has focus", async () => {
+    const store = useChatWorkspaceStore();
+    store.workspaces = [projectGroup("ws_a", "Alpha", ["pa1"])];
+    const wrapper = mountSidebar({}, true);
+    await flushPromises();
+
+    const tree = wrapper.get('[data-testid="workspace-tree"]').element as HTMLElement;
+    tree.setAttribute("tabindex", "-1");
+    tree.focus();
+    tree.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })
+    );
+    const rows = wrapper.findAll('button[data-nav-row]');
+    expect(document.activeElement).toBe(rows[0].element);
+
+    wrapper.unmount();
+  });
+
+  it("moves focus to the folder's control after pinning, and back after unpinning", async () => {
+    const wrapper = await mountSeeded(true);
+    const activator = wrapper.get('[data-testid="workspace-group-menu-ws_b"]');
+    (activator.element as HTMLElement).focus();
+
+    await wrapper.get('[data-testid="workspace-group-pin-ws_b"]').trigger("click");
+    await flushPromises();
+
+    const pinnedActivator = wrapper.get('[data-testid="workspace-group-menu-ws_b"]');
+    expect(document.activeElement).toBe(pinnedActivator.element);
+    expect(
+      pinnedActivator.element.closest('[data-testid="workspace-pinned-section"]')
+    ).not.toBeNull();
+
+    await wrapper.get('[data-testid="workspace-group-pin-ws_b"]').trigger("click");
+    await flushPromises();
+    const unpinnedActivator = wrapper.get('[data-testid="workspace-group-menu-ws_b"]');
+    expect(document.activeElement).toBe(unpinnedActivator.element);
+    expect(
+      unpinnedActivator.element.closest('[data-testid="workspace-pinned-section"]')
+    ).toBeNull();
+
+    wrapper.unmount();
+  });
+});

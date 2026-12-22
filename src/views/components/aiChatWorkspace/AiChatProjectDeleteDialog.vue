@@ -1,15 +1,18 @@
 <template>
+  <!-- TODO-10: Vuetify owns role="dialog" on its overlay element, so the
+       accessible name must reference the title from THERE (aria-labelledby),
+       not live on the inner card only. -->
   <v-dialog
     :model-value="modelValue"
     max-width="440"
+    aria-labelledby="delete-project-dialog-title"
     @update:model-value="onToggle"
   >
-    <v-card
-      v-if="modelValue"
-      data-testid="delete-project-dialog"
-      :aria-label="title"
-    >
-      <v-card-title class="d-flex align-center gap-2">
+    <v-card v-if="modelValue" data-testid="delete-project-dialog">
+      <v-card-title
+        id="delete-project-dialog-title"
+        class="d-flex align-center gap-2"
+      >
         <v-icon icon="mdi-delete-outline" size="20" aria-hidden="true" />
         {{ title }}
       </v-card-title>
@@ -99,8 +102,12 @@ const props = defineProps<{
   partialDeletedCount?: number | null;
 }>();
 
+// TODO-10: ONE cancellation signal. The dialog used to emit both `cancel` and
+// `update:modelValue(false)` and the parent listened to both, so every cancel
+// ran the close handler twice — the second run found the saved activator
+// already cleared and re-scheduled focus onto the first tree row, overriding
+// the intended focus restoration. The parent owns `modelValue`.
 const emit = defineEmits<{
-  (e: "update:modelValue", value: boolean): void;
   (e: "confirm"): void;
   (e: "cancel"): void;
 }>();
@@ -193,15 +200,11 @@ function onConfirm(): void {
 function onCancel(): void {
   if (props.deleting) return;
   emit("cancel");
-  emit("update:modelValue", false);
 }
 
+/** Vuetify closes the overlay on Escape / backdrop: that is a cancel too. */
 function onToggle(value: boolean): void {
-  if (!value) {
-    onCancel();
-    return;
-  }
-  emit("update:modelValue", true);
+  if (!value) onCancel();
 }
 </script>
 

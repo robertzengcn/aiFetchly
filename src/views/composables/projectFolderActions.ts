@@ -410,7 +410,9 @@ export function useProjectFolderActions(
   }
 
   function onCancelDeleteProject(): void {
-    if (deleteProjectLoading.value) return;
+    // A closed dialog has nothing to cancel — a second signal must never
+    // schedule another (fallback) focus restoration (TODO-10).
+    if (deleteProjectLoading.value || deleteTarget.value === null) return;
     closeDeleteDialog();
   }
 

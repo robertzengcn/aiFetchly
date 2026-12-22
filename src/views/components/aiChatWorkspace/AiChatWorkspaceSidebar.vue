@@ -129,7 +129,7 @@
             @rename-conversation="emit('rename', $event)"
             @new-chat="emit('new-chat-in-project', $event)"
             @open-folder="emit('open-project-folder', $event)"
-            @toggle-pin="workspaceStore.toggleWorkspacePinned($event)"
+            @toggle-pin="onTogglePin"
             @delete-project="emit('delete-project', $event)"
           />
         </template>
@@ -205,7 +205,7 @@
           @rename-conversation="emit('rename', $event)"
           @new-chat="emit('new-chat-in-project', $event)"
           @open-folder="emit('open-project-folder', $event)"
-          @toggle-pin="workspaceStore.toggleWorkspacePinned($event)"
+          @toggle-pin="onTogglePin"
           @delete-project="emit('delete-project', $event)"
         />
 
@@ -316,7 +316,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
@@ -403,6 +403,29 @@ const showTreeSection = computed(
   () => hasSearchQuery.value || !treeCollapsed.value
 );
 
+/**
+ * TODO-10: pin/unpin moves the folder to another rendered section, so the
+ * control that had focus (the menu activator the menu returns focus to) is
+ * unmounted with it and focus fell to the document body. Focus follows the
+ * folder: after the move, its menu activator (else its header) is focused —
+ * only when the move actually left focus stranded outside the tree.
+ */
+function onTogglePin(workspaceKey: string): void {
+  workspaceStore.toggleWorkspacePinned(workspaceKey);
+  void nextTick(() => {
+    const active = document.activeElement;
+    const tree = document.querySelector<HTMLElement>('[data-testid="workspace-tree"]');
+    if (active instanceof HTMLElement && tree?.contains(active)) return;
+    const moved = document.querySelector<HTMLElement>(
+      `[data-testid="workspace-group-menu-${workspaceKey}"]`
+    );
+    const header = document.querySelector<HTMLElement>(
+      `button[data-nav-row="group"][data-workspace-key="${workspaceKey}"]`
+    );
+    (moved ?? header)?.focus();
+  });
+}
+
 async function refreshTree(): Promise<void> {
   if (treeRefreshing.value) return;
   treeRefreshing.value = true;
@@ -467,15 +490,24 @@ function onTreeKeydown(event: KeyboardEvent): void {
   if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
     return;
   }
+  // TODO-10: a key another control already handled (Vuetify's menu activator
+  // opens its menu on ArrowDown/ArrowUp) is not the tree's to reinterpret.
+  if (event.defaultPrevented) return;
   const tree = event.currentTarget as HTMLElement;
   const rows = Array.from(
     tree.querySelectorAll<HTMLElement>("button[data-nav-row]")
   );
   const active = document.activeElement as HTMLElement | null;
   const index = active ? rows.indexOf(active) : -1;
-  if (index === -1 && rows.length > 0 && event.key !== "ArrowLeft") {
-    event.preventDefault();
-    rows[0].focus();
+  if (index === -1) {
+    // Focus on the tree itself: arrows enter the roving chain. Focus on a
+    // SIBLING CONTROL inside the tree (folder `+`, menu activator, header
+    // buttons): the control owns its keys — never yank focus to the first row.
+    if (active !== tree) return;
+    if (rows.length > 0 && event.key !== "ArrowLeft") {
+      event.preventDefault();
+      rows[0].focus();
+    }
     return;
   }
   const row = rows[index];

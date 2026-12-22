@@ -61,7 +61,6 @@
       :partial-deleted-count="projectActions.deletePartialDeletedCount.value"
       @confirm="() => void projectActions.onConfirmDeleteProject()"
       @cancel="projectActions.onCancelDeleteProject()"
-      @update:model-value="(v) => !v && projectActions.onCancelDeleteProject()"
     />
   </AppWorkspaceShell>
 </template>

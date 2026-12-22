@@ -49,9 +49,11 @@ function mountDialog(
       plugins: [i18n],
       stubs: {
         // The stub's button stands in for the dialog's Escape / backdrop path.
+        // Stands in for Vuetify's overlay: role="dialog" lives on THIS root
+        // and the component's attrs (aria-labelledby) fall through to it.
         "v-dialog": {
           template:
-            '<div v-if="modelValue"><button class="dialog-close-stub" @click="$emit(\'update:modelValue\', false)" /><slot /></div>',
+            '<div v-if="modelValue" role="dialog"><button class="dialog-close-stub" @click="$emit(\'update:modelValue\', false)" /><slot /></div>',
           props: ["modelValue"],
           emits: ["update:modelValue"],
         },
@@ -92,12 +94,24 @@ describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
     expect(wrapper.find('[data-testid="delete-project-dialog"]').exists()).toBe(false);
   });
 
+  // TODO-10: exactly ONE cancellation signal — the parent owns modelValue, and
+  // a second signal used to run its close handler twice (re-scheduling focus
+  // onto the first tree row instead of the opening control).
   it("cancel closes without confirming; cancel changes nothing", async () => {
     const wrapper = mountDialog();
     await wrapper.get('[data-testid="delete-project-cancel"]').trigger("click");
     expect(wrapper.emitted("confirm")).toBeUndefined();
     expect(wrapper.emitted("cancel")).toHaveLength(1);
-    expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  });
+
+  it("names the dialog element for assistive tech via aria-labelledby (TODO-10)", () => {
+    const wrapper = mountDialog();
+    // The stub's root stands in for Vuetify's overlay element (role=dialog).
+    const dialog = wrapper.get("[role=\"dialog\"]");
+    const titleId = dialog.attributes("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(wrapper.get(`#${titleId}`).text()).toContain("Delete project");
   });
 
   it("confirm emits confirm exactly once (the parent performs the deletion)", async () => {
@@ -169,11 +183,11 @@ describe("AiChatProjectDeleteDialog (FR-06.1 / FR-07.5, AC-08)", () => {
     );
   });
 
-  it("closes on Escape when idle", async () => {
+  it("closes on Escape when idle — one cancel, no second close signal (TODO-10)", async () => {
     const wrapper = mountDialog();
     await wrapper.get(".dialog-close-stub").trigger("click");
     await flushPromises();
     expect(wrapper.emitted("cancel")).toHaveLength(1);
-    expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });
 });

@@ -768,3 +768,30 @@ describe("useProjectFolderActions — recoverable deletion (TODO-06)", () => {
     expect(actions.deleteTarget.value).toBeNull();
   });
 });
+
+describe("useProjectFolderActions — dialog focus restoration (TODO-10)", () => {
+  it("a repeated cancel after the dialog closed is a no-op and restores focus exactly once", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    const tree = document.createElement("nav");
+    tree.setAttribute("data-testid", "workspace-tree");
+    const firstRow = document.createElement("button");
+    firstRow.setAttribute("data-nav-row", "group");
+    tree.appendChild(firstRow);
+    document.body.appendChild(tree);
+    const focusSpy = vi.spyOn(firstRow, "focus");
+    try {
+      actions.onRequestDeleteProject("ws_a", null);
+      // The dialog component used to signal cancel twice (cancel + update:modelValue).
+      actions.onCancelDeleteProject();
+      actions.onCancelDeleteProject();
+      await flushPromises();
+      expect(actions.deleteTarget.value).toBeNull();
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(firstRow);
+    } finally {
+      focusSpy.mockRestore();
+      document.body.removeChild(tree);
+    }
+  });
+});
