@@ -170,6 +170,20 @@ describe("T03: ComputerUseWindowPicker", () => {
     await flushPromises();
     expect(validateComputerUseHotkey).toHaveBeenCalledWith("Ctrl+Alt+Shift+S");
   });
+  it("only persists explicit input permission choices", async () => {
+    const wrapper = mount(ComputerUseWindowPicker, {
+      global: { plugins: [i18n], stubs: STUBS },
+    });
+    await flushPromises();
+    const toggle = wrapper.getComponent(STUBS.VSwitch);
+    toggle.vm.$emit("update:modelValue", null);
+    await flushPromises();
+    expect(saveComputerUseSettings).not.toHaveBeenCalled();
+    toggle.vm.$emit("update:modelValue", true);
+    await flushPromises();
+    expect(saveComputerUseSettings).toHaveBeenCalledWith({ inputEnabled: true });
+  });
+
 });
 
 describe("T03: 6-locale i18n coverage (en, zh, es, fr, de, ja)", () => {

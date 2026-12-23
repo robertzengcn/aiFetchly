@@ -149,7 +149,8 @@ async function onValidateHotkey(): Promise<void> {
   }
 }
 
-async function onToggleInput(enabled: boolean): Promise<void> {
+async function onToggleInput(enabled: boolean | null): Promise<void> {
+  if (enabled === null) return;
   lastError.value = "";
   try {
     const updated = await saveComputerUseSettings({ inputEnabled: enabled });

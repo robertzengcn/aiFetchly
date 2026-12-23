@@ -426,7 +426,7 @@ function clearScreenshot(): void {
 }
 
 /** Decode a raw or data-URL base64 payload. Invalid input returns null. */
-function bytesFromBase64(value: string): Uint8Array | null {
+function bytesFromBase64(value: string): Uint8Array<ArrayBuffer> | null {
   const payload = value.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
   if (payload.length === 0 || payload.length % 4 !== 0) {
     return null;
