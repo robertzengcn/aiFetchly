@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
-import plist, { type PlistValue } from "plist";
+import * as plist from "plist";
+import type { PlistValue } from "plist";
 
 type RunCommand = (command: string, args: readonly string[]) => string;
 
