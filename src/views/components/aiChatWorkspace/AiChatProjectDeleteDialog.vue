@@ -35,7 +35,7 @@
         <!-- TODO-06: a retry after a partial failure must say what already
              happened, so the user never assumes nothing was deleted. -->
         <p
-          v-if="partialDeletedCount !== null && partialDeletedCount > 0"
+          v-if="hasPartialProgress"
           role="status"
           class="text-caption mt-2"
           data-testid="delete-project-partial"
@@ -167,6 +167,10 @@ const cancelLabel = computed<string>(
 const confirmLabel = computed<string>(
   () =>
     translatedOrMissing("workspaceChat.deleteProjectDialog.confirm", {}) ?? "Delete project"
+);
+
+const hasPartialProgress = computed<boolean>(
+  () => (props.partialDeletedCount ?? 0) > 0
 );
 
 const partialText = computed<string>(() => {
