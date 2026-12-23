@@ -4053,6 +4053,7 @@ export default {
         "このプロジェクトフォルダにアクセスできませんでした。アクセス権限を確認してください。",
       openFolderNotFound:
         "プロジェクトフォルダがディスク上で見つかりませんでした。",
+      openFolderUnconfirmed: "ファイルマネージャーでプロジェクトフォルダーが開いたことを確認できませんでした。",
       openFolderFailed:
         "ファイルマネージャーでプロジェクトフォルダを開けませんでした。",
       newChatInProjectFailed:

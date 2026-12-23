@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseModule } from "@/modules/baseModule";
 import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { AIChatRunEntity } from "@/entity/AIChatRun.entity";
@@ -19,8 +20,14 @@ export class AIChatRunModule extends BaseModule {
     sourceId?: string | null;
     resourceClass?: "general" | "browser" | "cpu" | "artifact_batch";
   }): Promise<AIChatRunEntity> {
-    await this.ensureConnection();
-    return this.getModel().createRun(input);
+    const release = reserveConversationWrite(input.conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      await this.ensureConnection();
+      return await this.getModel().createRun(input);
+    } finally {
+      release();
+    }
   }
 
   async getByRunId(runId: string): Promise<AIChatRunEntity | null> {

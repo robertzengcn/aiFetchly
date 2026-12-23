@@ -4129,6 +4129,7 @@ export default {
       openFolderNotDirectory: "This project path is not a folder.",
       openFolderInaccessible:
         "This project folder could not be accessed. Check its permissions.",
+      openFolderUnconfirmed: "AiFetchly could not confirm that the file manager opened the project folder.",
       openFolderFailed: "Could not open project folder in File Explorer.",
       newChatInProjectFailed: "Could not start a new chat in this project.",
       deleteProjectCleanupWarnings:

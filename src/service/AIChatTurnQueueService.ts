@@ -21,7 +21,7 @@ import {
   type AIChatPendingModuleErrorCode,
 } from "@/modules/AIChatPendingMessageModule";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
-import { isConversationFenced } from "@/service/ConversationDeletionFence";
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { userSafeError, pendingErrorCode } from "@/service/AIChatErrorMapper";
 import { log } from "@/modules/Logger";
@@ -601,17 +601,25 @@ export class AIChatTurnQueueService {
         "AI features are not enabled on this plan."
       );
     }
-    // Sidebar project actions TODO-05: a conversation whose records are being
-    // deleted admits no new turn — the queue is the single dispatch authority,
-    // so refusing here keeps a member that passed the delete preflight idle
-    // until its records are gone.
-    if (isConversationFenced(input.request.conversationId ?? "")) {
+    const release = reserveConversationWrite(input.request.conversationId ?? "");
+    if (!release) {
       throw new AIChatTurnQueueError(
         "CONVERSATION_DELETE_IN_PROGRESS",
         "This conversation is being deleted. Choose another conversation."
       );
     }
+    try {
+      return await this.persistSubmission(input);
+    } finally {
+      release();
+    }
+  }
 
+  private async persistSubmission(input: {
+    readonly clientRequestId: string;
+    readonly request: ChatV2StreamRequest;
+    readonly forceQueue?: boolean;
+  }): Promise<AIChatPendingCreateResult> {
     const runtimeStatus = this.deps.engine.getConversationRuntimeStatus(
       input.request.conversationId ?? ""
     );

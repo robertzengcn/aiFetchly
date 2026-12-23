@@ -342,7 +342,7 @@ export const deleteProjectRequestSchema = z
   .object({
     workspaceKey: workspaceKeySchema,
     confirm: z.literal(true),
-    expectedConversationIds: z.array(conversationIdSchema).max(5_000).optional(),
+    expectedConversationIds: z.array(conversationIdSchema),
   })
   .strict();
 

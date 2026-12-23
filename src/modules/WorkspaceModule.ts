@@ -23,6 +23,7 @@ export interface SetWorkspaceOptions {
    * the sidebar's `+`, which only knows the folder as it was at bootstrap.
    */
   readonly expectedWorkspaceKey?: string;
+  readonly inheritProjectApproval?: boolean;
 }
 
 export class WorkspaceModule extends BaseModule {
@@ -36,10 +37,6 @@ export class WorkspaceModule extends BaseModule {
   ): Promise<WorkspaceRecord> {
     await this.ensureConnection();
     const model = this.model();
-
-    // Check for existing non-revoked workspace for this conversation
-    const existing = await model.findByConversation(input.conversationId);
-    void existing;
 
     // Resolve the stable grouping key at BIND time (bugfix 2026-11-02):
     // the workspace-key backfill only runs once per process at the first
@@ -64,8 +61,14 @@ export class WorkspaceModule extends BaseModule {
           `project_folder_changed: expected ${options.expectedWorkspaceKey}, resolved ${resolution.workspaceKey}`
         );
       }
-      workspaceKey = resolution.workspaceKey;
-      canonicalRootPath = resolution.canonicalRootPath;
+      return model.bindProjectConversation({
+        conversationId: input.conversationId,
+        rootPath: input.rootPath,
+        label: input.label ?? null,
+        workspaceKey: resolution.workspaceKey,
+        canonicalRootPath: resolution.canonicalRootPath,
+        inheritProjectApproval: options.inheritProjectApproval === true,
+      });
     } else {
       try {
         const resolution = await keyService.resolve(input.rootPath);
@@ -89,15 +92,6 @@ export class WorkspaceModule extends BaseModule {
       workspaceKey,
       canonicalRootPath,
     });
-  }
-
-  /**
-   * Compensating step for a strict binding whose follow-up persistence failed
-   * (TODO-02): remove the just-created row so no binding outlives the chat.
-   */
-  async removeBindingById(id: number): Promise<boolean> {
-    await this.ensureConnection();
-    return this.model().removeById(id);
   }
 
   async getActiveWorkspace(

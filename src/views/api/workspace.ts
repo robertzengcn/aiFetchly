@@ -24,6 +24,7 @@ export interface SetWorkspacePayload {
    * `project_folder_*` code and writes nothing.
    */
   expectedWorkspaceKey?: string;
+  inheritProjectApproval?: boolean;
 }
 
 /**
@@ -41,7 +42,10 @@ function toSetWorkspaceRequest(payload: SetWorkspacePayload): WorkspaceSetReques
     rootPath: payload.rootPath,
     ...(label === undefined ? {} : { label }),
     ...(payload.expectedWorkspaceKey
-      ? { expectedWorkspaceKey: payload.expectedWorkspaceKey }
+      ? {
+          expectedWorkspaceKey: payload.expectedWorkspaceKey,
+          ...(payload.inheritProjectApproval ? { inheritProjectApproval: true } : {}),
+        }
       : {}),
   };
 }

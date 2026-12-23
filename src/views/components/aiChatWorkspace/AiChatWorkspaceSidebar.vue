@@ -403,26 +403,20 @@ const showTreeSection = computed(
   () => hasSearchQuery.value || !treeCollapsed.value
 );
 
-/**
- * TODO-10: pin/unpin moves the folder to another rendered section, so the
- * control that had focus (the menu activator the menu returns focus to) is
- * unmounted with it and focus fell to the document body. Focus follows the
- * folder: after the move, its menu activator (else its header) is focused —
- * only when the move actually left focus stranded outside the tree.
- */
+/** Restore focus when the menu's folder moves to a different section. */
 function onTogglePin(workspaceKey: string): void {
   workspaceStore.toggleWorkspacePinned(workspaceKey);
+  const destination = workspaceStore.isWorkspacePinned(workspaceKey)
+    ? "workspace-pinned-collapse"
+    : "workspace-tree-collapse";
   void nextTick(() => {
     const active = document.activeElement;
     const tree = document.querySelector<HTMLElement>('[data-testid="workspace-tree"]');
     if (active instanceof HTMLElement && tree?.contains(active)) return;
-    const moved = document.querySelector<HTMLElement>(
+    const target = tree?.querySelector<HTMLElement>(
       `[data-testid="workspace-group-menu-${workspaceKey}"]`
-    );
-    const header = document.querySelector<HTMLElement>(
-      `button[data-nav-row="group"][data-workspace-key="${workspaceKey}"]`
-    );
-    (moved ?? header)?.focus();
+    ) ?? tree?.querySelector<HTMLElement>(`[data-testid="${destination}"]:not(:disabled)`) ?? tree;
+    target?.focus();
   });
 }
 

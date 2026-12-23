@@ -148,13 +148,13 @@ describe("windowsOpenWith", () => {
       const exitingLaunch = launchDetachedProcessChecked("xdg-open", ["/tmp/p"], {}, vi.fn(() => exiting), 1_000);
       exiting.emit("spawn");
       exiting.emit("exit", 0);
-      await expect(exitingLaunch).resolves.toBeUndefined();
+      await expect(exitingLaunch).resolves.toBe("opened");
       expect(exiting.unref).toHaveBeenCalledOnce();
 
       const running = createChildProcessDouble();
       const runningLaunch = launchDetachedProcessChecked("xdg-open", ["/tmp/p"], {}, vi.fn(() => running), 10);
       running.emit("spawn");
-      await expect(runningLaunch).resolves.toBeUndefined();
+      await expect(runningLaunch).resolves.toBe("unconfirmed");
       expect(running.unref).toHaveBeenCalledOnce();
     });
 
@@ -164,6 +164,22 @@ describe("windowsOpenWith", () => {
       proc.emit("spawn");
       proc.emit("exit", 2);
       await expect(launch).rejects.toThrow("xdg-open exited with code 2");
+    });
+
+    it("reports signal termination and forwards a late failure", async () => {
+      const killed = createChildProcessDouble();
+      const launch = launchDetachedProcessChecked("xdg-open", [], {}, vi.fn(() => killed), 100);
+      killed.emit("spawn");
+      killed.emit("exit", null, "SIGTERM");
+      await expect(launch).rejects.toThrow("SIGTERM");
+
+      const slow = createChildProcessDouble();
+      const lateFailure = vi.fn();
+      const slowLaunch = launchDetachedProcessChecked("xdg-open", [], {}, vi.fn(() => slow), 1, lateFailure);
+      slow.emit("spawn");
+      await expect(slowLaunch).resolves.toBe("unconfirmed");
+      slow.emit("exit", 2);
+      expect(lateFailure).toHaveBeenCalledOnce();
     });
 
     it("rejects on a spawn error and never leaves the error unhandled", async () => {
@@ -180,7 +196,7 @@ describe("windowsOpenWith", () => {
       const launch = openWindowsFileFromWslChecked("\\\\wsl.localhost\\Ubuntu\\home\\user", spawnFn, 1_000);
       proc.emit("spawn");
       proc.emit("exit", 0);
-      await expect(launch).resolves.toBeUndefined();
+      await expect(launch).resolves.toBe("opened");
       expect(spawnFn).toHaveBeenCalledWith(
         "rundll32.exe",
         ["url.dll,FileProtocolHandler", "\\\\wsl.localhost\\Ubuntu\\home\\user"],

@@ -140,23 +140,23 @@ import {
 } from "@/config/channellist";
 import { registerAiChatWorkspaceProjectActionsIpcHandlers } from "@/main-process/communication/ai-chat-workspace-project-actions-ipc";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
-import { PluginFileArtifactModule } from "@/modules/PluginFileArtifactModule";
-import { resolvePluginArtifactScopeId } from "@/service/PluginFileArtifactService";
+import {
+  getPluginFileArtifactService,
+  resolvePluginArtifactScopeId,
+  type ArtifactFs,
+} from "@/service/PluginFileArtifactService";
 import { getElectronUserDataPath } from "@/service/SkillEnvironmentManager";
 import { WorkspaceModel } from "@/model/Workspace.model";
 import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { aiChatQueueCounters } from "@/service/AIChatQueueCounters";
 import type { CommonMessage } from "@/entityTypes/commonType";
 import type {
-  ClearConversationReport,
-  DeleteProjectFailureProgress,
   DeleteProjectResponse,
   OpenProjectFolderResponse,
 } from "@/entityTypes/aiChatWorkspaceTypes";
 
 type OpenResult = CommonMessage<OpenProjectFolderResponse>;
 type DeleteResult = CommonMessage<DeleteProjectResponse>;
-type DeleteFailure = CommonMessage<DeleteProjectFailureProgress>;
 
 let projectDir = "";
 let sentinelPath = "";
@@ -279,6 +279,15 @@ describe("AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER (FR-04, AC-05)", () => {
     expect(actionCount("project_open_folder", "failed")).toBe(before + 1);
   });
 
+  it("distinguishes an unconfirmed handoff from an observed success", async () => {
+    await seedConversation("v2-check-open", "ws_a", projectDir);
+    openDirectoryMock.mockResolvedValue({ ok: true, unconfirmed: true });
+    const before = actionCount("project_open_folder", "unconfirmed");
+    const result = await invoke<OpenResult>(AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER, { workspaceKey: "ws_a" });
+    expect(result.data).toEqual({ opened: false, workspaceKey: "ws_a" });
+    expect(actionCount("project_open_folder", "unconfirmed")).toBe(before + 1);
+  });
+
   it("denies an unknown key without calling the opener", async () => {
     const res = await invoke<OpenResult>(AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER, {
       workspaceKey: "ws_unknown",
@@ -319,6 +328,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-a1", "v2-a2"],
     });
     expect(res.status).toBe(true);
     expect(res.data?.deleted).toBe(true);
@@ -361,6 +371,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: [],
     });
     expect(res.status).toBe(true);
     expect(res.data?.deletedConversationIds).toEqual([]);
@@ -372,6 +383,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-a1"],
     });
     expect(res.status).toBe(true);
     expect(res.data?.deletedCount).toBe(1);
@@ -391,6 +403,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-c1", "v2-c2", "v2-c3"],
     });
     expect(res.status).toBe(false);
     expect(res.msg.startsWith("project_delete_busy")).toBe(true);
@@ -417,19 +430,6 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT (FR-06, AC-09/AC-10)", () => {
   });
 });
 
-/**
- * Sidebar project actions TODO-05 — authoritative membership and busy check.
- *
- * The handler used to snapshot membership, check each member asynchronously
- * and then run an unguarded delete loop: a checked chat could become active
- * before its turn, a chat moved to another project could still be deleted
- * from the stale snapshot, a chat that joined could survive a "successful"
- * deletion, and the dialog's confirmed count could differ from what was
- * destroyed. Membership is now confirmed against the renderer's snapshot,
- * re-read before every destructive step, busy state is verified with an
- * active-status query (never a newest-10 window) and an incomplete lookup is
- * a retriable denial; run admission is fenced for the whole loop.
- */
 describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy check (TODO-05)", () => {
   it("refuses when the confirmed membership no longer matches and deletes nothing", async () => {
     await seedConversation("v2-a1", "ws_a", projectDir);
@@ -447,7 +447,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     expect(await projectionExists("v2-a1")).toBe(true);
     expect(await projectionExists("v2-a3")).toBe(true);
     expect(titleCancelMock).not.toHaveBeenCalled();
-    expect(actionCount("project_delete", "membership_changed")).toBe(1);
+    expect(actionCount("project_delete", "failed")).toBe(1);
   });
 
   it("refuses when a confirmed chat left the project, even though the count would match", async () => {
@@ -481,122 +481,75 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     expect(await projectionExists("v2-b1")).toBe(true);
   });
 
-  it("stops before a member that became active AFTER its preflight and reports the verified progress", async () => {
+  it("denies atomically when a durable run appears after an earlier busy lookup", async () => {
     await seedConversation("v2-c1", "ws_a", projectDir);
     await seedConversation("v2-c2", "ws_a", projectDir);
-    await seedConversation("v2-c3", "ws_a", projectDir);
-    // The loop walks the members in the Module's order; target the LAST one.
-    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
-      "ws_a"
-    );
-    const lateBusy = order[order.length - 1];
-    // Preflight = 3 lookups; the 4th is the first member's re-check inside
-    // the delete loop. A run starts on the LAST member right then — it
-    // already passed the preflight, so only the before-delete re-check and
-    // the admission fence stand between it and deletion under a live writer.
+    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey("ws_a");
     const runModel = new AIChatRunModel(tmpDir);
-    let lookups = 0;
-    queueListMock.mockImplementation(async (): Promise<never[]> => {
-      lookups += 1;
-      if (lookups === 4) {
-        await runModel.createRun({ conversationId: lateBusy, owner: "interactive" });
-      }
+    // Simulate a writer outside the process fence at the last preflight check.
+    queueListMock.mockResolvedValueOnce([]).mockImplementationOnce(async (): Promise<never[]> => {
+      await runModel.repository.insert({ runId: "run-late", conversationId: order[0],
+        owner: "interactive", status: "queued", queuedAt: new Date() });
       return [];
     });
-
-    const deniedBusyBefore = actionCount("project_delete", "denied_busy");
-    const res = await invoke<DeleteFailure>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
-      workspaceKey: "ws_a",
-      confirm: true,
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: order,
     });
     expect(res.status).toBe(false);
     expect(res.msg).toContain("project_delete_busy");
-    expect(res.msg).toContain("durable run active");
-    expect(res.data?.deletedConversationIds).toEqual(order.slice(0, -1));
-    expect(res.data?.failedConversationId).toBe(lateBusy);
-    // The busy member is intact; every member before it was removed.
-    expect(await projectionExists(lateBusy)).toBe(true);
-    for (const deleted of order.slice(0, -1)) {
-      expect(await projectionExists(deleted)).toBe(false);
-    }
-    expect(titleCancelMock).not.toHaveBeenCalledWith(lateBusy);
-    expect(actionCount("project_delete", "denied_busy")).toBe(deniedBusyBefore + 1);
+    expect(await projectionExists("v2-c1")).toBe(true);
+    expect(await projectionExists("v2-c2")).toBe(true);
+    expect(titleCancelMock).not.toHaveBeenCalled();
   });
 
-  it("skips and reports a member that moved to another project during the loop", async () => {
+  it("denies atomically when a member moves during its own final busy lookup", async () => {
     await seedConversation("v2-m1", "ws_a", projectDir);
-    await seedConversation("v2-m2", "ws_a", projectDir);
-    await seedConversation("v2-m3", "ws_a", projectDir);
-    // The loop walks the Module's order; move the LAST member right after
-    // the first member's re-check, so it still sits in the stale snapshot.
-    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
-      "ws_a"
-    );
-    const moved = order[order.length - 1];
-    let lookups = 0;
-    queueListMock.mockImplementation(async (): Promise<never[]> => {
-      lookups += 1;
-      if (lookups === 4) {
-        await new WorkspaceModel(tmpDir).upsert({
-          conversationId: moved,
-          rootPath: "/tmp/project-b",
-          label: null,
-          approvalState: "approved",
-          workspaceKey: "ws_b",
-          canonicalRootPath: "/tmp/project-b",
-        });
-      }
+    queueListMock.mockImplementationOnce(async (): Promise<never[]> => {
+      await new WorkspaceModel(tmpDir).repository.insert({
+        conversationId: "v2-m1", rootPath: "/tmp/project-b", approvalState: "approved",
+        workspaceKey: "ws_b", canonicalRootPath: "/tmp/project-b",
+      });
       return [];
     });
-
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
-      workspaceKey: "ws_a",
-      confirm: true,
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-m1"],
     });
-    expect(res.status).toBe(true);
-    expect(res.data?.deletedConversationIds).toEqual(order.slice(0, -1));
-    expect(res.data?.movedConversationIds).toEqual([moved]);
-    expect(res.data?.deletedCount).toBe(2);
-    expect(await projectionExists(moved)).toBe(true);
-    expect(titleCancelMock).not.toHaveBeenCalledWith(moved);
-    expect(
-      (await new WorkspaceModel(tmpDir).listByConversation(moved))[0].approvalState
-    ).toBe("approved");
+    expect(res.status).toBe(false);
+    expect(res.msg).toBe("project_delete_membership_changed: 0");
+    expect(await projectionExists("v2-m1")).toBe(true);
+    expect((await new WorkspaceModel(tmpDir).listByConversation("v2-m1"))[0].rootPath).toBe("/tmp/project-b");
   });
 
-  it("keeps and reports a chat that joined the project during the loop", async () => {
+  it("requires a fresh confirmation for new members found at commit", async () => {
     await seedConversation("v2-j1", "ws_a", projectDir);
-    let lookups = 0;
-    queueListMock.mockImplementation(async (): Promise<never[]> => {
-      lookups += 1;
-      if (lookups === 2) await seedConversation("v2-j9", "ws_a", projectDir);
+    queueListMock.mockImplementationOnce(async (): Promise<never[]> => {
+      await new AIChatConversationModule().ensureConversationProjection("v2-j9", "ws_a");
       return [];
     });
-
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
-      workspaceKey: "ws_a",
-      confirm: true,
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-j1"],
     });
-    expect(res.status).toBe(true);
-    expect(res.data?.deletedConversationIds).toEqual(["v2-j1"]);
-    expect(res.data?.joinedConversationIds).toEqual(["v2-j9"]);
+    expect(res.status).toBe(false);
+    expect(res.msg).toBe("project_delete_membership_changed: 2");
+    expect(await projectionExists("v2-j1")).toBe(true);
     expect(await projectionExists("v2-j9")).toBe(true);
   });
 
   it("denies with a retriable code when the busy check cannot be completed", async () => {
     await seedConversation("v2-u1", "ws_a", projectDir);
+    const before = actionCount("project_delete", "failed");
     queueListMock.mockRejectedValue(new Error("database is locked"));
 
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-u1"],
     });
     expect(res.status).toBe(false);
     expect(res.msg.startsWith("project_delete_unverifiable")).toBe(true);
-    expect(res.msg).toContain("queue list unavailable");
     expect(await projectionExists("v2-u1")).toBe(true);
     expect(titleCancelMock).not.toHaveBeenCalled();
-    expect(actionCount("project_delete", "denied_unverifiable")).toBe(1);
+    expect(actionCount("project_delete", "failed")).toBe(before + 1);
   });
 
   it("denies for an active envelope that sits behind more than ten terminal rows", async () => {
@@ -612,6 +565,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-old"],
     });
     expect(res.status).toBe(false);
     expect(res.msg).toContain("durable run active");
@@ -626,6 +580,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-q1"],
     });
     expect(res.status).toBe(false);
     expect(res.msg).toBe("project_delete_busy: queued (queued execution)");
@@ -646,52 +601,67 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — authoritative membership + busy c
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-f1", "v2-f2"],
     });
     expect(res.status).toBe(true);
-    // Preflight lookups happen BEFORE the fence is installed (nothing is
-    // being destroyed yet); every lookup from the delete loop on is fenced.
-    expect(seenFenced.slice(0, 2)).toEqual([false, false]);
-    expect(seenFenced.slice(2).every(Boolean)).toBe(true);
+    expect(seenFenced).toEqual([true, true]);
     expect(isConversationFenced("v2-f1")).toBe(false);
     expect(isConversationFenced("v2-f2")).toBe(false);
   });
 
-  it("releases the fence and reports the exact progress when a member's delete throws", async () => {
+  it("excludes competing project and individual deletions during preflight", async () => {
+    await seedConversation("v2-exclusive", "ws_a", projectDir);
+    const payload = {
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-exclusive"],
+    };
+    queueListMock.mockImplementationOnce(async (): Promise<never[]> => {
+      const other = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, payload);
+      expect(other.status).toBe(false);
+      expect(other.msg).toBe("project_delete_unverifiable");
+      await expect(new AIChatConversationModule().deleteConversation("v2-exclusive"))
+        .rejects.toThrow("This conversation is being deleted.");
+      return [];
+    });
+    const first = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, payload);
+    expect(first.data?.deletedConversationIds).toEqual(["v2-exclusive"]);
+  });
+
+  it("commits an exact membership of over 5,000 chats with a bounded SQL parameter list", async () => {
+    await SqliteDb.ensureInitialized();
+    const connection = SqliteDb.getInstance(tmpDir).connection;
+    await connection.query(`WITH RECURSIVE numbers(i) AS (
+      SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 5001
+    ) INSERT INTO ai_chat_conversations (conversationId, workspaceKey)
+      SELECT 'v2-bulk-' || i, 'ws_bulk' FROM numbers`);
+    const chats = new AIChatConversationModule();
+    const members = await chats.listConversationIdsByWorkspaceKey("ws_bulk");
+    expect(members).toHaveLength(5_001);
+    await expect(chats.commitProjectDeletion("ws_bulk", members)).resolves.toEqual({ kind: "deleted" });
+    expect(await chats.listConversationIdsByWorkspaceKey("ws_bulk")).toEqual([]);
+  });
+
+  it("rolls back earlier writes when a database statement fails and allows retry", async () => {
     await seedConversation("v2-f1", "ws_a", projectDir);
     await seedConversation("v2-f2", "ws_a", projectDir);
-    const order = await new AIChatConversationModule().listConversationIdsByWorkspaceKey(
-      "ws_a"
-    );
-    const failing = order[1];
-    const realDelete = AIChatConversationModule.prototype.deleteConversation;
-    const spy = vi
-      .spyOn(AIChatConversationModule.prototype, "deleteConversation")
-      .mockImplementation(async function mockDelete(
-        this: AIChatConversationModule,
-        conversationId: string
-      ): Promise<ClearConversationReport> {
-        if (conversationId === failing) throw new Error("disk I/O error");
-        return realDelete.call(this, conversationId);
-      });
+    const connection = SqliteDb.getInstance(tmpDir).connection;
+    await connection.query(`CREATE TRIGGER reject_project_delete BEFORE DELETE ON ai_chat_conversations
+      WHEN OLD.conversationId = 'v2-f2' BEGIN SELECT RAISE(ABORT, 'injected deletion failure'); END`);
+    const payload = {
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-f1", "v2-f2"],
+    };
     try {
-      const res = await invoke<DeleteFailure>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
-        workspaceKey: "ws_a",
-        confirm: true,
-      });
-      expect(res.status).toBe(false);
-      expect(res.msg).toContain("project_delete_failed");
-      expect(res.data?.deletedConversationIds).toEqual([order[0]]);
-      expect(res.data?.failedConversationId).toBe(failing);
-      expect(await projectionExists(order[0])).toBe(false);
-      expect(await projectionExists(failing)).toBe(true);
-      // Nobody stays fenced once the deletion stopped.
-      expect(isConversationFenced(order[0])).toBe(false);
-      expect(isConversationFenced(failing)).toBe(false);
-      expect(actionCount("project_delete", "failed")).toBe(1);
+      expect((await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, payload)).status).toBe(false);
+      for (const id of payload.expectedConversationIds) {
+        expect(await projectionExists(id)).toBe(true);
+        expect(await new WorkspaceModel(tmpDir).listByConversation(id)).toHaveLength(1);
+        expect(isConversationFenced(id)).toBe(false);
+      }
     } finally {
-      spy.mockRestore();
+      await connection.query("DROP TRIGGER reject_project_delete");
     }
+    expect((await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, payload)).status).toBe(true);
   });
+
 });
 
 /**
@@ -728,19 +698,24 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — recoverable failures + disk conta
   it("reports best-effort cleanup failures instead of a silently clean success", async () => {
     await seedConversation("v2-w1", "ws_a", projectDir);
     await seedConversation("v2-w2", "ws_a", projectDir);
-    const spy = vi
-      .spyOn(PluginFileArtifactModule.prototype, "removeForConversation")
-      .mockRejectedValue(new Error("artifact directory busy"));
+    const failedCopy = seedPluginArtifact("art-failed", "v2-w1");
+    const { fs: artifactFs } = getPluginFileArtifactService() as unknown as { fs: ArtifactFs };
+    const remove = artifactFs.rmSync;
+    const spy = vi.spyOn(artifactFs, "rmSync").mockImplementation((target, options) => {
+      if (target === failedCopy) throw new Error("artifact directory busy");
+      remove(target, options);
+    });
 
     try {
       const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
         workspaceKey: "ws_a",
         confirm: true,
+      expectedConversationIds: ["v2-w1", "v2-w2"],
       });
       expect(res.status).toBe(true);
       expect(res.data?.deletedCount).toBe(2);
-      // One failed cleanup step per deleted chat — reported, never fatal.
-      expect(res.data?.cleanupFailureCount).toBe(2);
+      expect(res.data?.cleanupFailureCount).toBe(1);
+      expect(fs.existsSync(failedCopy)).toBe(true);
       expect(await projectionExists("v2-w1")).toBe(false);
       expect(await projectionExists("v2-w2")).toBe(false);
     } finally {
@@ -760,6 +735,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — recoverable failures + disk conta
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-a1"],
     });
     expect(res.status).toBe(true);
     expect(fs.existsSync(projectDir)).toBe(true);
@@ -785,6 +761,7 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — recoverable failures + disk conta
     const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
       workspaceKey: "ws_a",
       confirm: true,
+      expectedConversationIds: ["v2-a1"],
     });
     expect(res.status).toBe(true);
     // Plugin-owned copy for the deleted chat: gone. Nobody else's: kept.
@@ -795,4 +772,40 @@ describe("AI_CHAT_WORKSPACE_DELETE_PROJECT — recoverable failures + disk conta
     expect(fs.readFileSync(portable, "utf8")).toBe("{}\n");
     expect(fs.existsSync(path.join(appDataProject, ".aifetchly"))).toBe(true);
   });
+  it.each(["equal", "ancestor", "descendant", "alias"])(
+    "preserves user files when the project and cleanup target overlap (%s)",
+    async (relationship) => {
+      const owned = seedPluginArtifact(`art-overlap-${relationship}`, "v2-overlap");
+      const nested = path.join(owned, "project");
+      fs.mkdirSync(nested);
+      const projectFolders: Record<string, string> = {
+        equal: owned, ancestor: path.dirname(owned), descendant: nested,
+        alias: path.join(projectDir, "alias"),
+      };
+      const bound = projectFolders[relationship];
+      if (relationship === "alias") fs.symlinkSync(nested, bound, "junction");
+      const sentinel = path.join(nested, "user.txt");
+      fs.writeFileSync(sentinel, "user file");
+      await seedConversation("v2-overlap", "ws_a", bound);
+
+      const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+        workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-overlap"],
+      });
+      expect(res.status).toBe(true);
+      expect(fs.readFileSync(sentinel, "utf8")).toBe("user file");
+      expect(await projectionExists("v2-overlap")).toBe(false);
+    }
+  );
+
+  it("reports all committed IDs even when a title cancellation fails", async () => {
+    await seedConversation("v2-title", "ws_a", projectDir);
+    titleCancelMock.mockImplementationOnce(() => { throw new Error("title worker stopped"); });
+    const res = await invoke<DeleteResult>(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+      workspaceKey: "ws_a", confirm: true, expectedConversationIds: ["v2-title"],
+    });
+    expect(res.status).toBe(true);
+    expect(res.data?.deletedConversationIds).toEqual(["v2-title"]);
+    expect(res.data?.cleanupFailureCount).toBe(1);
+  });
+
 });

@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseModule } from "@/modules/baseModule";
 import { log } from "@/modules/Logger";
 import { AIChatModule } from "@/modules/AIChatModule";
@@ -635,6 +636,16 @@ export class AIChatV2Module extends BaseModule {
   private async clearConversationInternal(
     conversationId: string
   ): Promise<ClearConversationReport> {
+    const release = reserveConversationWrite(conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      return await this.clearReservedConversation(conversationId);
+    } finally {
+      release();
+    }
+  }
+
+  private async clearReservedConversation(conversationId: string): Promise<ClearConversationReport> {
     // Fence first (P1-4, §11.6/AC-13): tombstone + invalidate the compaction
     // epoch BEFORE deleting sources so an in-flight summarize cannot recreate
     // derived records after the messages are gone. Fencing is mandatory, not

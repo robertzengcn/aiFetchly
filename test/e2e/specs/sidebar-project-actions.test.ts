@@ -140,6 +140,23 @@ test.describe("sidebar project folder actions", () => {
     fs.writeFileSync(sentinel, "user code lives here\n");
     fs.writeFileSync(portable, '{"memory":"user authored"}\n');
 
+    const openerLog = path.join(root.rootPath, "opened-folder.txt");
+    const bin = path.join(root.rootPath, "bin");
+    fs.mkdirSync(bin);
+    if (process.platform === "linux") {
+      fs.writeFileSync(path.join(bin, "xdg-open"), '#!/bin/sh\nprintf "%s\\n" "$1" > "$AIFETCHLY_E2E_OPENER_LOG"\n', { mode: 0o755 });
+      // Exercise the same detached Linux handoff on WSL workers.
+      fs.writeFileSync(path.join(bin, "wslpath"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    }
+    const launchOptions = {
+      testRoot: root,
+      fakeAiBaseUrl: fakeAi.providerBaseUrl,
+      extraEnv: {
+        PATH: [bin, process.env.PATH ?? ""].join(path.delimiter),
+        AIFETCHLY_E2E_OPENER_LOG: openerLog,
+      },
+    };
+
     try {
       writeStateManifest(root, {
         authState: "authenticated",
@@ -147,10 +164,7 @@ test.describe("sidebar project folder actions", () => {
         fakeAiBaseUrl: fakeAi.providerBaseUrl,
         workspacePath: root.workspacePath,
       });
-      const app = await launchAiFetchly({
-        testRoot: root,
-        fakeAiBaseUrl: fakeAi.providerBaseUrl,
-      });
+      let app = await launchAiFetchly(launchOptions);
       try {
         const seeded = await seedProjects(root, [
           {
@@ -171,7 +185,7 @@ test.describe("sidebar project folder actions", () => {
         const projectBSeeded = seeded.byRoot(projectB);
         const keyA = projectASeeded.workspaceKey;
         const keyB = projectBSeeded.workspaceKey;
-        const page = app.mainWindow;
+        let page = app.mainWindow;
         await openWorkspace(page);
         await refreshSidebar(page);
 
@@ -192,10 +206,17 @@ test.describe("sidebar project folder actions", () => {
 
         // ------------------------------------------------------------- AC-03 (+)
         const newChatA = page.getByTestId(`workspace-group-new-chat-${keyA}`);
+        await page.getByTestId("workspace-insights").click();
+        await expect(page.getByTestId("workspace-insights")).toHaveAttribute("aria-current", "page");
+        const searchField = (): ReturnType<Page["getByRole"]> =>
+          page.getByRole("textbox", { name: "Search conversations" });
+        await searchField().fill("Launch plan");
+        await hoverGroupActions(page, keyA);
         await newChatA.click();
         await expect(page.getByTestId("ai-chat-composer")).toBeVisible({ timeout: 15_000 });
         // Disabled while in flight, then re-enabled (AC-03 / FR-02.4).
         await expect(newChatA).toBeEnabled({ timeout: 15_000 });
+        await expect(searchField()).toHaveValue("Launch plan");
         // The new chat is the one group member that was not seeded — never a
         // positional index, and never the main-process selection pointer.
         const afterPlus = await readSidebar(page);
@@ -216,6 +237,7 @@ test.describe("sidebar project folder actions", () => {
         });
         // The new chat renders inside the folder, not under Other chats.
         expect(await groupRowIds(page, keyA)).toContain(`workspace-conversation-${createdId}`);
+        await searchField().clear();
 
         // ------------------------------------------------------------- AC-04/AC-05 (pin, keyboard)
         const menuA = page.getByTestId(`workspace-group-menu-${keyA}`);
@@ -231,33 +253,45 @@ test.describe("sidebar project folder actions", () => {
         await expect(page.getByTestId(`workspace-group-${keyA}`)).toHaveCount(1);
         expect(await activeElementTestid(page)).toBe(`workspace-group-menu-${keyA}`);
         expect(await focusIsInsideTree(page)).toBe(true);
-        // Pin state survives a reload (FR-05.1).
-        await page.reload();
+        // A full process restart keeps the pin in the same profile.
+        const firstProcess = app.pid;
+        await closeApp(app);
+        app = await launchAiFetchly(launchOptions);
+        expect(app.pid).not.toBe(firstProcess);
+        page = app.mainWindow;
+        await openWorkspace(page);
         await expect(page.getByTestId("chat-center-surface")).toBeVisible({ timeout: 20_000 });
         await expect(
           page.getByTestId("workspace-pinned-section").getByTestId(`workspace-group-${keyA}`)
         ).toBeVisible({ timeout: 20_000 });
-        // Unpin from the Pinned section: back to Project, focus follows again.
+        // Unpin into a folded Project section, then pin into folded Pinned.
+        const projectFold = page.getByTestId("workspace-tree-collapse");
+        await projectFold.click();
         await hoverGroupActions(page, keyA);
         await page.getByTestId(`workspace-group-menu-${keyA}`).click();
         await page.getByTestId(`workspace-group-pin-${keyA}`).click();
         await expect(page.getByTestId("workspace-pinned-section")).toHaveCount(0);
-        await expect(
-          page.getByTestId("workspace-tree").getByTestId(`workspace-group-${keyA}`)
-        ).toBeVisible();
-        expect(await activeElementTestid(page)).toBe(`workspace-group-menu-${keyA}`);
-
-        // ------------------------------------------------------------- AC-05 (real OS handoff)
-        // A real file-manager handoff is environment-dependent: a headless
-        // sandbox has no xdg-open. Either the folder opens silently or the
-        // generic failure is reported — NEVER the missing-folder notice, and
-        // the request stays key-only.
+        await expect(projectFold).toBeFocused();
+        await projectFold.click();
         await hoverGroupActions(page, keyA);
         await page.getByTestId(`workspace-group-menu-${keyA}`).click();
-        await page.getByTestId(`workspace-group-open-folder-${keyA}`).click();
-        await page.waitForTimeout(1_500);
-        await expect(page.getByText(/could not be found on disk/)).toHaveCount(0);
-        await pressEscape(page);
+        await page.getByTestId(`workspace-group-pin-${keyA}`).click();
+        const pinnedFold = page.getByTestId("workspace-pinned-collapse");
+        await pinnedFold.click();
+        await hoverGroupActions(page, keyB);
+        await page.getByTestId(`workspace-group-menu-${keyB}`).click();
+        await page.getByTestId(`workspace-group-pin-${keyB}`).click();
+        await expect(pinnedFold).toBeFocused();
+        await pinnedFold.click();
+
+        // The Linux test launcher records the actual detached xdg-open argv.
+        if (process.platform === "linux") {
+          await hoverGroupActions(page, keyA);
+          await page.getByTestId(`workspace-group-menu-${keyA}`).click();
+          await page.getByTestId(`workspace-group-open-folder-${keyA}`).click();
+          await expect.poll(() => fs.existsSync(openerLog) ? fs.readFileSync(openerLog, "utf8").trim() : "").toBe(projectA);
+          await expect(page.getByText(/could not (open|confirm|be found)/)).toHaveCount(0);
+        }
 
         // ------------------------------------------------------------- AC-05 (missing folder)
         fs.rmSync(projectB, { recursive: true, force: true });
@@ -292,6 +326,7 @@ test.describe("sidebar project folder actions", () => {
         await expect(page.getByTestId("delete-project-dialog")).toHaveCount(0);
         expect(await countRows(root, "ai_chat_conversations", `conversationId = 'v2-e2e-b1'`)).toBe(1);
 
+        await page.getByTestId(`workspace-conversation-${createdId}`).click();
         // ------------------------------------------------------------- AC-08/AC-09 (delete A)
         await hoverGroupActions(page, keyA);
         await page.getByTestId(`workspace-group-menu-${keyA}`).click();
@@ -331,6 +366,14 @@ test.describe("sidebar project folder actions", () => {
         expect(await countRows(root, "ai_chat_conversations", `conversationId = 'v2-e2e-b1'`)).toBe(1);
         expect(fs.readFileSync(sentinel, "utf8")).toBe("user code lives here\n");
         expect(fs.readFileSync(portable, "utf8")).toBe('{"memory":"user authored"}\n');
+        await searchField().fill("Ideas");
+        await hoverGroupActions(page, keyB);
+        await page.getByTestId(`workspace-group-menu-${keyB}`).click();
+        await page.getByTestId(`workspace-group-delete-${keyB}`).click();
+        await page.getByTestId("delete-project-confirm").click();
+        await expect(page.getByTestId(`workspace-group-${keyB}`)).toHaveCount(0);
+        await expect(searchField()).toBeFocused();
+
       } finally {
         await closeApp(app);
       }

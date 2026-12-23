@@ -1,3 +1,7 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
+import { AIChatProjectModel, type ProjectDeleteCommit } from "@/model/AIChatProject.model";
+import { PluginFileArtifactModule } from "@/modules/PluginFileArtifactModule";
+import { clearToolResultContextCache } from "@/service/agentTools/toolResultContext";
 import { BaseModule } from "@/modules/baseModule";
 import { AIChatConversationModel } from "@/model/AIChatConversation.model";
 import { AIChatConversationEntity } from "@/entity/AIChatConversation.entity";
@@ -355,20 +359,28 @@ export class AIChatConversationModule extends BaseModule {
     workspaceKey: string
   ): Promise<string[]> {
     await this.ensureConnection();
-    const projections = (await this.convModel().listAll()).filter(
-      (p) =>
-        p.conversationId.startsWith(V2_CONVERSATION_PREFIX) && !p.archivedAt
-    );
-    const bindingByConversation =
-      await this.loadNewestBindingByConversation();
-    return projections
-      .filter(
-        (p) =>
-          (bindingByConversation.get(p.conversationId)?.workspaceKey ??
-            p.workspaceKey ??
-            null) === workspaceKey
-      )
-      .map((p) => p.conversationId);
+    return new AIChatProjectModel(this.dbpath).listConversationIds(workspaceKey);
+  }
+
+  async listProjectPaths(workspaceKey: string): Promise<string[]> {
+    await this.ensureConnection();
+    return this.workspaceModel().listProjectPaths(workspaceKey);
+  }
+
+  async commitProjectDeletion(
+    workspaceKey: string,
+    conversationIds: readonly string[]
+  ): Promise<ProjectDeleteCommit> {
+    await this.ensureConnection();
+    return new AIChatProjectModel(this.dbpath).deleteProject(workspaceKey, conversationIds);
+  }
+
+  cleanupDeletedProject(
+    conversationIds: readonly string[],
+    projectPaths: readonly string[]
+  ): number {
+    for (const id of conversationIds) clearToolResultContextCache(id);
+    return new PluginFileArtifactModule().removeProjectConversationCopies(conversationIds, projectPaths);
   }
 
   /** Point lookup for the conversation projection row (send hot path). */
@@ -846,12 +858,18 @@ export class AIChatConversationModule extends BaseModule {
   async deleteConversation(
     conversationId: string
   ): Promise<ClearConversationReport> {
-    await this.ensureConnection();
-    const v2 = new AIChatV2Module();
-    const report = await v2.clearConversationReporting(conversationId);
-    await this.workspaceModel().repository.delete({ conversationId });
-    await this.convModel().deleteByConversationId(conversationId);
-    return report;
+    const release = reserveConversationWrite(conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      await this.ensureConnection();
+      const v2 = new AIChatV2Module();
+      const report = await v2.clearConversationReporting(conversationId);
+      await this.workspaceModel().repository.delete({ conversationId });
+      await this.convModel().deleteByConversationId(conversationId);
+      return report;
+    } finally {
+      release();
+    }
   }
 
   /**

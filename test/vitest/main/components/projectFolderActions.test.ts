@@ -156,8 +156,9 @@ describe("useProjectFolderActions — new chat in project (FR-02)", () => {
       conversationId: "v2-new",
       rootPath: "/tmp/project",
       expectedWorkspaceKey: "ws_a",
+      inheritProjectApproval: true,
     });
-    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
     expect(loadSelectionMock).toHaveBeenCalledWith("v2-new");
     expect(actions.creatingChatWorkspaceKeys.value).toEqual([]);
     expect(
@@ -524,6 +525,35 @@ describe("useProjectFolderActions — delete project (FR-06)", () => {
 
     expect(actions.deleteTarget.value).toBeNull();
     expect(actions.deleteProjectError.value).toBeNull();
+  });
+
+  it("surfaces an unconfirmed file-manager handoff", async () => {
+    const { actions, notices } = setup();
+    openProjectFolderMock.mockResolvedValueOnce({ opened: false, workspaceKey: "ws_a" });
+    await actions.onOpenProjectFolder("ws_a");
+    expect(notices).toEqual(["workspaceChat.sidebar.openFolderUnconfirmed"]);
+  });
+
+  it("keeps refresh failures from reusing a stale confirmation", async () => {
+    const { actions, store } = setup();
+    store.workspaces = [projectGroup("ws_a", ["v2-a1"])];
+    store.pinWorkspace("ws_a");
+    store.selectedConversationId = "v2-a1";
+    actions.onRequestDeleteProject("ws_a");
+    deleteProjectMock.mockRejectedValueOnce(new Error("project_delete_membership_changed: 0"));
+    bootstrapWorkspaceMock.mockRejectedValueOnce(new Error("database unavailable"));
+    await actions.onConfirmDeleteProject();
+    expect(actions.deleteProjectError.value).toBe("unverifiable");
+    expect(store.pinnedWorkspaceKeys).toEqual(["ws_a"]);
+
+    bootstrapWorkspaceMock.mockResolvedValue({
+      workspaces: [], unassigned: [], selectedConversationId: null,
+    });
+    await actions.onConfirmDeleteProject();
+    expect(deleteProjectMock).toHaveBeenCalledTimes(1);
+    expect(loadSelectionMock).toHaveBeenCalledWith(null);
+    expect(store.pinnedWorkspaceKeys).toEqual([]);
+    expect(actions.deleteTarget.value).toBeNull();
   });
 
   it("reports any other failure as failed", async () => {

@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 // src/service/ScheduledAiMessageRunner.ts
 
 import {
@@ -44,7 +45,7 @@ import {
   nextFutureOccurrence,
 } from "@/config/aiChatScheduledLoopConfig";
 import type { ChatV2ConversationUpdatedEvent } from "@/entityTypes/aiChatScheduledLoopTypes";
-import { ScheduleStatus } from "@/entity/ScheduleTask.entity";
+import { ScheduleStatus, type ScheduleTaskEntity } from "@/entity/ScheduleTask.entity";
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { bindApprovedWorkspace } from "@/service/AiMessageTaskWorkspace";
 import { ScheduledLoopEngineRegistry } from "@/service/ScheduledLoopEngineRegistry";
@@ -220,6 +221,23 @@ export class ScheduledAiMessageRunner {
     }
 
     const conversationId = await this.ensureV2Conversation(task);
+    const release = reserveConversationWrite(conversationId);
+    if (!release) {
+      return this.failFast(taskId, scheduleId, "This conversation is being deleted.");
+    }
+    try {
+      return await this.runReservedStandalone(task, taskId, scheduleId, conversationId);
+    } finally {
+      release();
+    }
+  }
+
+  private async runReservedStandalone(
+    task: AiMessageTaskEntity,
+    taskId: number,
+    scheduleId: number | undefined,
+    conversationId: string
+  ): Promise<ScheduledAiMessageRunResult> {
     const workspaceError = await this.bindTaskWorkspace(task, conversationId);
     if (workspaceError) {
       return this.failFast(taskId, scheduleId, workspaceError);
@@ -294,8 +312,7 @@ export class ScheduledAiMessageRunner {
      */
     readonly idempotencyKey?: string;
   }): Promise<ScheduledAiMessageRunResult> {
-    const { taskId, scheduleId, runId, occurrence, catchUp, scheduledFor } =
-      input;
+    const { taskId, scheduleId, runId } = input;
     const startedAt = new Date();
 
     // 1. Chat availability at execution time (hosted OR local provider).
@@ -353,6 +370,32 @@ export class ScheduledAiMessageRunner {
       });
     }
 
+    const release = reserveConversationWrite(conversationId);
+    if (!release) {
+      return this.finalizeChatRun({
+        runId, taskId, scheduleId, startedAt,
+        outcome: { kind: "failed", errorMessage: "This conversation is being deleted." },
+        errorCode: "CONVERSATION_DELETE_IN_PROGRESS",
+      });
+    }
+    try {
+      return await this.runReservedScheduledLoop(input, { task, schedule, startedAt, conversationId });
+    } finally {
+      release();
+    }
+  }
+
+  private async runReservedScheduledLoop(
+    input: Parameters<ScheduledAiMessageRunner["runChatScheduledLoop"]>[0],
+    context: {
+      task: AiMessageTaskEntity;
+      schedule: ScheduleTaskEntity;
+      startedAt: Date;
+      conversationId: string;
+    }
+  ): Promise<ScheduledAiMessageRunResult> {
+    const { taskId, scheduleId, runId, occurrence, catchUp, scheduledFor } = input;
+    const { task, schedule, startedAt, conversationId } = context;
     // 4. Schedule must still be active.
     if (!schedule.is_active || schedule.status !== ScheduleStatus.ACTIVE) {
       return this.finalizeChatRun({

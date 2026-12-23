@@ -3496,14 +3496,14 @@
       "path": "src/modules/AIChatConversationModule.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 1,
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the sidebar project actions change (getWorkspaceSidebar dropped below the limit once the newest-binding rule became a shared helper; the remaining function moved 414 -> 455 unchanged); re-pinned for the project deletion hardening (TODO-06): prepareTitleCandidate unchanged, moved 455 -> 456 by the ClearConversationReport import",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 18, total 18) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the sidebar project actions change (getWorkspaceSidebar dropped below the limit once the newest-binding rule became a shared helper; the remaining function moved 414 -> 455 unchanged); re-pinned for the project deletion hardening (TODO-06): prepareTitleCandidate unchanged, moved 455 -> 456 by the ClearConversationReport import Re-pinned existing functions after project deletion coordination and cleanup changes.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 67,
       "maxTotalComplexity": 67,
       "functions": [
         {
-          "line": 456,
+          "line": 468,
           "column": 9,
           "maxComplexity": 67
         }
@@ -6245,54 +6245,54 @@
       "path": "src/service/AIChatQueryEngine.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 9,
-      "reason": "Legacy complexity: 7 over-threshold function(s) (worst 171, total 412) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned at the 2026-11-26 test-merge (test-branch code integration: GLM text tool-call parser, mac voice runtime Mach-O patching, single-instance startup abort, live microphone level)",
+      "reason": "Legacy complexity: 7 over-threshold function(s) (worst 171, total 412) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned at the 2026-11-26 test-merge (test-branch code integration: GLM text tool-call parser, mac voice runtime Mach-O patching, single-instance startup abort, live microphone level) Re-pinned existing functions after project deletion coordination and cleanup changes.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "maxComplexity": 185,
       "maxTotalComplexity": 487,
       "functions": [
         {
-          "line": 1394,
-          "column": 9,
+          "line": 1406,
+          "column": 17,
           "maxComplexity": 185
         },
         {
-          "line": 2971,
+          "line": 2983,
           "column": 9,
           "maxComplexity": 45
         },
         {
-          "line": 3338,
+          "line": 3350,
           "column": 17,
           "maxComplexity": 35
         },
         {
-          "line": 4236,
+          "line": 4248,
           "column": 17,
           "maxComplexity": 46
         },
         {
-          "line": 4620,
+          "line": 4632,
           "column": 17,
           "maxComplexity": 22
         },
         {
-          "line": 4951,
+          "line": 4963,
           "column": 17,
           "maxComplexity": 96
         },
         {
-          "line": 5613,
+          "line": 5625,
           "column": 17,
           "maxComplexity": 24
         },
         {
-          "line": 5893,
+          "line": 5905,
           "column": 17,
           "maxComplexity": 18
         },
         {
-          "line": 6124,
+          "line": 6136,
           "column": 21,
           "maxComplexity": 16
         }
@@ -6550,17 +6550,17 @@
       "maxTotalComplexity": 79,
       "functions": [
         {
-          "line": 866,
+          "line": 874,
           "column": 9,
           "maxComplexity": 16
         },
         {
-          "line": 1009,
+          "line": 1017,
           "column": 17,
           "maxComplexity": 63
         }
       ],
-      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the project deletion hardening (TODO-05): methods unchanged, moved 854 -> 866 and 997 -> 1009 by the deletion-fence admission check in submit",
+      "reason": "Legacy complexity: 1 over-threshold function(s) (worst 20, total 20) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing); re-pinned at the 2026-11-24 test-merge (test-branch code integration: persisted chat errors, provider-aware managed browser, workspace composer streamline); re-pinned for the project deletion hardening (TODO-05): methods unchanged, moved 854 -> 866 and 997 -> 1009 by the deletion-fence admission check in submit Re-pinned existing functions after project deletion coordination and cleanup changes.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },
@@ -8821,83 +8821,83 @@
       "path": "src/service/PluginFileArtifactService.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 14,
-      "reason": "Onboarded at the 2026-10-26 dev merge: 14 pre-existing finding(s) on the merged tree (dev-side changes); counts and per-function identities pinned — may only shrink.",
+      "reason": "Onboarded at the 2026-10-26 dev merge: 14 pre-existing finding(s) on the merged tree (dev-side changes); counts and per-function identities pinned — may only shrink. Re-pinned existing functions after project deletion coordination and cleanup changes.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31",
       "functions": [
         {
-          "line": 270,
+          "line": 271,
           "column": 10,
           "maxComplexity": 72
         },
         {
-          "line": 414,
+          "line": 415,
           "column": 10,
           "maxComplexity": 20
         },
         {
-          "line": 516,
+          "line": 517,
           "column": 11,
           "maxComplexity": 18
         },
         {
-          "line": 667,
+          "line": 668,
           "column": 11,
           "maxComplexity": 17
         },
         {
-          "line": 838,
+          "line": 839,
           "column": 11,
           "maxComplexity": 17
         },
         {
-          "line": 916,
+          "line": 917,
           "column": 17,
           "maxComplexity": 25
         },
         {
-          "line": 1057,
+          "line": 1058,
           "column": 17,
           "maxComplexity": 43
         },
         {
-          "line": 1489,
+          "line": 1490,
           "column": 10,
           "maxComplexity": 28
         },
         {
-          "line": 1577,
+          "line": 1578,
           "column": 10,
           "maxComplexity": 27
         },
         {
-          "line": 1675,
+          "line": 1676,
           "column": 10,
           "maxComplexity": 33
         },
         {
-          "line": 2033,
+          "line": 2034,
           "column": 10,
           "maxComplexity": 44
         },
         {
-          "line": 2152,
+          "line": 2173,
           "column": 11,
           "maxComplexity": 21
         },
         {
-          "line": 2246,
+          "line": 2267,
           "column": 11,
           "maxComplexity": 31
         },
         {
-          "line": 2312,
+          "line": 2341,
           "column": 11,
-          "maxComplexity": 19
+          "maxComplexity": 18
         }
       ],
       "maxComplexity": 72,
-      "maxTotalComplexity": 415
+      "maxTotalComplexity": 414
     },
     {
       "path": "src/service/PluginFileArtifactService.ts",
@@ -9647,31 +9647,31 @@
       "path": "src/service/ScheduledAiMessageRunner.ts",
       "ruleId": "sonarjs/cognitive-complexity",
       "maxCount": 4,
-      "maxComplexity": 39,
-      "maxTotalComplexity": 112,
+      "maxComplexity": 33,
+      "maxTotalComplexity": 106,
       "functions": [
         {
-          "line": 281,
-          "column": 9,
-          "maxComplexity": 39
+          "line": 388,
+          "column": 17,
+          "maxComplexity": 33
         },
         {
-          "line": 902,
+          "line": 945,
           "column": 17,
           "maxComplexity": 31
         },
         {
-          "line": 1141,
+          "line": 1184,
           "column": 17,
           "maxComplexity": 26
         },
         {
-          "line": 1457,
+          "line": 1500,
           "column": 60,
           "maxComplexity": 16
         }
       ],
-      "reason": "Legacy complexity: 4 over-threshold function(s) (worst 37, total 110) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing)",
+      "reason": "Legacy complexity: 4 over-threshold function(s) (worst 37, total 110) re-pinned with per-function identities at the 2026-10-24 baseline; count, per-function ceilings, and aggregate sum are pinned — any growth, move, or replacement blocks; re-pinned at the 2026-10-26 dev merge; re-pinned at the 2026-11-16 test-merge (test-branch code integration: scheduled-chat overlap fixes, remote working indicator, generated-image editing) Re-pinned existing functions after project deletion coordination and cleanup changes.",
       "owner": "maintainer",
       "expiresOn": "2027-01-31"
     },

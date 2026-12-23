@@ -1,3 +1,4 @@
+import { AIChatConversationEntity } from "@/entity/AIChatConversation.entity";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import path from "node:path";
 import os from "node:os";
@@ -233,5 +234,34 @@ describe("WorkspaceModule.setWorkspace strict project binding", () => {
     });
     expect(record.workspaceKey).toBeNull();
     expect(await readBindingRow("v2-strict-legacy")).toBeDefined();
+  });
+});
+
+describe("atomic project chat binding", () => {
+  it("rolls back both rows on projection failure and commits inherited approval on retry", async () => {
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const connection = SqliteDb.getInstance(tmpDir).connection;
+    await SqliteDb.ensureInitialized();
+    const dir = fs.mkdtempSync(path.join(tmpDir, "atomic-chat-"));
+    const { workspaceKey } = await new WorkspaceKeyService().resolve(dir);
+    const module = new WorkspaceModule();
+    const project = await module.setWorkspace({ conversationId: "v2-atomic-parent", rootPath: dir });
+    await module.approveWorkspace(project.id);
+    const input = { conversationId: "v2-atomic-child", rootPath: dir, label: "Atomic" };
+    const options = { expectedWorkspaceKey: workspaceKey, inheritProjectApproval: true };
+    const projections = connection.getRepository(AIChatConversationEntity);
+    await connection.query(`CREATE TRIGGER reject_project_chat BEFORE INSERT ON ai_chat_conversations
+      WHEN NEW.conversationId = 'v2-atomic-child' BEGIN SELECT RAISE(ABORT, 'injected projection failure'); END`);
+    try {
+      await expect(module.setWorkspace(input, options)).rejects.toThrow("injected projection failure");
+      expect(await readBindingRow(input.conversationId)).toBeUndefined();
+      expect(await projections.findOneBy({ conversationId: input.conversationId })).toBeNull();
+    } finally {
+      await connection.query("DROP TRIGGER reject_project_chat");
+    }
+    await expect(module.setWorkspace(input, options)).resolves.toMatchObject({
+      workspaceKey, approvalState: "approved", label: "Atomic",
+    });
+    expect(await projections.findOneBy({ conversationId: input.conversationId })).toMatchObject({ workspaceKey });
   });
 });

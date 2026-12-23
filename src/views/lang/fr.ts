@@ -4124,6 +4124,7 @@ export default {
         "Ce dossier de projet n'a pas pu être accédé. Vérifiez ses autorisations.",
       openFolderNotFound:
         "Le dossier du projet est introuvable sur le disque.",
+      openFolderUnconfirmed: "AiFetchly n’a pas pu confirmer que le gestionnaire de fichiers a ouvert le dossier du projet.",
       openFolderFailed:
         "Impossible d'ouvrir le dossier du projet dans l'explorateur de fichiers.",
       newChatInProjectFailed:

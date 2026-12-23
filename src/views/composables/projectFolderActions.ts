@@ -193,7 +193,9 @@ function resolveDialogFocusTarget(
     document.querySelector<HTMLElement>(
       '[data-testid="workspace-tree"] button[data-nav-row]'
     ) ??
-    document.querySelector<HTMLElement>('[data-testid="workspace-tree-collapse"]')
+    document.querySelector<HTMLElement>('[data-testid="workspace-tree-collapse"]:not(:disabled)') ??
+    document.querySelector<HTMLElement>('[data-testid="workspace-search"] input:not(:disabled), input[data-testid="workspace-search"]:not(:disabled)') ??
+    document.querySelector<HTMLElement>('[data-testid="workspace-tree"]')
   );
 }
 
@@ -222,6 +224,7 @@ export function useProjectFolderActions(
   const deleteProjectError = ref<DeleteProjectErrorCode | null>(null);
   const deletePartialDeletedCount = ref<number | null>(null);
   /** Element to return focus to when the dialog closes (a11y). */
+  let deleteNeedsRefresh = false;
   let deleteActivatorEl: HTMLElement | null = null;
 
   function findGroup(workspaceKey: string): WorkspaceGroupSummary | null {
@@ -265,7 +268,13 @@ export function useProjectFolderActions(
 
   async function onOpenProjectFolder(workspaceKey: string): Promise<void> {
     try {
-      await openProjectFolder(workspaceKey);
+      const result = await openProjectFolder(workspaceKey);
+      if (result?.opened === false) {
+        host.showNotice(
+          host.t("workspaceChat.sidebar.openFolderUnconfirmed") ||
+          "AiFetchly could not confirm that the file manager opened the project folder."
+        );
+      }
     } catch (err) {
       host.showNotice(host.t(openFolderFailureNotice(errorMessage(err))));
     }
@@ -293,6 +302,7 @@ export function useProjectFolderActions(
   ): void {
     const target = requestDeleteTarget(workspaceKey);
     if (!target) return;
+    deleteNeedsRefresh = false;
     deleteActivatorEl = activatorEl ?? null;
     deleteTarget.value = target;
     deleteProjectError.value = null;
@@ -304,12 +314,18 @@ export function useProjectFolderActions(
    * authoritative projection, show the refreshed set and ask again — or close
    * when the project itself is gone.
    */
-  async function reconcileChangedMembership(
-    workspaceKey: string
-  ): Promise<void> {
-    await chatWorkspace.bootstrap();
-    const refreshed = requestDeleteTarget(workspaceKey);
+  async function reconcileChangedMembership(target: DeleteProjectTarget): Promise<void> {
+    deleteNeedsRefresh = true;
+    if (!(await chatWorkspace.bootstrap())) {
+      deleteProjectError.value = "unverifiable";
+      return;
+    }
+    deleteNeedsRefresh = false;
+    const removed = target.conversationIds.filter((id) => !chatWorkspace.conversationsById.has(id));
+    await reconcileDeletedConversations(removed);
+    const refreshed = requestDeleteTarget(target.workspaceKey);
     if (!refreshed) {
+      chatWorkspace.removeWorkspacePrefs(target.workspaceKey);
       closeDeleteDialog();
       return;
     }
@@ -375,11 +391,14 @@ export function useProjectFolderActions(
     deleteProjectError.value = null;
     deletePartialDeletedCount.value = null;
     try {
+      if (deleteNeedsRefresh) {
+        await reconcileChangedMembership(target);
+        return;
+      }
       const result = await deleteProject(
         target.workspaceKey,
         target.conversationIds
       );
-      chatWorkspace.removeWorkspacePrefs(target.workspaceKey);
       await reconcileDeletedConversations(result.deletedConversationIds);
       // Nothing is left of the folder (no joiner, no member still to move):
       // drop it now rather than rendering an empty folder until the refresh.
@@ -406,7 +425,7 @@ export function useProjectFolderActions(
         await reconcilePartialDeletion(target, progress);
       }
       if (code === "changed") {
-        await reconcileChangedMembership(target.workspaceKey);
+        await reconcileChangedMembership(target);
       } else {
         deleteProjectError.value = code;
       }
@@ -424,6 +443,7 @@ export function useProjectFolderActions(
 
   function closeDeleteDialog(): void {
     deleteTarget.value = null;
+    deleteNeedsRefresh = false;
     deleteProjectError.value = null;
     deletePartialDeletedCount.value = null;
     const activator = deleteActivatorEl;

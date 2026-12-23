@@ -1,17 +1,4 @@
-/**
- * Project-deletion fence (sidebar project actions TODO-05).
- *
- * Installed for EVERY member of a project BEFORE the busy preflight and
- * released when the deletion settles (success, denial or error). Run
- * admission — the durable queue submit, the single dispatch authority for
- * ordinary sends — refuses a fenced conversation, so a member that passed the
- * preflight cannot become active before its turn in the delete loop.
- *
- * Main-process only, in-memory by design: a restart interrupts any in-flight
- * deletion and the startup run reconciliation owns whatever was left behind.
- * Reference-counted so two overlapping deletions never unfence each other's
- * members early.
- */
+/** Main-process coordination between project deletion and conversation writers. */
 const fenceCounts = new Map<string, number>();
 
 /** Fence every given conversation; returns the function that releases them. */
@@ -41,4 +28,35 @@ export function isConversationFenced(conversationId: string): boolean {
 /** Test-only: clear every fence. Never call from production. */
 export function _resetConversationDeletionFenceForTesting(): void {
   fenceCounts.clear();
+  writers.clear();
+  deletingProjects.clear();
+}
+
+const writers = new Map<string, number>();
+const deletingProjects = new Set<string>();
+
+/** Reserve before the first await and hold through durable admission. */
+export function reserveConversationWrite(conversationId: string): (() => void) | null {
+  if (isConversationFenced(conversationId)) return null;
+  writers.set(conversationId, (writers.get(conversationId) ?? 0) + 1);
+  return (): void => {
+    const remaining = (writers.get(conversationId) ?? 0) - 1;
+    if (remaining > 0) writers.set(conversationId, remaining);
+    else writers.delete(conversationId);
+  };
+}
+
+export function tryFenceIdleConversations(ids: readonly string[]): (() => void) | null {
+  if (ids.some((id) => isConversationFenced(id) || writers.has(id))) return null;
+  return fenceConversations(ids);
+}
+
+export function tryLockProjectDeletion(workspaceKey: string): (() => void) | null {
+  if (deletingProjects.has(workspaceKey)) return null;
+  deletingProjects.add(workspaceKey);
+  return (): void => { deletingProjects.delete(workspaceKey); };
+}
+
+export function isProjectBeingDeleted(workspaceKey: string): boolean {
+  return deletingProjects.has(workspaceKey);
 }

@@ -1,3 +1,4 @@
+import { tryFenceIdleConversations } from "@/service/ConversationDeletionFence";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.mock("@/modules/token", () => ({
@@ -237,6 +238,35 @@ describe("AIChatTurnQueueService submit + drain", () => {
     // R8 §2 (PRD §20): the PRD-named `scheduled` alias must move with every
     // dispatch, so the soak dashboard can read either series.
     expect(aiChatQueueCounters.get("ai_chat_pending_scheduled_total")).toBe(1);
+  });
+
+  it("holds the deletion fence off while a submit is awaiting durable admission", async () => {
+    const { service, module } = makeService();
+    const lookup = createDeferred<Awaited<ReturnType<typeof module.listViews>>>();
+    const list = vi.spyOn(module, "listViews").mockReturnValueOnce(lookup.promise);
+    const submission = service.submit({
+      clientRequestId: "cr-project-delete",
+      request: { message: "later", conversationId: "v2-project" },
+      forceQueue: true,
+    });
+    try {
+      expect(list).toHaveBeenCalledWith("v2-project");
+      expect(tryFenceIdleConversations(["v2-other", "v2-project"])).toBeNull();
+    } finally {
+      lookup.resolve([]);
+      await submission;
+      list.mockRestore();
+    }
+    const release = tryFenceIdleConversations(["v2-project"]);
+    try {
+      expect(release).not.toBeNull();
+      await expect(service.submit({
+        clientRequestId: "cr-too-late",
+        request: { message: "later", conversationId: "v2-project" },
+      })).rejects.toMatchObject({ code: "CONVERSATION_DELETE_IN_PROGRESS" });
+    } finally {
+      release?.();
+    }
   });
 
   it("busy submit stays queued with no dispatch", async () => {
@@ -727,13 +757,13 @@ describe("AIChatTurnQueueService steer", () => {
       request: { message: "y", conversationId: "v2-st3" },
     });
     await vi.waitFor(() => expect(stub.submitted.length).toBe(1));
-    // Queue a second message to steer.
+    // Model an active turn before admitting the second message for steering.
+    stub.statuses.set("v2-st3", "running");
     const second = await service.submit({
       clientRequestId: "cr-st3b",
       request: { message: "redirect", conversationId: "v2-st3" },
     });
 
-    stub.statuses.set("v2-st3", "running");
     stub.setReserve({
       reservationId: "r2",
       targetAssistantMessageId: "assistant-10",

@@ -31,6 +31,7 @@ export const workspaceSetSchema = z.strictObject({
   rootPath: z.string(),
   label: z.string().optional(),
   expectedWorkspaceKey: workspaceKeySchema.optional(),
-})
+  inheritProjectApproval: z.boolean().optional(),
+}).refine((value) => !value.inheritProjectApproval || !!value.expectedWorkspaceKey)
 
 export type WorkspaceSetRequestPayload = z.infer<typeof workspaceSetSchema>

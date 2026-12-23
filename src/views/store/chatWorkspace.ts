@@ -256,7 +256,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
    * request so an update arriving mid-bootstrap cannot be lost
    * (chat-titles design §10.3); the response then merges by revision.
    */
-  async function bootstrap(): Promise<void> {
+  async function bootstrap(): Promise<boolean> {
     bootstrapError.value = null;
     startEventSubscriptions();
     bootstrapInFlight = true;
@@ -266,7 +266,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       const response = await bootstrapWorkspace();
       // F11/B23: a scope reset or a NEWER request superseded this one —
       // install nothing and own no state transitions.
-      if (generation !== bootstrapGeneration) return;
+      if (generation !== bootstrapGeneration) return false;
       workspaces.value = mergeGroupTitles(response.workspaces);
       unassigned.value = mergeUnassignedTitles(response.unassigned);
       rebuildConversationIndex();
@@ -278,12 +278,14 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
         titleVersionedKnown.add(conversation.conversationId);
       }
       bootstrapped.value = true;
+      return true;
     } catch (err) {
       // F11: a superseded request's rejection must not set the current
       // scope's error state.
-      if (generation !== bootstrapGeneration) return;
+      if (generation !== bootstrapGeneration) return false;
       bootstrapError.value =
         err instanceof Error ? err.message : "Failed to load workspace";
+      return false;
     } finally {
       // F11: only the ACTIVE request may clear in-flight state and drain
       // the shared buffer — a stale request must not consume current events.
@@ -879,7 +881,9 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       const collapsed = collapsedWorkspaceKeys.value.has(group.workspaceKey);
       const filtered = query
         ? group.conversations.filter(
-            (c) =>
+            // Keep the new selected draft visible while its title is empty.
+          (c) =>
+              (c.conversationId === selectedConversationId.value && !c.title && !c.preview) ||
               c.title.toLowerCase().includes(query) ||
               c.preview.toLowerCase().includes(query)
           )

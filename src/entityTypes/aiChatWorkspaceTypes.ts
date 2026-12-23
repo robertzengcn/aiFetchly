@@ -293,13 +293,24 @@ export interface RenameConversationRequest {
 // Sidebar project folder actions (project-folder-actions PRD FR-04 / FR-06)
 // ---------------------------------------------------------------------------
 
+export function sameProjectMembership(
+  current: readonly string[],
+  expected: readonly string[]
+): boolean {
+  const members = new Set(current);
+  return current.length === expected.length &&
+    new Set(expected).size === members.size &&
+    expected.every((id) => members.has(id));
+}
+
 /** Renderer → main: open a project's canonical folder (key only — never a path). */
 export interface OpenProjectFolderRequest {
   readonly workspaceKey: string;
 }
 
 export interface OpenProjectFolderResponse {
-  readonly opened: true;
+  /** False when a helper launched and its handoff could not be confirmed. */
+  readonly opened: boolean;
   readonly workspaceKey: string;
 }
 
@@ -307,6 +318,7 @@ export interface OpenProjectFolderResponse {
 export interface DeleteProjectRequest {
   readonly workspaceKey: string;
   readonly confirm: true;
+  readonly expectedConversationIds: readonly string[];
 }
 
 /**
@@ -328,9 +340,9 @@ export interface DeleteProjectResponse {
   readonly deletedCount: number;
   /** TODO-06: best-effort conversation-scoped cleanup steps that failed. */
   readonly cleanupFailureCount: number;
-  /** TODO-05: members that left the project while the deletion ran — never deleted. */
+  /** Compatibility field. Atomic deletion rejects a changed membership. */
   readonly movedConversationIds: readonly string[];
-  /** TODO-05: conversations that joined the project while the deletion ran — never deleted. */
+  /** Compatibility field. Atomic deletion rejects a changed membership. */
   readonly joinedConversationIds: readonly string[];
 }
 

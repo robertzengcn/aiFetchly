@@ -33,7 +33,7 @@ describe("openProjectFolderRequestSchema (design §3.3)", () => {
 describe("deleteProjectRequestSchema (design §3.3)", () => {
   it("requires an explicit confirm: true", () => {
     expect(
-      deleteProjectRequestSchema.safeParse({ workspaceKey: "ws_a", confirm: true })
+      deleteProjectRequestSchema.safeParse({ workspaceKey: "ws_a", confirm: true, expectedConversationIds: [] })
         .success
     ).toBe(true);
     for (const bad of [false, "true", 1, undefined]) {
@@ -44,6 +44,14 @@ describe("deleteProjectRequestSchema (design §3.3)", () => {
         }).success
       ).toBe(false);
     }
+  });
+
+  it("requires the confirmed membership and accepts projects with over 5,000 chats", () => {
+    const payload = { workspaceKey: "ws_a", confirm: true };
+    expect(deleteProjectRequestSchema.safeParse(payload).success).toBe(false);
+    expect(deleteProjectRequestSchema.safeParse({
+      ...payload, expectedConversationIds: Array.from({ length: 5_001 }, (_, i) => `v2-${i}`),
+    }).success).toBe(true);
   });
 
   it("rejects unknown fields such as a disk-delete flag", () => {

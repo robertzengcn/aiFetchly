@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 // src/service/AIChatQueryEngine.ts
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { currentProviderConfigVersion } from "@/service/aiProvider/AIProviderConfigVersion";
@@ -1392,6 +1393,17 @@ export class AIChatQueryEngine {
    * inferring completion from the absence of a terminal event.
    */
   async runTurn(input: AIChatQuerySubmitInput): Promise<AIChatSegmentOutcome> {
+    const conversationId = input.request.conversationId ?? "";
+    const release = reserveConversationWrite(conversationId);
+    if (!release) return { type: "conversation_busy", conversationId };
+    try {
+      return await this.runReservedTurn(input);
+    } finally {
+      release();
+    }
+  }
+
+  private async runReservedTurn(input: AIChatQuerySubmitInput): Promise<AIChatSegmentOutcome> {
     // TODO-08 (FR-018/AC-14): capture the delivery mode at OWNER ACCEPTANCE —
     // before admission/preparation — so an already-accepted run keeps its
     // mode even if the provider changes while it waits for capacity.

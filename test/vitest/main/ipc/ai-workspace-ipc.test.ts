@@ -331,7 +331,7 @@ describe("AI workspace IPC strict project binding", () => {
       },
       { expectedWorkspaceKey: "ws_project" }
     );
-    expect(ensureProjectionMock).toHaveBeenCalledWith("v2-project-chat", "ws_project");
+    expect(ensureProjectionMock).not.toHaveBeenCalled();
     expect(removeBindingMock).not.toHaveBeenCalled();
   });
 
@@ -368,33 +368,21 @@ describe("AI workspace IPC strict project binding", () => {
     expect(broadcastSummaryMock).not.toHaveBeenCalled();
   });
 
-  it("rolls the binding back and fails when the projection write fails", async () => {
-    ensureProjectionMock.mockRejectedValueOnce(new Error("projection boom"));
-
-    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
-      conversationId: "v2-project-chat",
+  it("keeps a committed strict set after notification throws", async () => {
+    broadcastSummaryMock.mockImplementationOnce(() => { throw new Error("window closed"); });
+    const res = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
+      conversationId: "v2-strict",
       rootPath: "/tmp/project",
       expectedWorkspaceKey: "ws_project",
+      inheritProjectApproval: true,
     })) as CommonMessage<unknown>;
-
-    expect(result.status).toBe(false);
-    expect(result.msg).toContain("project_chat_binding_failed");
-    expect(removeBindingMock).toHaveBeenCalledWith(12);
-    expect(broadcastSummaryMock).not.toHaveBeenCalled();
-  });
-
-  it("still reports failure when the rollback itself fails", async () => {
-    ensureProjectionMock.mockRejectedValueOnce(new Error("projection boom"));
-    removeBindingMock.mockRejectedValueOnce(new Error("rollback boom"));
-
-    const result = (await mockIpcMain.callHandler(AI_WORKSPACE_SET, {}, {
-      conversationId: "v2-project-chat",
-      rootPath: "/tmp/project",
-      expectedWorkspaceKey: "ws_project",
-    })) as CommonMessage<unknown>;
-
-    expect(result.status).toBe(false);
-    expect(result.msg).toContain("project_chat_binding_failed");
+    expect(res.status).toBe(true);
+    expect(setWorkspaceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: "v2-strict" }),
+      { expectedWorkspaceKey: "ws_project", inheritProjectApproval: true }
+    );
+    expect(ensureProjectionMock).not.toHaveBeenCalled();
+    expect(removeBindingMock).not.toHaveBeenCalled();
   });
 
   it("legacy sets keep tolerating a failed projection write (no rollback)", async () => {

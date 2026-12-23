@@ -251,8 +251,9 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
       rootPath: "/tmp/project-a",
       label: "Alpha",
       expectedWorkspaceKey: "ws_a",
+      inheritProjectApproval: true,
     });
-    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
     expect(apiMocks.selectConversation).toHaveBeenCalledWith(
       "v2-new",
       expect.anything()
@@ -285,9 +286,10 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
       conversationId: "v2-new",
       rootPath: "/tmp/project-a",
       expectedWorkspaceKey: "ws_a",
+      inheritProjectApproval: true,
     });
     expect(workspaceSetSchema.safeParse(payload).success).toBe(true);
-    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
     expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
     expect(wrapper.find('[data-testid="workspace-conversation-v2-new"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain("Could not start a new chat in this project.");
@@ -311,8 +313,9 @@ describe("AuthenticatedWorkspaceLayout — sidebar project actions wiring", () =
       rootPath: "/tmp/project-a",
       label: "Alpha",
       expectedWorkspaceKey: "ws_a",
+      inheritProjectApproval: true,
     });
-    expect(approveWorkspaceMock).toHaveBeenCalledWith(7);
+    expect(approveWorkspaceMock).not.toHaveBeenCalled();
     expect(apiMocks.selectConversation).toHaveBeenCalledWith("v2-new", expect.anything());
   });
 

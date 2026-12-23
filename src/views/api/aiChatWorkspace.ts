@@ -399,14 +399,12 @@ export async function openProjectFolder(
  */
 export async function deleteProject(
   workspaceKey: string,
-  expectedConversationIds?: readonly string[]
+  expectedConversationIds: readonly string[]
 ): Promise<DeleteProjectResponse> {
   return windowInvoke(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
     workspaceKey,
     confirm: true,
-    ...(expectedConversationIds
-      ? { expectedConversationIds: [...expectedConversationIds] }
-      : {}),
+    expectedConversationIds: [...expectedConversationIds],
   });
 }
 

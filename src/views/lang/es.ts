@@ -4142,6 +4142,7 @@ export default {
       openFolderNotDirectory: "Esta ruta de proyecto no es una carpeta.",
       openFolderInaccessible:
         "No se pudo acceder a esta carpeta del proyecto. Comprueba sus permisos.",
+      openFolderUnconfirmed: "AiFetchly no pudo confirmar que el gestor de archivos abriera la carpeta del proyecto.",
       openFolderFailed:
         "No se pudo abrir la carpeta del proyecto en el explorador de archivos.",
       newChatInProjectFailed: "No se pudo iniciar un chat nuevo en este proyecto.",

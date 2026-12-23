@@ -25,6 +25,7 @@ const SIDEBAR_KEYS = [
   "openFolderNotDirectory",
   "openFolderInaccessible",
   "openFolderFailed",
+  "openFolderUnconfirmed",
   "newChatInProjectFailed",
   // TODO-02: strict project binding denial for a folder that moved.
   "newChatInProjectFolderChanged",

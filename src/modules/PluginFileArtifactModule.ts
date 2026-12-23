@@ -154,6 +154,15 @@ export class PluginFileArtifactModule {
    * the conversation deletion itself); the failed artifacts stay expirable
    * by the periodic sweep.
    */
+  public removeProjectConversationCopies(
+    conversationIds: readonly string[],
+    projectPaths: readonly string[]
+  ): number {
+    // A projection-only legacy project has no known filesystem boundary.
+    if (!projectPaths.length) return 0;
+    return this.service.removeConversationCopies(new Set(conversationIds), projectPaths).failures;
+  }
+
   public async removeForConversation(conversationId: string): Promise<number> {
     try {
       return this.service.removeForConversation(conversationId);

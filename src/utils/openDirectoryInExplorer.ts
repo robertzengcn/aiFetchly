@@ -4,6 +4,8 @@ import { openMacFile } from "@/utils/macOpenWith";
 import { isWsl, wslPathToWindows } from "@/utils/wslPath";
 import {
   launchDetachedProcessChecked,
+  UNCONFIRMED_HANDOFF,
+  type DetachedHandoff,
   openWindowsFileChecked,
   openWindowsFileFromWslChecked,
 } from "@/utils/windowsOpenWith";
@@ -34,10 +36,10 @@ export interface OpenDirectoryDeps {
   /** Resolves with "" when opened (or handed off); any other string is the failure. */
   readonly openWindows?: (winPath: string) => Promise<string>;
   /** Rejects when the Windows host opener fails. */
-  readonly openWindowsFromWsl?: (winPath: string) => Promise<void>;
+  readonly openWindowsFromWsl?: (winPath: string, onLateFailure?: () => void) => Promise<DetachedHandoff | void>;
   readonly openMac?: (dirPath: string) => Promise<string>;
   /** Rejects when the Linux helper fails (spawn error or nonzero exit). */
-  readonly openLinux?: (dirPath: string) => Promise<void>;
+  readonly openLinux?: (dirPath: string) => Promise<DetachedHandoff | void>;
 }
 
 export type OpenDirectoryFailureCode =
@@ -48,7 +50,7 @@ export type OpenDirectoryFailureCode =
   | "open_failed";
 
 export type OpenDirectoryResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly unconfirmed?: true }
   | {
       readonly ok: false;
       readonly code: OpenDirectoryFailureCode;
@@ -62,9 +64,9 @@ interface PlatformOpeners {
   readonly isWsl: () => boolean;
   readonly wslPathToWindows: (linuxPath: string) => Promise<string | null>;
   readonly openWindows: (winPath: string) => Promise<string>;
-  readonly openWindowsFromWsl: (winPath: string) => Promise<void>;
+  readonly openWindowsFromWsl: (winPath: string, onLateFailure?: () => void) => Promise<DetachedHandoff | void>;
   readonly openMac: (dirPath: string) => Promise<string>;
-  readonly openLinux: (dirPath: string) => Promise<void>;
+  readonly openLinux: (dirPath: string) => Promise<DetachedHandoff | void>;
 }
 
 function isAbsolutePath(targetPath: string): boolean {
@@ -131,15 +133,13 @@ async function validateDirectory(
 }
 
 /**
- * Hand the translated path to the Windows host. Returns null when there was
- * no translation (fall through to Linux), true when the host accepted it, and
- * false when the host opener REJECTED it — the caller then falls back to the
- * Linux opener (TODO-08) instead of reporting a failure outright.
+ * Missing translation or failed handoff falls through to Linux. An
+ * unconfirmed handoff still falls back if the helper later reports failure.
  */
 async function tryWindowsHostFromWsl(
   dirPath: string,
   deps: PlatformOpeners
-): Promise<boolean | null> {
+): Promise<DetachedHandoff | null> {
   let winPath: string | null;
   try {
     winPath = await deps.wslPathToWindows(dirPath);
@@ -149,39 +149,38 @@ async function tryWindowsHostFromWsl(
   }
   if (!winPath) return null;
   try {
-    await deps.openWindowsFromWsl(winPath);
-    return true;
+    return await deps.openWindowsFromWsl(winPath, () => {
+      void Promise.resolve().then(() => deps.openLinux(dirPath)).catch(() => undefined);
+    }) ?? "opened";
   } catch {
-    return false;
+    return null;
   }
 }
 
 async function openByPlatform(
   dirPath: string,
   deps: PlatformOpeners
-): Promise<{ readonly errorMessage: string | null }> {
+): Promise<string> {
   const targetPlatform = deps.getPlatform();
   if (targetPlatform === "win32") {
     // shell.openPath opens Windows File Explorer directly at the folder; a
     // failed association falls back to the protocol handler with a real result.
-    return { errorMessage: await deps.openWindows(dirPath) };
+    return deps.openWindows(dirPath);
   }
   if (targetPlatform === "darwin") {
-    return { errorMessage: await deps.openMac(dirPath) };
+    return deps.openMac(dirPath);
   }
   if (deps.isWsl()) {
     // Electron is a Linux process under WSL: hand the translated path to the
     // Windows host. No translation OR a host opener that rejects it falls
     // through to the Linux opener, which reports its own real result.
     const handedOff = await tryWindowsHostFromWsl(dirPath, deps);
-    if (handedOff === true) {
-      return { errorMessage: null };
-    }
+    if (handedOff) return handedOff === "opened" ? "" : UNCONFIRMED_HANDOFF;
   }
   // Native Linux: shell.openPath blocks the Electron main process on
   // system("xdg-open ..."), so spawn detached instead — but watch the exit.
-  await deps.openLinux(dirPath);
-  return { errorMessage: null };
+  const result = await deps.openLinux(dirPath);
+  return result === UNCONFIRMED_HANDOFF ? result : "";
 }
 
 function resolveOpeners(deps: OpenDirectoryDeps): PlatformOpeners {
@@ -190,11 +189,13 @@ function resolveOpeners(deps: OpenDirectoryDeps): PlatformOpeners {
     isWsl: deps.isWsl ?? isWsl,
     wslPathToWindows: deps.wslPathToWindows ?? wslPathToWindows,
     openWindows: deps.openWindows ?? openWindowsFileChecked,
-    openWindowsFromWsl: deps.openWindowsFromWsl ?? openWindowsFileFromWslChecked,
+    openWindowsFromWsl: deps.openWindowsFromWsl ??
+      ((winPath: string, onLateFailure?: () => void): Promise<DetachedHandoff> =>
+        openWindowsFileFromWslChecked(winPath, undefined, undefined, onLateFailure)),
     openMac: deps.openMac ?? openMacFile,
     openLinux:
       deps.openLinux ??
-      ((linuxPath: string): Promise<void> =>
+      ((linuxPath: string): Promise<DetachedHandoff> =>
         launchDetachedProcessChecked("xdg-open", [linuxPath])),
   };
 }
@@ -211,9 +212,8 @@ export async function openDirectoryInExplorer(
   if (failure) return failure;
   try {
     const opened = await openByPlatform(dirPath, resolveOpeners(deps));
-    if (opened.errorMessage) {
-      return { ok: false, code: "open_failed", message: opened.errorMessage };
-    }
+    if (opened === UNCONFIRMED_HANDOFF) return { ok: true, unconfirmed: true };
+    if (opened) return { ok: false, code: "open_failed", message: opened };
     return { ok: true };
   } catch (err) {
     return {

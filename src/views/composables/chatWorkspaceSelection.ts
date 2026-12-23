@@ -4,9 +4,8 @@ import { useSelectedConversationStore } from "@/views/store/selectedConversation
 import { useChatModelsStore } from "@/views/store/chatModels";
 import {
   createWorkspaceConversationId,
-  deleteConversation,
 } from "@/views/api/aiChatWorkspace";
-import { approveWorkspace, setWorkspace } from "@/views/api/workspace";
+import { setWorkspace } from "@/views/api/workspace";
 import type { WorkspaceConversationSummary } from "@/entityTypes/aiChatWorkspaceTypes";
 
 /**
@@ -67,38 +66,7 @@ function newConversationRow(
   };
 }
 
-/**
- * Remove a half-registered project chat so no phantom survives (FR-02.3):
- * the persisted binding + projection row, AND the live sidebar row that the
- * bind broadcast may already have rendered (TODO-03). A failed persisted
- * delete is reported — never swallowed — the original failure still wins.
- */
-async function discardHalfRegisteredChat(conversationId: string): Promise<void> {
-  const workspaceStore = useChatWorkspaceStore();
-  try {
-    await deleteConversation(conversationId);
-  } catch (err) {
-    console.warn(
-      `[chatWorkspaceSelection] persisted cleanup failed for discarded chat ${conversationId}:`,
-      err
-    );
-  }
-  // Always clear the live row: a summary that lands late must not bring it back.
-  workspaceStore.discardLocalConversation(conversationId);
-}
-
-/**
- * Bind a fresh conversation to `target` through the authoritative workspace
- * path (design §1.3 A): `setWorkspace` + conditional `approveWorkspace` run
- * BEFORE `loadSelection`, so `useConversationWorkspace` resolves the approved
- * workspace with zero race. Throws on failure so no phantom chat is selected.
- *
- * TODO-02: the binding is STRICT (`expectedWorkspaceKey`) — main refuses a
- * folder that vanished, was replaced by a file, or now resolves to another
- * project, and the stable `project_folder_*` code propagates to the caller.
- * The returned record is verified too: a binding that did not resolve to the
- * clicked project is never approved or shown under it.
- */
+/** Persist the binding, inherited approval, and sidebar row before selecting. */
 async function bindConversationToProject(
   conversationId: string,
   target: CreateProjectChatTarget
@@ -112,20 +80,13 @@ async function bindConversationToProject(
     rootPath: target.rootPath,
     ...(target.label ? { label: target.label } : {}),
     expectedWorkspaceKey: target.workspaceKey,
+    ...(target.approvalState === "approved" ? { inheritProjectApproval: true } : {}),
   });
   if (!created) {
     throw new Error("Failed to bind workspace for new chat");
   }
   if (created.workspaceKey !== target.workspaceKey) {
-    await discardHalfRegisteredChat(conversationId);
     throw new Error("project_folder_changed");
-  }
-  if (target.approvalState === "approved") {
-    const approved = await approveWorkspace(created.id).catch(() => null);
-    if (!approved) {
-      await discardHalfRegisteredChat(conversationId);
-      throw new Error("Failed to approve workspace for new chat");
-    }
   }
   const workspaceKey = created.workspaceKey;
   workspaceStore.expandWorkspace(workspaceKey);

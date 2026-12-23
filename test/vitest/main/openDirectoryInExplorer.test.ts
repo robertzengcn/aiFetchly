@@ -143,7 +143,7 @@ describe("openDirectoryInExplorer — platform dispatch (FR-04.4)", () => {
     const { deps, spies } = makeDeps({ getPlatform: () => "linux", isWsl: () => true });
     await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true });
     expect(spies.wslPathToWindows).toHaveBeenCalledWith(DIR);
-    expect(spies.openWindowsFromWsl).toHaveBeenCalledWith("C:\\wsl\\project");
+    expect(spies.openWindowsFromWsl).toHaveBeenCalledWith("C:\\wsl\\project", expect.any(Function));
     expect(spies.openLinux).not.toHaveBeenCalled();
   });
 
@@ -172,8 +172,20 @@ describe("openDirectoryInExplorer — platform dispatch (FR-04.4)", () => {
       openWindowsFromWsl: rejectingHostOpener,
     });
     await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true });
-    expect(rejectingHostOpener).toHaveBeenCalledWith("C:\\wsl\\project");
+    expect(rejectingHostOpener).toHaveBeenCalledWith("C:\\wsl\\project", expect.any(Function));
     expect(spies.openLinux).toHaveBeenCalledWith(DIR);
+  });
+
+  it("falls back after an unconfirmed WSL host handoff later fails", async () => {
+    const { deps, spies } = makeDeps({
+      getPlatform: () => "linux",
+      isWsl: () => true,
+      openWindowsFromWsl: vi.fn().mockResolvedValue("unconfirmed"),
+    });
+    const opener = vi.mocked(deps.openWindowsFromWsl!);
+    await expect(openDirectoryInExplorer(DIR, deps)).resolves.toEqual({ ok: true, unconfirmed: true });
+    opener.mock.calls[0][1]?.();
+    await vi.waitFor(() => expect(spies.openLinux).toHaveBeenCalledWith(DIR));
   });
 
   it("falls back to the Linux opener when the WSL translation itself fails (TODO-08)", async () => {

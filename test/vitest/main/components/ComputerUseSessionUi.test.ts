@@ -161,10 +161,11 @@ describe("T03: ComputerUseWindowPicker", () => {
     expect(listComputerUseWindows).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("Book1 - Excel");
 
-    await wrapper.find("[data-test='select-window-win-1']").trigger("click");
-    await wrapper.find("[data-test='cu-start-session']").trigger("click");
-    await flushPromises();
-    expect(startComputerUseSession).toHaveBeenCalledWith("win-1");
+    await wrapper.get("[data-test='select-window-win-1']").trigger("click");
+    const start = wrapper.get<HTMLButtonElement>("[data-test='cu-start-session']");
+    await vi.waitFor(() => expect(start.element.disabled).toBe(false));
+    await start.trigger("click");
+    await vi.waitFor(() => expect(startComputerUseSession).toHaveBeenCalledWith("win-1"));
 
     await wrapper.find("[data-test='cu-validate-hotkey']").trigger("click");
     await flushPromises();

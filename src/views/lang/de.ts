@@ -4140,6 +4140,7 @@ export default {
         "Auf diesen Projektordner konnte nicht zugegriffen werden. Prüfen Sie seine Berechtigungen.",
       openFolderNotFound:
         "Der Projektordner wurde auf dem Datenträger nicht gefunden.",
+      openFolderUnconfirmed: "AiFetchly konnte nicht bestätigen, dass der Dateimanager den Projektordner geöffnet hat.",
       openFolderFailed:
         "Der Projektordner konnte nicht im Datei-Explorer geöffnet werden.",
       newChatInProjectFailed:
