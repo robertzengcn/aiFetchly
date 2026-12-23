@@ -4,6 +4,7 @@ import { defineComponent } from "vue";
 import { createPinia } from "pinia";
 import { createI18n } from "vue-i18n";
 import AiChatV2Composer from "@/views/components/aiChatV2/AiChatV2Composer.vue";
+import AiChatV2SlashSuggestions from "@/views/components/aiChatV2/AiChatV2SlashSuggestions.vue";
 import type { SlashCommandView } from "@/entityTypes/slashCommandTypes";
 
 /**
@@ -138,7 +139,7 @@ describe("AiChatV2Composer IME composition guard (FR-COMP-004)", () => {
     await textarea.setValue("/rev");
     await flushPromises();
     await vi.waitFor(() =>
-      expect(mockListSlashCommands).toHaveBeenCalled()
+      expect(wrapper.getComponent(AiChatV2SlashSuggestions).props("open")).toBe(true)
     );
 
     // Composition Enter: the suggestion must NOT be committed.
