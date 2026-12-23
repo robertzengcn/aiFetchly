@@ -6,6 +6,8 @@ Reviewed `feat/sidebar-project-folder-actions` at `ae14c87f8` on 2026-12-20 agai
 
 **Status (2026-12-23): every item below is resolved** — twelve fix/test commits (`f35e3e090` … `900726cb4`), each following a red → green test cycle; the per-item "Resolution" notes name the commit and the tests that pin it. Final gate evidence is in [Verification](#verification).
 
+The [follow-up audit](./2026-12-09-sidebar-project-folder-actions-follow-up-todo.md) records remaining requirements and defects found at `bffc8aa6a`.
+
 | Item | Commit | Pinning tests |
 | --- | --- | --- |
 | TODO-01 | `f35e3e090` | `ipc/ai-workspace-ipc.test.ts` (label contract), `components/workspaceApi.setWorkspacePayload.test.ts`, `chatWorkspaceSelection.projectChat.test.ts`, `AuthenticatedWorkspaceLayout.projectActions.test.ts` |
