@@ -14,6 +14,8 @@ import {
   AI_CHAT_WORKSPACE_MARK_READ,
   AI_CHAT_WORKSPACE_RENAME,
   AI_CHAT_WORKSPACE_DELETE,
+  AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER,
+  AI_CHAT_WORKSPACE_DELETE_PROJECT,
   AI_CHAT_WORKSPACE_DUPLICATE,
   AI_CHAT_WORKSPACE_EXPORT,
   AI_CHAT_WORKSPACE_ACTIVITY,
@@ -29,8 +31,10 @@ import type {
   ChatHistoryPageRequest,
   ChatRunDetailEvent,
   ConversationSummaryEvent,
+  DeleteProjectResponse,
   HistoryCursor,
   MarkConversationReadRequest,
+  OpenProjectFolderResponse,
   PlanContinuationIdentityMeta,
   RenameConversationRequest,
   SelectConversationResponse,
@@ -364,6 +368,43 @@ export async function deleteConversation(
   return windowInvoke(AI_CHAT_WORKSPACE_DELETE, {
     conversationId,
     confirm: true,
+  });
+}
+
+/**
+ * Sidebar project actions FR-04: open a project's folder in the OS file
+ * manager. Sends ONLY the workspace key — main resolves the path from the
+ * database, so the renderer can never open an arbitrary location.
+ * Rejects with an IpcRequestError whose message is a stable
+ * `project_folder_<code>` on failure.
+ */
+export async function openProjectFolder(
+  workspaceKey: string
+): Promise<OpenProjectFolderResponse> {
+  return windowInvoke(AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER, { workspaceKey });
+}
+
+/**
+ * Sidebar project actions FR-06: confirmed destructive deletion of every
+ * AiFetchly conversation in a project. Database rows only — the main process
+ * never touches files on disk. Rejects with `project_delete_busy: <reason>`
+ * when any conversation still has an active or queued run.
+ */
+/**
+ * Delete every chat of a project (AiFetchly records only — never disk files).
+ * `expectedConversationIds` is the membership the user confirmed (TODO-05):
+ * main re-resolves it at confirmation and refuses with
+ * `project_delete_membership_changed` when it differs, so the confirmed set
+ * and the destroyed set can never disagree.
+ */
+export async function deleteProject(
+  workspaceKey: string,
+  expectedConversationIds: readonly string[]
+): Promise<DeleteProjectResponse> {
+  return windowInvoke(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
+    workspaceKey,
+    confirm: true,
+    expectedConversationIds: [...expectedConversationIds],
   });
 }
 

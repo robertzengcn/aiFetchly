@@ -80,6 +80,61 @@
       data-testid="workspace-tree"
       @keydown="onTreeKeydown"
     >
+      <!-- Sidebar project actions FR-05: pinned project folders. Rendered only
+           while at least one visible project is pinned, directly above the
+           Project section, with its own independent collapse toggle. -->
+      <div
+        v-if="pinnedGroups.length > 0"
+        class="pinned-section"
+        data-testid="workspace-pinned-section"
+      >
+        <div class="tree-header" data-testid="workspace-pinned-header">
+          <span class="tree-header-label">
+            {{ t('workspaceChat.sidebar.pinned') || 'Pinned' }}
+          </span>
+          <span class="tree-header-actions">
+            <v-btn
+              icon
+              variant="text"
+              size="x-small"
+              class="tree-header-btn"
+              :aria-expanded="showPinnedSection"
+              :aria-label="
+                showPinnedSection
+                  ? (t('workspaceChat.sidebar.collapsePinned') || 'Collapse pinned projects')
+                  : (t('workspaceChat.sidebar.expandPinned') || 'Expand pinned projects')
+              "
+              :disabled="hasSearchQuery"
+              data-testid="workspace-pinned-collapse"
+              @click="pinnedCollapsed = !pinnedCollapsed"
+            >
+              <v-icon
+                :icon="showPinnedSection ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                size="16"
+                aria-hidden="true"
+              />
+            </v-btn>
+          </span>
+        </div>
+        <template v-if="showPinnedSection">
+          <AiChatWorkspaceFolderGroup
+            v-for="group in pinnedGroups"
+            :key="group.workspaceKey"
+            :group="group"
+            :pinned="true"
+            :creating-chat="(creatingChatWorkspaceKeys ?? []).includes(group.workspaceKey)"
+            :chat-route-active="chatRouteActive"
+            @toggle-collapse="workspaceStore.toggleWorkspaceCollapsed($event)"
+            @select-conversation="emit('select', $event)"
+            @rename-conversation="emit('rename', $event)"
+            @new-chat="emit('new-chat-in-project', $event)"
+            @open-folder="emit('open-project-folder', $event)"
+            @toggle-pin="onTogglePin"
+            @delete-project="emit('delete-project', $event)"
+          />
+        </template>
+      </div>
+
       <!-- BUGFIX 2026-11-02: visible section header with manual refresh + tree
            collapse so users can re-project the folder list on demand (e.g.
            after Run Now on a schedule task assigned a workspace while the
@@ -106,17 +161,18 @@
             variant="text"
             size="x-small"
             class="tree-header-btn"
-            :aria-expanded="!treeCollapsed"
+            :aria-expanded="showTreeSection"
             :aria-label="
-              treeCollapsed
-                ? (t('workspaceChat.sidebar.expand') || 'Expand projects')
-                : (t('workspaceChat.sidebar.collapse') || 'Collapse projects')
+              showTreeSection
+                ? (t('workspaceChat.sidebar.collapse') || 'Collapse projects')
+                : (t('workspaceChat.sidebar.expand') || 'Expand projects')
             "
+            :disabled="hasSearchQuery"
             data-testid="workspace-tree-collapse"
             @click="treeCollapsed = !treeCollapsed"
           >
             <v-icon
-              :icon="treeCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up'"
+              :icon="showTreeSection ? 'mdi-chevron-up' : 'mdi-chevron-down'"
               size="16"
               aria-hidden="true"
             />
@@ -136,109 +192,25 @@
         {{ t('workspaceChat.sidebar.empty') || 'No conversations yet' }}
       </p>
 
-      <template v-if="!treeCollapsed">
-      <section
-        v-for="group in visibleGroups"
-        :key="group.workspaceKey"
-        class="workspace-group"
-      >
-        <button
-          type="button"
-          class="group-header"
-          role="treeitem"
-          data-nav-row="group"
-          :data-workspace-key="group.workspaceKey"
-          :aria-expanded="!group.collapsed"
-          :aria-label="groupDisplayName(group)"
-          @click="workspaceStore.toggleWorkspaceCollapsed(group.workspaceKey)"
-        >
-          <v-icon
-            :icon="group.collapsed ? 'mdi-chevron-right' : 'mdi-chevron-down'"
-            size="16"
-            aria-hidden="true"
-          />
-          <span class="group-name" :title="groupDisplayName(group)">
-            {{ groupDisplayName(group) }}
-          </span>
-          <span
-            v-if="groupAttentionCount(group) > 0"
-            class="group-attention"
-            :aria-label="
-              t('workspaceChat.sidebar.needsAttentionCount', {
-                count: groupAttentionCount(group),
-              }) || `${groupAttentionCount(group)} need attention`
-            "
-          >
-            {{ groupAttentionCount(group) }}
-          </span>
-        </button>
-        <ul v-if="!group.collapsed" class="conversation-list">
-          <li
-            v-for="conversation in group.conversations"
-            :key="conversation.conversationId"
-            class="conversation-item"
-          >
-            <button
-              type="button"
-              class="conversation-row"
-              :class="{ selected: isSelected(conversation) }"
-              :data-testid="`workspace-conversation-${conversation.conversationId}`"
-              data-nav-row="conversation"
-              role="treeitem"
-              :aria-level="2"
-              :aria-selected="isSelected(conversation)"
-              :aria-current="
-                isSelected(conversation) && chatRouteActive
-                  ? 'true'
-                  : undefined
-              "
-              @click="emit('select', conversation.conversationId)"
-            >
-              <WorkspaceStatusIndicator
-                :visual="statusVisual(conversation)"
-                class="row-indicator"
-              />
-              <span class="row-main">
-                <span class="row-title" :title="conversation.title">
-                  {{ conversation.title || (t('workspaceChat.newChat') || 'New chat') }}
-                </span>
-                <span class="row-preview">{{ conversation.preview }}</span>
-              </span>
-              <span
-                v-if="conversation.unread"
-                class="unread-dot"
-                :aria-label="t('workspaceChat.status.completedUnread') || 'Completed, unread'"
-              />
-            </button>
-            <v-menu>
-              <template #activator="{ props: menuProps }">
-                <button
-                  type="button"
-                  class="row-menu-button"
-                  v-bind="menuProps"
-                  :data-testid="`workspace-row-menu-${conversation.conversationId}`"
-                  :aria-label="t('workspaceChat.renameDialog.menuButtonLabel') || 'Conversation actions'"
-                  @click.stop
-                >
-                  <v-icon icon="mdi-dots-horizontal" size="16" aria-hidden="true" />
-                </button>
-              </template>
-              <v-list density="compact" role="menu">
-                <v-list-item
-                  role="menuitem"
-                  :title="t('workspaceChat.renameDialog.renameAction') || 'Rename chat'"
-                  prepend-icon="mdi-pencil-outline"
-                  :data-testid="`workspace-row-rename-${conversation.conversationId}`"
-                  @click="emit('rename', conversation.conversationId)"
-                />
-              </v-list>
-            </v-menu>
-          </li>
-        </ul>
-      </section>
+      <template v-if="showTreeSection">
+        <AiChatWorkspaceFolderGroup
+          v-for="group in unpinnedGroups"
+          :key="group.workspaceKey"
+          :group="group"
+          :pinned="false"
+          :creating-chat="(creatingChatWorkspaceKeys ?? []).includes(group.workspaceKey)"
+          :chat-route-active="chatRouteActive"
+          @toggle-collapse="workspaceStore.toggleWorkspaceCollapsed($event)"
+          @select-conversation="emit('select', $event)"
+          @rename-conversation="emit('rename', $event)"
+          @new-chat="emit('new-chat-in-project', $event)"
+          @open-folder="emit('open-project-folder', $event)"
+          @toggle-pin="onTogglePin"
+          @delete-project="emit('delete-project', $event)"
+        />
 
       <section
-        v-if="!treeCollapsed && visibleUnassigned.length > 0"
+        v-if="showTreeSection && visibleUnassigned.length > 0"
         class="workspace-group"
         aria-label="Unassigned"
       >
@@ -261,16 +233,16 @@
             {{ t('workspaceChat.sidebar.unassigned') || 'Other chats' }}
           </span>
           <span
-            v-if="groupAttentionCount(unassignedAttention) > 0"
+            v-if="unassignedAttentionCount > 0"
             class="group-attention"
             :aria-label="
               t('workspaceChat.sidebar.needsAttentionCount', {
-                count: groupAttentionCount(unassignedAttention),
+                count: unassignedAttentionCount,
               }) ||
-              `${groupAttentionCount(unassignedAttention)} need attention`
+              `${unassignedAttentionCount} need attention`
             "
           >
-            {{ groupAttentionCount(unassignedAttention) }}
+            {{ unassignedAttentionCount }}
           </span>
         </button>
         <ul v-if="!unassignedCollapsed" class="conversation-list">
@@ -344,15 +316,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
 import type { WorkspaceConversationSummary } from "@/entityTypes/aiChatWorkspaceTypes";
 import WorkspaceStatusIndicator from "./WorkspaceStatusIndicator.vue";
+import AiChatWorkspaceFolderGroup from "./AiChatWorkspaceFolderGroup.vue";
 import AccountMenu from "@/views/components/appShell/AccountMenu.vue";
-import { conversationStatusVisual } from "./workspaceStatusUtil";
+import {
+  conversationStatusVisual,
+  type ConversationStatusVisual,
+} from "./workspaceStatusUtil";
+import { workspaceGroupAttentionCount } from "./workspaceGroupPresentation";
 import { enqueueRoutePush } from "@/views/utils/enqueueRoutePush";
+
+/**
+ * Sidebar project actions FR-02.4 / TODO-04: the folders whose per-project
+ * new chat is in flight — each of those `+` buttons stays disabled until its
+ * own creation settles.
+ */
+defineProps<{
+  creatingChatWorkspaceKeys?: readonly string[];
+}>();
 
 const emit = defineEmits<{
   (e: "select", conversationId: string): void;
@@ -360,6 +346,10 @@ const emit = defineEmits<{
   (e: "retry"): void;
   /** Chat-titles FR-06: row-scoped rename (targets THIS row's conversation). */
   (e: "rename", conversationId: string): void;
+  /** Sidebar project actions FR-02 / FR-04 / FR-06: folder-scoped intents. */
+  (e: "new-chat-in-project", workspaceKey: string): void;
+  (e: "open-project-folder", workspaceKey: string): void;
+  (e: "delete-project", workspaceKey: string): void;
 }>();
 
 const { t, te } = useI18n();
@@ -374,7 +364,11 @@ const searchModel = computed({
   },
 });
 
+/** Every visible project folder (pinned + unpinned) — drives the empty state. */
 const visibleGroups = computed(() => workspaceStore.visibleWorkspaceGroups);
+/** FR-05.3: the two partitions render in separate sections, never twice. */
+const pinnedGroups = computed(() => workspaceStore.pinnedWorkspaceGroups);
+const unpinnedGroups = computed(() => workspaceStore.unpinnedWorkspaceGroups);
 const visibleUnassigned = computed(() => workspaceStore.visibleUnassigned);
 const bootstrapError = computed(() => workspaceStore.bootstrapError);
 
@@ -390,6 +384,42 @@ const unassignedCollapsed = ref(true);
 const treeCollapsed = ref(false);
 const treeRefreshing = ref(false);
 
+/** FR-05.3: the Pinned section folds independently of the Project tree. */
+const pinnedCollapsed = ref(false);
+
+/**
+ * TODO-09: a query reveals matches EVERYWHERE. The store already forces each
+ * folder open while searching, but a folded Pinned or Project section used to
+ * unmount every folder inside it, so a query could match a chat and reveal
+ * nothing. While searching, both sections render expanded and their fold
+ * controls are inert; the user's fold preferences are never overwritten, so
+ * clearing the query restores them.
+ */
+const hasSearchQuery = computed(() => workspaceStore.searchQuery.trim().length > 0);
+const showPinnedSection = computed(
+  () => hasSearchQuery.value || !pinnedCollapsed.value
+);
+const showTreeSection = computed(
+  () => hasSearchQuery.value || !treeCollapsed.value
+);
+
+/** Restore focus when the menu's folder moves to a different section. */
+function onTogglePin(workspaceKey: string): void {
+  workspaceStore.toggleWorkspacePinned(workspaceKey);
+  const destination = workspaceStore.isWorkspacePinned(workspaceKey)
+    ? "workspace-pinned-collapse"
+    : "workspace-tree-collapse";
+  void nextTick(() => {
+    const active = document.activeElement;
+    const tree = document.querySelector<HTMLElement>('[data-testid="workspace-tree"]');
+    if (active instanceof HTMLElement && tree?.contains(active)) return;
+    const target = tree?.querySelector<HTMLElement>(
+      `[data-testid="workspace-group-menu-${workspaceKey}"]`
+    ) ?? tree?.querySelector<HTMLElement>(`[data-testid="${destination}"]:not(:disabled)`) ?? tree;
+    target?.focus();
+  });
+}
+
 async function refreshTree(): Promise<void> {
   if (treeRefreshing.value) return;
   treeRefreshing.value = true;
@@ -400,40 +430,22 @@ async function refreshTree(): Promise<void> {
   }
 }
 
-const unassignedAttention = computed<{
-  conversations: readonly WorkspaceConversationSummary[];
-}>(() => ({ conversations: visibleUnassigned.value }));
+const unassignedAttentionCount = computed<number>(() =>
+  workspaceGroupAttentionCount({ conversations: visibleUnassigned.value })
+);
 
 function isSelected(conversation: WorkspaceConversationSummary): boolean {
   return workspaceStore.selectedConversationId === conversation.conversationId;
 }
 
-function statusVisual(conversation: WorkspaceConversationSummary) {
+function statusVisual(
+  conversation: WorkspaceConversationSummary
+): ConversationStatusVisual {
   return conversationStatusVisual({
     runtimeStatus: conversation.runtimeStatus,
     attention: conversation.attention,
     unread: conversation.unread,
   });
-}
-
-function groupDisplayName(group: {
-  displayName: string;
-  canonicalRootPath: string | null;
-}): string {
-  if (group.displayName) return group.displayName;
-  if (group.canonicalRootPath) {
-    const parts = group.canonicalRootPath.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] ?? group.canonicalRootPath;
-  }
-  return t("workspaceChat.sidebar.workspace") || "Workspace";
-}
-
-function groupAttentionCount(group: {
-  conversations: readonly WorkspaceConversationSummary[];
-}): number {
-  return group.conversations.filter(
-    (c) => c.attention !== "none" || c.unread
-  ).length;
 }
 
 function goTo(path: string): void {
@@ -460,98 +472,101 @@ function isRouteActive(path: string): boolean {
 const chatRouteActive = computed(() => route.name === "AI_Chat_Workspace");
 
 /**
- * Roving keyboard model (FR-038, design §22.1): ArrowUp/Down move between
- * rows, ArrowLeft/Right collapse/expand groups (Left on a conversation
- * returns focus to its group header), Enter selects (native button).
+ * Roving keyboard model (FR-038, design §22.1; project actions FR-07.3):
+ * ArrowUp/Down move between rows in DOM order — pinned folders and their
+ * conversations precede project folders and Other chats automatically —
+ * ArrowRight expands a folder and ArrowLeft collapses it (on a conversation
+ * ArrowLeft returns focus to its nearest preceding header); Enter selects
+ * (native button). The `+` / `...` action buttons carry no data-nav-row and
+ * are therefore never part of this chain.
  */
 function onTreeKeydown(event: KeyboardEvent): void {
   if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
     return;
   }
+  // TODO-10: a key another control already handled (Vuetify's menu activator
+  // opens its menu on ArrowDown/ArrowUp) is not the tree's to reinterpret.
+  if (event.defaultPrevented) return;
   const tree = event.currentTarget as HTMLElement;
   const rows = Array.from(
     tree.querySelectorAll<HTMLElement>("button[data-nav-row]")
   );
   const active = document.activeElement as HTMLElement | null;
   const index = active ? rows.indexOf(active) : -1;
-  if (index === -1 && rows.length > 0 && event.key !== "ArrowLeft") {
-    event.preventDefault();
-    rows[0].focus();
+  if (index === -1) {
+    // Focus on the tree itself: arrows enter the roving chain. Focus on a
+    // SIBLING CONTROL inside the tree (folder `+`, menu activator, header
+    // buttons): the control owns its keys — never yank focus to the first row.
+    if (active !== tree) return;
+    if (rows.length > 0 && event.key !== "ArrowLeft") {
+      event.preventDefault();
+      rows[0].focus();
+    }
     return;
   }
   const row = rows[index];
   if (!row) return;
 
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    event.preventDefault();
-    const next = index + (event.key === "ArrowDown" ? 1 : -1);
-    if (next >= 0 && next < rows.length) {
-      rows[next].focus();
-    }
+    moveTreeFocus(event, rows, index);
     return;
   }
+  applyRowHorizontalKey(event, row, rows, index);
+}
+
+/** ArrowUp/ArrowDown: focus the adjacent row in the roving chain. */
+function moveTreeFocus(
+  event: KeyboardEvent,
+  rows: HTMLElement[],
+  index: number
+): void {
+  event.preventDefault();
+  const next = index + (event.key === "ArrowDown" ? 1 : -1);
+  if (next >= 0 && next < rows.length) {
+    rows[next].focus();
+  }
+}
+
+/** ArrowRight expands a folder, ArrowLeft collapses it (or returns focus). */
+function applyRowHorizontalKey(
+  event: KeyboardEvent,
+  row: HTMLElement,
+  rows: HTMLElement[],
+  index: number
+): void {
+  const expand = event.key === "ArrowRight";
   const workspaceKey = row.dataset.workspaceKey;
   if (row.dataset.navRow === "group" && workspaceKey) {
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      workspaceStore.toggleWorkspaceCollapsed(workspaceKey);
-    }
+    event.preventDefault();
+    if (expand) workspaceStore.expandWorkspace(workspaceKey);
+    else workspaceStore.collapseWorkspace(workspaceKey);
     return;
   }
   if (row.dataset.navRow === "unassigned") {
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      unassignedCollapsed.value = false;
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      unassignedCollapsed.value = true;
-    }
+    event.preventDefault();
+    unassignedCollapsed.value = !expand;
     return;
   }
-  if (event.key === "ArrowLeft" && row.dataset.navRow === "conversation") {
+  if (!expand && row.dataset.navRow === "conversation") {
     event.preventDefault();
-    // Focus the nearest preceding group/unassigned header.
-    for (let i = index - 1; i >= 0; i -= 1) {
-      if (rows[i].dataset.navRow === "group" || rows[i].dataset.navRow === "unassigned") {
-        rows[i].focus();
-        return;
-      }
-    }
+    focusPrecedingHeader(rows, index);
   }
 }
 
+/** ArrowLeft on a conversation focuses its nearest preceding folder header. */
+function focusPrecedingHeader(rows: HTMLElement[], index: number): void {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const navRow = rows[i].dataset.navRow;
+    if (navRow === "group" || navRow === "unassigned") {
+      rows[i].focus();
+      return;
+    }
+  }
+}
 </script>
 
-<style scoped>
-/* Chat-titles FR-06/§7.4: sibling actions control — never inside the nav
-   button, never part of the data-nav-row roving-focus chain. */
-.conversation-item {
-  position: relative;
-}
-.row-menu-button {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  opacity: 0.55;
-  cursor: pointer;
-}
-.row-menu-button:hover,
-.row-menu-button:focus-visible,
-.conversation-item:hover .row-menu-button,
-.conversation-item:focus-within .row-menu-button {
-  opacity: 1;
-}
 
+<style scoped>
 .workspace-sidebar {
   display: flex;
   flex-direction: column;
@@ -601,6 +616,11 @@ function onTreeKeydown(event: KeyboardEvent): void {
   font-weight: 600;
 }
 
+.global-nav-button:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+
 .sidebar-tree {
   flex: 1;
   overflow-y: auto;
@@ -640,126 +660,15 @@ function onTreeKeydown(event: KeyboardEvent): void {
   opacity: 1;
 }
 
+/* Sidebar project actions FR-05.3: the Pinned section sits above Project. */
+.pinned-section {
+  margin-bottom: 6px;
+}
+
 .sidebar-footer {
   flex-shrink: 0;
   border-top: 1px solid rgba(var(--v-border-color, 0, 0, 0), 0.12);
   padding: 6px 10px;
-}
-
-.workspace-group {
-  margin-bottom: 4px;
-}
-
-.group-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.7);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  cursor: pointer;
-  border-radius: 6px;
-}
-
-.group-header.static {
-  cursor: default;
-}
-
-.group-header:hover {
-  background: rgba(var(--v-theme-on-surface), 0.05);
-}
-
-.group-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.group-attention {
-  background: rgba(var(--v-theme-primary), 0.15);
-  color: rgb(var(--v-theme-primary));
-  border-radius: 999px;
-  font-size: 11px;
-  padding: 0 6px;
-  min-width: 18px;
-  text-align: center;
-}
-
-.conversation-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.conversation-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px 6px 12px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.9);
-  text-align: left;
-  cursor: pointer;
-}
-
-.conversation-row:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-}
-
-.conversation-row.selected {
-  background: rgba(var(--v-theme-primary), 0.12);
-}
-
-.conversation-row:focus-visible,
-.group-header:focus-visible,
-.global-nav-button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: -2px;
-}
-
-.row-indicator {
-  flex-shrink: 0;
-}
-
-.row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.row-title {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.row-preview {
-  font-size: 11px;
-  color: rgba(var(--v-theme-on-surface), 0.55);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.unread-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgb(var(--v-theme-primary));
-  flex-shrink: 0;
 }
 
 .sidebar-message {
@@ -783,10 +692,11 @@ function onTreeKeydown(event: KeyboardEvent): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .global-nav-button,
-  .conversation-row,
-  .group-header {
+  .global-nav-button {
     transition: none;
   }
 }
 </style>
+
+<style scoped src="./workspaceTreeRows.css"></style>
+

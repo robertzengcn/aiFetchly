@@ -20,14 +20,55 @@ export type GitRootFinder = (realPath: string) => Promise<string | null>;
 /** Canonicalizes a path (defaults to fs.realpath). Injectable for tests. */
 export type RealpathFn = (inputPath: string) => Promise<string>;
 
+/** Stats a path (defaults to fs.stat). Injectable for tests. */
+export type StatFn = (targetPath: string) => Promise<{ isDirectory(): boolean }>;
+
 /**
- * Optional injected dependencies for {@link WorkspaceKeyService}. Both default
+ * Stable failure codes for a workspace folder that cannot back a STRICT
+ * binding (sidebar project actions TODO-02). The IPC handler surfaces the
+ * code as the envelope `msg`; the renderer maps it to a localized notice.
+ */
+export type WorkspaceFolderErrorCode =
+  | "project_folder_unavailable"
+  | "project_folder_not_found"
+  | "project_folder_not_directory"
+  | "project_folder_changed";
+
+export class WorkspaceFolderError extends Error {
+  readonly code: WorkspaceFolderErrorCode;
+
+  constructor(code: WorkspaceFolderErrorCode, message?: string) {
+    super(message ?? code);
+    this.name = "WorkspaceFolderError";
+    this.code = code;
+  }
+}
+
+/**
+ * Optional injected dependencies for {@link WorkspaceKeyService}. All default
  * to the real main-process implementations; tests pass fakes to avoid touching
  * the filesystem or requiring git.
  */
 export interface WorkspaceKeyServiceDeps {
   readonly findGitRoot?: GitRootFinder;
   readonly realpath?: RealpathFn;
+  readonly stat?: StatFn;
+}
+
+export interface WorkspaceKeyResolveOptions {
+  /**
+   * Strict mode: the input must be an EXISTING directory before resolution.
+   * A missing/unreadable path or a regular file (which `realpath` happily
+   * canonicalizes) throws {@link WorkspaceFolderError} instead of resolving.
+   */
+  readonly requireDirectory?: boolean;
+}
+
+function errorCodeForStatFailure(err: unknown): WorkspaceFolderErrorCode {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR"
+    ? "project_folder_not_found"
+    : "project_folder_unavailable";
 }
 
 /**
@@ -48,14 +89,46 @@ export interface WorkspaceKeyServiceDeps {
 export class WorkspaceKeyService {
   private readonly findGitRoot: GitRootFinder;
   private readonly realpath: RealpathFn;
+  private readonly stat: StatFn;
 
   constructor(deps: WorkspaceKeyServiceDeps = {}) {
     this.findGitRoot = deps.findGitRoot ?? defaultGitRootFinder;
     this.realpath = deps.realpath ?? ((p) => fs.realpath(p));
+    this.stat = deps.stat ?? defaultStat;
   }
 
-  async resolve(rootPath: string): Promise<WorkspaceKeyResolution> {
-    const realInput = await this.realpath(rootPath);
+  /**
+   * Strict pre-check (TODO-02): the folder must exist and be a directory.
+   * `realpath` alone is not enough — it succeeds for a regular file that
+   * replaced the folder. A later resolution failure in strict mode is also
+   * reported as a missing folder rather than a raw ENOENT.
+   */
+  private async assertResolvableDirectory(rootPath: string): Promise<void> {
+    try {
+      const stats = await this.stat(rootPath);
+      if (!stats.isDirectory()) {
+        throw new WorkspaceFolderError("project_folder_not_directory");
+      }
+    } catch (err) {
+      if (err instanceof WorkspaceFolderError) throw err;
+      throw new WorkspaceFolderError(errorCodeForStatFailure(err));
+    }
+  }
+
+  async resolve(
+    rootPath: string,
+    options: WorkspaceKeyResolveOptions = {}
+  ): Promise<WorkspaceKeyResolution> {
+    if (options.requireDirectory) {
+      await this.assertResolvableDirectory(rootPath);
+    }
+    let realInput: string;
+    try {
+      realInput = await this.realpath(rootPath);
+    } catch (err) {
+      if (!options.requireDirectory) throw err;
+      throw new WorkspaceFolderError(errorCodeForStatFailure(err));
+    }
     const gitRoot = await this.findGitRoot(realInput);
     const canonicalRootPath = gitRoot ?? realInput;
     const workspaceKey = this.hashWorkspacePath(canonicalRootPath);
@@ -77,6 +150,11 @@ export class WorkspaceKeyService {
       .slice(0, 32);
     return `ws_${digest}`;
   }
+}
+
+/** Default directory probe (fs.stat) for the strict {@link WorkspaceKeyService.resolve} pre-check. */
+async function defaultStat(targetPath: string): Promise<{ isDirectory(): boolean }> {
+  return fs.stat(targetPath);
 }
 
 /**

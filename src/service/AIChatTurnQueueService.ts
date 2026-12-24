@@ -21,6 +21,7 @@ import {
   type AIChatPendingModuleErrorCode,
 } from "@/modules/AIChatPendingMessageModule";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { AIChatV2Module } from "@/modules/AIChatV2Module";
 import { userSafeError, pendingErrorCode } from "@/service/AIChatErrorMapper";
 import { log } from "@/modules/Logger";
@@ -256,7 +257,8 @@ export type AIChatQueueErrorCode =
   | "INVALID_REQUEST"
   | "STEERING_DISABLED"
   | "TURN_NOT_STEERABLE"
-  | "STEERING_COMMIT_RACE";
+  | "STEERING_COMMIT_RACE"
+  | "CONVERSATION_DELETE_IN_PROGRESS";
 
 export class AIChatTurnQueueError extends Error {
   readonly code: AIChatQueueErrorCode;
@@ -599,7 +601,25 @@ export class AIChatTurnQueueService {
         "AI features are not enabled on this plan."
       );
     }
+    const release = reserveConversationWrite(input.request.conversationId ?? "");
+    if (!release) {
+      throw new AIChatTurnQueueError(
+        "CONVERSATION_DELETE_IN_PROGRESS",
+        "This conversation is being deleted. Choose another conversation."
+      );
+    }
+    try {
+      return await this.persistSubmission(input);
+    } finally {
+      release();
+    }
+  }
 
+  private async persistSubmission(input: {
+    readonly clientRequestId: string;
+    readonly request: ChatV2StreamRequest;
+    readonly forceQueue?: boolean;
+  }): Promise<AIChatPendingCreateResult> {
     const runtimeStatus = this.deps.engine.getConversationRuntimeStatus(
       input.request.conversationId ?? ""
     );

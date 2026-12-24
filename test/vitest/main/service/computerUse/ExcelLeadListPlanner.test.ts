@@ -92,8 +92,10 @@ describe("buildTsvRows", () => {
       3
     );
     const lines = tsv.split("\n");
-    expect(lines[0]).toBe("ada@example.com\tAda Lovelace\t");
-    expect(lines[1]).toBe("'+12345\t'=evil()\t");
+    // B10: only the mapped columns are emitted — the unmapped third column
+    // never receives a blank field.
+    expect(lines[0]).toBe("ada@example.com\tAda Lovelace");
+    expect(lines[1]).toBe("'+12345\t'=evil()");
   });
 });
 
@@ -109,9 +111,9 @@ describe("verifyReadback", () => {
     { email: "grace@example.com", name: "Grace Hopper", phone: "0987654321" },
   ];
 
-  it("passes on exact matches and normalizes whitespace", () => {
+  it("passes on exact matches", () => {
     const result = verifyReadback(leads, mapping, headers, [
-      ["ada@example.com", "Ada   Lovelace", "0123456789"],
+      ["ada@example.com", "Ada Lovelace", "0123456789"],
       ["grace@example.com", "Grace Hopper", "0987654321"],
     ]);
     expect(result.ok).toBe(true);

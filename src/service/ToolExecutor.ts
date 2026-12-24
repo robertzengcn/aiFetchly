@@ -4,6 +4,7 @@ import { SearchTaskStatus } from "@/model/SearchTask.model";
 import { TaskStatus } from "@/entityTypes/commonType";
 import { ToolExecutionService } from "@/service/ToolExecutionService";
 import { MCPToolService } from "@/service/MCPToolService";
+import { executeComputerUseToolFromRegistry } from "@/service/computerUse/ComputerUseHostTools";
 import { normalizeMcpToolOutcome } from "@/service/McpResultNormalizer";
 import { getPluginToolPolicyRegistry } from "@/service/PluginToolPolicyRegistry";
 import { parseMcpToolName } from "@/service/pluginCompat/McpToolNaming";
@@ -398,6 +399,21 @@ export class ToolExecutor {
       case "glob_files":
       case "grep_files":
         return await this.executeFileTool(toolName, toolParams, conversationId);
+
+      // Computer Use public tools (design §3.1): host tools over the
+      // supervisor with opaque handles; typed failures never throw (T01b).
+      case "computer_capabilities":
+      case "computer_start_session":
+      case "computer_observe":
+      case "computer_find":
+      case "computer_act":
+      case "computer_verify":
+      case "computer_request_handoff":
+      case "computer_resume_after_handoff":
+      case "computer_stop_session":
+        return await executeComputerUseToolFromRegistry(toolName, toolParams, {
+          conversationId,
+        });
 
       default:
         return {

@@ -33,6 +33,7 @@ const SENTINELS: ReadonlySet<string> = new Set([
 
 /** Renderer i18n key per bounded main-process error code. */
 const CODE_TO_I18N_KEY: Readonly<Record<string, string>> = {
+  CONVERSATION_DELETE_IN_PROGRESS: "workspaceChat.errors.conversationDeleting",
   QUEUE_LIMIT_REACHED: "workspaceChat.errors.queueLimit",
   CONTENT_TOO_LONG: "workspaceChat.errors.contentTooLong",
   EMPTY_MESSAGE: "workspaceChat.errors.emptyMessage",
@@ -63,6 +64,8 @@ const CODE_TO_I18N_KEY: Readonly<Record<string, string>> = {
 
 /** English guidance per code (fallback when the locale key is missing). */
 const CODE_TO_ENGLISH: Readonly<Record<string, string>> = {
+  CONVERSATION_DELETE_IN_PROGRESS:
+    "This conversation is being deleted. Choose another conversation.",
   QUEUE_LIMIT_REACHED:
     "The message queue is full. Wait for the current reply or stop it before sending again.",
   CONTENT_TOO_LONG: "The message is too long. Shorten it and try again.",

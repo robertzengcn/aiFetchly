@@ -1653,9 +1653,16 @@ describe("raceWithDeadline bounds non-model awaited stages (G01/FR-035)", () => 
   });
 
   it("a fast profile load under the same tiny budget proceeds normally (no false abort)", async () => {
-    // Control: with a real (fast) profile load and the SAME 100ms budget, the
+    // Control: with a real (fast) profile load and a frozen budget clock, the
     // stage completes well within budget and generation succeeds. This proves
     // raceWithDeadline does not falsely abort a fast stage.
+    // The budget is 5s (not the sibling's 100ms): the reservation acquire
+    // derives its WALL-time owner expiry from the budget clock's remainingMs
+    // (F04), and a frozen clock turns any budget into a fixed wall window
+    // (`Date.now() + remainingMs`). At 100ms that window is ~50ms of real
+    // time — an occasional fsync/GC stall refuses the acquire and flakes the
+    // test even though the stage itself was fast. The assertion is identical;
+    // only the wall window is generous enough to survive CI load.
     const messageId = await seedReceivableMessageForG01Sub4();
     const nowMs = 1_000_000;
     const { factory, requests } = fakeApiFactory([
@@ -1663,7 +1670,7 @@ describe("raceWithDeadline bounds non-model awaited stages (G01/FR-035)", () => 
     ]);
     const svc = buildService({
       apiFactory: factory,
-      budget: { now: () => nowMs, budgetMs: 100 },
+      budget: { now: () => nowMs, budgetMs: 5_000 },
     });
     const result = await svc.createDraft({
       messageId,

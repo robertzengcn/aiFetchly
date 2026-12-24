@@ -10,24 +10,30 @@
 import { z } from "zod";
 import { lazySchema } from "@/utils/lazySchema";
 import {
-  runtimeIdSchema,
+  runtimeIdV2Schema,
   semverSchema,
 } from "@/schemas/localAiRuntime";
 
 const uuidSchema = z.string().uuid();
 
+// Audit R07: the per-runtime operations accept EVERY runtime this app knows
+// (v1 voice/embedding and the v2 catalog's grounding ids). A v1-only id list
+// made status, prepare, install, update check and remove of the Computer Use
+// components unreachable from the renderer.
+const anyRuntimeIdSchema = runtimeIdV2Schema;
+
 export const runtimeStatusInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimePrepareInstallInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimeInstallInputSchema = lazySchema(() =>
   z.strictObject({
     operationId: uuidSchema,
-    runtimeId: runtimeIdSchema,
+    runtimeId: anyRuntimeIdSchema,
     expectedRuntimeVersion: semverSchema,
     consentToken: uuidSchema,
   }),
@@ -37,13 +43,39 @@ export const runtimeCancelInputSchema = lazySchema(() =>
   z.strictObject({ operationId: uuidSchema }),
 );
 
+/** T07: only v2 catalog runtimes (ONNX runtime + grounding models) come in sets. */
+export const runtimeInstallSetIdSchema = z.enum([
+  "grounding-onnxruntime",
+  "grounding-model-gui-actor-2b-int4",
+  "grounding-model-gui-actor-2b-fp16",
+]);
+
+export const runtimePrepareInstallSetInputSchema = lazySchema(() =>
+  z.strictObject({
+    runtimeIds: z.array(runtimeInstallSetIdSchema).min(1).max(8),
+  }),
+);
+
+export const runtimeInstallSetInputSchema = lazySchema(() =>
+  z.strictObject({
+    operationId: uuidSchema,
+    consentToken: uuidSchema,
+  }),
+);
+
+export const runtimeListGroupInputSchema = lazySchema(() =>
+  z.strictObject({
+    groupId: z.enum(["local-ai", "computer-use"]),
+  }),
+);
+
 export const runtimeCheckUpdateInputSchema = lazySchema(() =>
-  z.strictObject({ runtimeId: runtimeIdSchema }),
+  z.strictObject({ runtimeId: anyRuntimeIdSchema }),
 );
 
 export const runtimeRemoveInputSchema = lazySchema(() =>
   z.strictObject({
-    runtimeId: runtimeIdSchema,
+    runtimeId: anyRuntimeIdSchema,
     removeModels: z.boolean().default(false),
   }),
 );

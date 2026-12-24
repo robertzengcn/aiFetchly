@@ -316,6 +316,7 @@ export function imageEditErrorCode(err: unknown): ImageEditErrorCode | null {
  */
 export const PENDING_ERROR_CODES: ReadonlySet<string> = new Set([
   "QUEUE_LIMIT_REACHED",
+  "CONVERSATION_DELETE_IN_PROGRESS",
   "CONTENT_TOO_LONG",
   "EMPTY_MESSAGE",
   "PENDING_NOT_FOUND",

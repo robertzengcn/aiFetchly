@@ -12,6 +12,27 @@ export default {
     title: "Uso del equipo",
     status: { desktop_busy: "El escritorio está controlado por otra sesión", stop_hotkey_unavailable: "No se pudo registrar el atajo de parada; elige otra combinación", host_elevated: "AiFetchly se ejecuta como administrador; reinícialo normalmente", model_not_ready: "Los componentes de visión local no están listos", backend_unavailable: "El backend de escritorio no está instalado" },
     settings: { localVision: "Visión local", visualPlanner: "Modo planificador visual", stopHotkey: "Atajo de parada", debugCapture: "Captura de depuración", save: "Guardar" },
+    select_window: "Seleccionar ventana objetivo",
+    refresh_windows: "Actualizar ventanas",
+    start_session: "Iniciar sesión",
+    stop: "Detener",
+    pause: "Pausar",
+    take_over: "Tomar control",
+    resume: "Reanudar",
+    planner_local_only: "Solo local",
+    planner_visual: "Planificador visual",
+    permission_locate_only: "Solo localizar",
+    permission_input_enabled: "Entrada habilitada",
+    stop_hotkey: "Atajo de detención",
+    validate_hotkey: "Validar",
+    interrupted_notice: "{count} sesión(es) anterior(es) se interrumpieron y no se repetirán.",
+    no_windows: "No hay ventanas seleccionables disponibles.",
+    traces_title: "Trazas de uso de escritorio",
+    traces_empty: "No hay trazas retenidas.",
+    traces_redacted: "Redactado",
+    traces_export: "Exportar traza revisada",
+    traces_review_confirm: "He revisado esta traza y consiento exportar el paquete redactado.",
+    traces_prune: "Depurar trazas expiradas",
   },
   common: {
     back: "Atrás",
@@ -3754,6 +3775,11 @@ export default {
       body: "Elige una carpeta para el espacio de trabajo de esta conversación.",
       pick: "Elegir carpeta",
       cancel: "Cancelar",
+      pendingBody:
+        'Esta conversación ya está vinculada a "{folder}". Apruébala para usar esa carpeta aquí.',
+      pendingApprove: "Aprobar carpeta",
+      pendingPickAnother: "Elegir otra carpeta",
+      approveFailed: "No se pudo aprobar el espacio de trabajo.",
     },
     chooseAction: "Elegir espacio de trabajo",
     loading: "Cargando espacio de trabajo…",
@@ -3770,6 +3796,16 @@ export default {
     title: "Componentes de IA locales",
     embedding_title: "Embeddings locales (en dispositivo)",
     voice_title: "Voz local (en dispositivo)",
+    computer_use_section_title: "Visión local de Computer Use",
+    grounding_onnxruntime_title: "ONNX Runtime (Visión local)",
+    grounding_model_int4_title: "GUI-Actor 2B (INT4)",
+    grounding_model_fp16_title: "GUI-Actor 2B (FP16)",
+    install_set: "Instalar conjunto",
+    install_set_confirm: "¿Instalar estos componentes de visión local? Se descargarán bajo demanda.",
+    total_download: "Descarga total",
+    total_storage: "Almacenamiento total",
+    update: "Actualizar",
+    deferred_activation: "Preparado; se activará cuando finalicen las sesiones activas.",
     not_installed: "No instalado",
     ready: "Listo",
     incompatible: "No compatible con esta versión",
@@ -4045,6 +4081,8 @@ export default {
       clearFailed: "No se pudo vaciar este chat. Inténtalo de nuevo.",
     },
     errors: {
+      conversationDeleting:
+        "Esta conversación se está eliminando. Elige otra conversación.",
       queueLimit:
         "La cola de mensajes está llena. Espera la respuesta actual o detenla antes de enviar.",
       contentTooLong: "El mensaje es demasiado largo. Acórtalo e inténtalo de nuevo.",
@@ -4098,6 +4136,30 @@ export default {
       expand: "Expandir proyectos",
       workspace: "Espacio de trabajo",
       needsAttentionCount: "{count} conversaciones requieren atención",
+      // Acciones de proyecto en la barra lateral (project-folder-actions PRD FR-08)
+      pinned: "Fijados",
+      collapsePinned: "Contraer proyectos fijados",
+      expandPinned: "Expandir proyectos fijados",
+      newChatInProject: "Nuevo chat en {project}",
+      newChatInProjectUnavailable:
+        "Este proyecto no tiene una carpeta en el disco, así que no se puede iniciar un chat nuevo en él.",
+      newChatInProjectFolderChanged:
+        "Este proyecto ahora apunta a otra carpeta, así que no se puede iniciar un chat nuevo en él. Actualiza la barra lateral e inténtalo de nuevo.",
+      projectActions: "Acciones del proyecto {project}",
+      showInFileExplorer: "Mostrar en el explorador de archivos",
+      pinProject: "Fijar proyecto",
+      unpinProject: "Desfijar proyecto",
+      deleteProject: "Eliminar proyecto",
+      openFolderNotFound: "No se encontró la carpeta del proyecto en el disco.",
+      openFolderNotDirectory: "Esta ruta de proyecto no es una carpeta.",
+      openFolderInaccessible:
+        "No se pudo acceder a esta carpeta del proyecto. Comprueba sus permisos.",
+      openFolderUnconfirmed: "AiFetchly no pudo confirmar que el gestor de archivos abriera la carpeta del proyecto.",
+      openFolderFailed:
+        "No se pudo abrir la carpeta del proyecto en el explorador de archivos.",
+      newChatInProjectFailed: "No se pudo iniciar un chat nuevo en este proyecto.",
+      deleteProjectCleanupWarnings:
+        "No se pudieron limpiar {count} elemento(s) en caché de los chats eliminados. Tus archivos no se ven afectados.",
     },
     status: {
       running: "En ejecución",
@@ -4134,6 +4196,25 @@ export default {
       deleteConfirm:
         "¿Eliminar esta conversación? Se quitarán todos los mensajes y artefactos generados. No se puede deshacer.",
       delete: "Eliminar chat",
+    },
+    deleteProjectDialog: {
+      title: "Eliminar proyecto",
+      description:
+        '¿Eliminar "{project}" y sus {count} chat(s) de AiFetchly? Esto no se puede deshacer.',
+      diskSafetyNotice:
+        "Los archivos y carpetas locales del disco no se eliminarán.",
+      cancel: "Cancelar",
+      confirm: "Eliminar proyecto",
+      errorBusy:
+        "Una conversación de este proyecto se está ejecutando. Deténla antes de eliminar el proyecto.",
+      errorFailed: "No se pudo eliminar este proyecto. Inténtalo de nuevo.",
+      errorQueued:
+        "Una conversación de este proyecto tiene un turno en cola. Espera a que termine o cancélalo antes de eliminar el proyecto.",
+      errorUnverifiable:
+        "No se pudo comprobar que ninguna conversación de este proyecto esté en ejecución. Inténtalo de nuevo en un momento.",
+      errorChanged:
+        "Los chats de este proyecto cambiaron desde que abriste este diálogo. Ahora tiene {count} chat(s). Revísalos y confirma de nuevo.",
+      partialDeleted: "{count} chat(s) ya se eliminaron.",
     },
     renameDialog: {
       title: "Cambiar nombre del chat",

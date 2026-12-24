@@ -6,6 +6,7 @@ import { SkillInstallationSessionIdempotency00021788192000000 } from "../migrati
 import { SkillInstallationSessionRequestIdentity00031788326400000 } from "../migrations/1788326400000-0003-skill-install-session-request-identity";
 import { SkillDependencyBindings00041788400000000 } from "../migrations/1788400000000-0004-skill-dependency-bindings";
 import { ChatTitleLifecycle0005178848000000 } from "../migrations/1788480000000-0005-chat-title-lifecycle";
+import { ComputerUseHistory00061788652800000 } from "../migrations/1788652800000-0006-computer-use-history";
 
 /**
  * Registered schema migrations — UNION of both branches. NOTE (2026-10-09
@@ -25,4 +26,5 @@ export const DB_MIGRATIONS: Array<new () => MigrationInterface> = [
   SkillInstallationSessionRequestIdentity00031788326400000,
   SkillDependencyBindings00041788400000000,
   ChatTitleLifecycle0005178848000000,
+  ComputerUseHistory00061788652800000,
 ];

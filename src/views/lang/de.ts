@@ -12,6 +12,27 @@ export default {
     title: "Computersteuerung",
     status: { desktop_busy: "Der Desktop wird von einer anderen Sitzung gesteuert", stop_hotkey_unavailable: "Stopptastenkombination konnte nicht registriert werden; wähle eine andere", host_elevated: "AiFetchly läuft als Administrator; starte es normal neu", model_not_ready: "Lokale Vision-Komponenten sind nicht bereit", backend_unavailable: "Desktop-Backend ist nicht installiert" },
     settings: { localVision: "Lokale Bildverarbeitung", visualPlanner: "Visueller Planermodus", stopHotkey: "Stopptastenkombination", debugCapture: "Debug-Aufzeichnung", save: "Speichern" },
+    select_window: "Zielfenster auswählen",
+    refresh_windows: "Fenster aktualisieren",
+    start_session: "Sitzung starten",
+    stop: "Stopp",
+    pause: "Pause",
+    take_over: "Übernehmen",
+    resume: "Fortsetzen",
+    planner_local_only: "Nur lokal",
+    planner_visual: "Visueller Planer",
+    permission_locate_only: "Nur Lokalisierung",
+    permission_input_enabled: "Eingabe aktiviert",
+    stop_hotkey: "Stopp-Tastenkürzel",
+    validate_hotkey: "Prüfen",
+    interrupted_notice: "{count} vorherige Sitzung(en) wurden unterbrochen und werden nicht erneut abgespielt.",
+    no_windows: "Keine auswählbaren Fenster verfügbar.",
+    traces_title: "Desktop-Steuerungs-Traces",
+    traces_empty: "Keine Traces gespeichert.",
+    traces_redacted: "Geschwärzt",
+    traces_export: "Geprüften Trace exportieren",
+    traces_review_confirm: "Ich habe diesen Trace geprüft und stimme dem Export des geschwärzten Pakets zu.",
+    traces_prune: "Abgelaufene Traces bereinigen",
   },
   common: {
     back: "Zurück",
@@ -3745,6 +3766,11 @@ export default {
       body: "Wählen Sie einen Ordner für den Arbeitsbereich dieser Unterhaltung.",
       pick: "Ordner wählen",
       cancel: "Abbrechen",
+      pendingBody:
+        'Diese Unterhaltung ist bereits an „{folder}" gebunden. Genehmigen Sie den Ordner, um ihn hier zu verwenden.',
+      pendingApprove: "Ordner genehmigen",
+      pendingPickAnother: "Anderen Ordner wählen",
+      approveFailed: "Arbeitsbereich konnte nicht genehmigt werden.",
     },
     chooseAction: "Arbeitsbereich wählen",
     loading: "Arbeitsbereich wird geladen…",
@@ -3761,6 +3787,16 @@ export default {
     title: "Lokale KI-Komponenten",
     embedding_title: "Lokale Embeddings (auf dem Gerät)",
     voice_title: "Lokale Sprache (auf dem Gerät)",
+    computer_use_section_title: "Lokale Vision für Computer Use",
+    grounding_onnxruntime_title: "ONNX Runtime (Lokale Vision)",
+    grounding_model_int4_title: "GUI-Actor 2B (INT4)",
+    grounding_model_fp16_title: "GUI-Actor 2B (FP16)",
+    install_set: "Paket installieren",
+    install_set_confirm: "Diese lokalen Vision-Komponenten installieren? Sie werden bei Bedarf heruntergeladen.",
+    total_download: "Gesamtdownload",
+    total_storage: "Gesamtspeicher",
+    update: "Aktualisieren",
+    deferred_activation: "Vorbereitet; wird nach dem Beenden aktiver Sitzungen aktiviert.",
     not_installed: "Nicht installiert",
     ready: "Bereit",
     incompatible: "Inkompatibel mit dieser Version",
@@ -4041,6 +4077,8 @@ export default {
       clearFailed: "Dieser Chat konnte nicht geleert werden. Versuche es erneut.",
     },
     errors: {
+      conversationDeleting:
+        "Diese Unterhaltung wird gerade gelöscht. Wähle eine andere Unterhaltung.",
       queueLimit:
         "Die Nachrichtenwarteschlange ist voll. Warte auf die aktuelle Antwort oder stoppe sie vor dem Senden.",
       contentTooLong: "Die Nachricht ist zu lang. Kürze sie und versuche es erneut.",
@@ -4095,6 +4133,32 @@ export default {
       expand: "Projekte ausklappen",
       workspace: "Arbeitsbereich",
       needsAttentionCount: "{count} Unterhaltungen erfordern Aufmerksamkeit",
+      // Projektaktionen in der Seitenleiste (project-folder-actions PRD FR-08)
+      pinned: "Angeheftet",
+      collapsePinned: "Angeheftete Projekte einklappen",
+      expandPinned: "Angeheftete Projekte ausklappen",
+      newChatInProject: "Neuer Chat in {project}",
+      newChatInProjectUnavailable:
+        "Dieses Projekt hat keinen Ordner auf dem Datenträger, daher kann kein neuer Chat darin gestartet werden.",
+      newChatInProjectFolderChanged:
+        "Dieses Projekt verweist jetzt auf einen anderen Ordner, daher kann kein neuer Chat darin gestartet werden. Aktualisieren Sie die Seitenleiste und versuchen Sie es erneut.",
+      projectActions: "Projektaktionen für {project}",
+      showInFileExplorer: "Im Datei-Explorer anzeigen",
+      pinProject: "Projekt anheften",
+      unpinProject: "Projekt lösen",
+      deleteProject: "Projekt löschen",
+      openFolderNotDirectory: "Dieser Projektpfad ist kein Ordner.",
+      openFolderInaccessible:
+        "Auf diesen Projektordner konnte nicht zugegriffen werden. Prüfen Sie seine Berechtigungen.",
+      openFolderNotFound:
+        "Der Projektordner wurde auf dem Datenträger nicht gefunden.",
+      openFolderUnconfirmed: "AiFetchly konnte nicht bestätigen, dass der Dateimanager den Projektordner geöffnet hat.",
+      openFolderFailed:
+        "Der Projektordner konnte nicht im Datei-Explorer geöffnet werden.",
+      newChatInProjectFailed:
+        "In diesem Projekt konnte kein neuer Chat gestartet werden.",
+      deleteProjectCleanupWarnings:
+        "{count} zwischengespeicherte(s) Element(e) der gelöschten Chats konnte nicht bereinigt werden. Ihre Dateien sind nicht betroffen.",
     },
     status: {
       running: "Läuft",
@@ -4131,6 +4195,26 @@ export default {
       deleteConfirm:
         "Diese Unterhaltung löschen? Alle Nachrichten und generierten Artefakte werden entfernt. Dies kann nicht rückgängig gemacht werden.",
       delete: "Chat löschen",
+    },
+    deleteProjectDialog: {
+      title: "Projekt löschen",
+      description:
+        '„{project}" und seine {count} Chat(s) aus AiFetchly löschen? Dies kann nicht rückgängig gemacht werden.',
+      diskSafetyNotice:
+        "Ihre lokalen Dateien und Ordner auf dem Datenträger werden nicht gelöscht.",
+      cancel: "Abbrechen",
+      confirm: "Projekt löschen",
+      errorBusy:
+        "Ein Chat in diesem Projekt läuft gerade. Stoppen Sie ihn, bevor Sie das Projekt löschen.",
+      errorFailed:
+        "Dieses Projekt konnte nicht gelöscht werden. Bitte erneut versuchen.",
+      errorQueued:
+        "Eine Unterhaltung in diesem Projekt hat einen wartenden Auftrag. Warten Sie, bis er fertig ist, oder brechen Sie ihn ab, bevor Sie das Projekt löschen.",
+      errorUnverifiable:
+        "Es konnte nicht geprüft werden, ob in diesem Projekt gerade eine Unterhaltung läuft. Bitte versuchen Sie es gleich erneut.",
+      errorChanged:
+        "Die Chats dieses Projekts haben sich seit dem Öffnen dieses Dialogs geändert. Es enthält jetzt {count} Chat(s). Prüfen Sie sie und bestätigen Sie erneut.",
+      partialDeleted: "{count} Chat(s) wurden bereits gelöscht.",
     },
     renameDialog: {
       title: "Chat umbenennen",

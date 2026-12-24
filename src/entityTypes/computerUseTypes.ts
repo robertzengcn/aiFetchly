@@ -143,6 +143,8 @@ export interface ComputerUseRect {
 export interface ComputerUseObservationMetadata {
   readonly observationId: ComputerUseObservationId;
   readonly generation: ComputerUseSessionGeneration;
+  /** Echoes ComputerUseObserveContext.requestId when the caller supplied one (audit B02). */
+  readonly requestId?: string;
   /** Monotonic capture timestamp (ms, main-process clock). */
   readonly capturedAt: number;
   readonly targetWindowId: string;
@@ -151,6 +153,28 @@ export interface ComputerUseObservationMetadata {
   readonly displayConfigurationKey: string;
   /** Observation expiry (ms epoch); expired observations never dispatch. */
   readonly expiresAt: number;
+  /** Audit R05: preserve normalized capture geometry and units from observation-v1. */
+  readonly executorUnits?: "desktop_physical_pixels" | "desktop_logical_points";
+  readonly captureWidthPx?: number;
+  readonly captureHeightPx?: number;
+  readonly downsampling?: {
+    readonly originalWidthPx: number;
+    readonly originalHeightPx: number;
+    readonly method: "none" | "lanczos" | "bilinear" | "area" | "unknown";
+  };
+  readonly imageSha256?: string;
+  /** T05: planner mode and whether an image was actually attached for this step. */
+  readonly plannerMode?: "local_only" | "visual";
+  readonly plannerImageAttached?: boolean;
+}
+
+/** Transient target-only capture bytes for approved visual-planner handoff (T05). Never persisted or logged. */
+export interface ComputerUseTransientTargetImage {
+  readonly mimeType: "image/png" | "image/jpeg";
+  readonly bytes: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  readonly sha256: string;
 }
 
 /** Structured observation normalized from accessibility data. Untrusted text. */
@@ -159,6 +183,8 @@ export interface ComputerUseObservation {
   /** Bounded accessibility text; never expanded into authority. */
   readonly structuredText: string;
   readonly elements: readonly ComputerUseUiElement[];
+  /** T05: transient target-only image; routed ONLY via modelArtifacts when consented and non-sensitive. */
+  readonly transientTargetImage?: ComputerUseTransientTargetImage;
 }
 
 /** One normalized accessibility element. */
@@ -282,6 +308,8 @@ export interface ComputerUseActionGrant {
 
 /** Input to grant validation — the action exactly as it will be dispatched. */
 export interface ComputerUseActionRequest {
+  /** Audit R05: caller-supplied idempotency key deduplicated by the supervisor. */
+  readonly actionId?: string;
   readonly actionKind: ComputerUseActionKind;
   readonly targetHandle: ComputerUseTargetHandle;
   readonly observationId: ComputerUseObservationId;
@@ -289,7 +317,20 @@ export interface ComputerUseActionRequest {
   readonly text?: string;
   readonly key?: string;
   readonly modifiers?: readonly string[];
+  /** T01b: pointer button for click gestures (default left). */
+  readonly button?: "left" | "middle" | "right";
+  /** T01b: scroll direction and bounded amount in wheel units (1..MAX). */
+  readonly direction?: "up" | "down" | "left" | "right";
+  readonly amount?: number;
+  /**
+   * T01b: the destination handle of a drag — a second host-minted handle
+   * from the SAME observation. The supervisor validates both endpoints.
+   */
+  readonly toHandle?: ComputerUseTargetHandle;
 }
+
+/** Maximum scroll units per action (bounded input, design §6.1). */
+export const COMPUTER_USE_MAX_SCROLL_AMOUNT = 10;
 
 /** One dispatched action recorded for audit/trace. */
 export interface ComputerUseActionRecord {
@@ -310,6 +351,8 @@ export interface ComputerUseSessionSummary {
   readonly targetWindow: ComputerUseWindowInfo | null;
   readonly plannerMode: ComputerUsePlannerMode;
   readonly groundingModelRuntimeId: string | null;
+  /** T08: when true, the supervisor auto-pauses after every dispatched action. */
+  readonly stepThrough?: boolean;
   readonly startedAt: number;
   readonly updatedAt: number;
   readonly stopHotkey: string | null;
@@ -328,12 +371,38 @@ export type GroundingReadiness =
   | "update_available"
   | "repair_required";
 
+/**
+ * The user's explicit consent to send target-window crops to a planner
+ * provider (audit B14). Bound to the exact provider/model and the policy
+ * text revision that was shown; any change makes the consent stale.
+ */
+export interface VisualPlannerConsent {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly policyRevision: string;
+  /** Monotonic grant time (ms); recorded with every attachment decision. */
+  readonly grantedAt: number;
+}
+
 /** User-facing Computer Use settings (validated with Zod at load). */
 export interface ComputerUseSettings {
   readonly localVisionEnabled: boolean;
   /** Selected grounding model runtime id; only installed+compatible ids. */
   readonly groundingModelRuntimeId: string | null;
   readonly visualPlannerEnabled: boolean;
+  /** Consent the visual planner enablement is bound to (null = never granted). */
+  readonly visualPlannerConsent: VisualPlannerConsent | null;
+  /**
+   * T05: the hosted chat model the user selected for screenshots in hosted
+   * mode (the hosted model is otherwise chosen per chat request). Consent
+   * must name it; null = no model chosen, so the planner cannot be enabled.
+   */
+  readonly visualPlannerModelId: string | null;
+  /**
+   * T05 / CU-PERM-02: independent input permission. Off = locate-only (the
+   * session may observe and find but never dispatch). Defaults to true.
+   */
+  readonly inputEnabled: boolean;
   /** Electron accelerator with at least two modifiers (open decision 8). */
   readonly stopHotkey: string;
   readonly debugCaptureEnabled: boolean;
@@ -346,6 +415,9 @@ export const DEFAULT_COMPUTER_USE_SETTINGS: ComputerUseSettings = {
   localVisionEnabled: false,
   groundingModelRuntimeId: null,
   visualPlannerEnabled: false,
+  visualPlannerConsent: null,
+  visualPlannerModelId: null,
+  inputEnabled: true,
   stopHotkey: DEFAULT_COMPUTER_USE_STOP_HOTKEY,
   debugCaptureEnabled: false,
   debugRetentionDays: 14,
@@ -356,6 +428,7 @@ export type ComputerUseMetricName =
   | "stop_acknowledgment_ms"
   | "last_input_after_stop_ms"
   | "stop_completion_ms"
+  | "overlay_display_ms"
   | "observation_latency_ms"
   | "grounding_latency_warm_ms"
   | "worker_cold_start_ms";
@@ -389,6 +462,19 @@ export interface GroundingWorkerLoadRequest {
   };
   /** Maximum model-input pixels (pixel budget; runtime parameter). */
   readonly maxPixels: number;
+  /**
+   * Audit R06: the validated identity tuple of the canonical manifest. The
+   * worker binds the on-disk `manifest.json` and the calibration above to it.
+   */
+  readonly modelIdentity?: {
+    readonly groundingContractVersion: number;
+    readonly groundingAdapterId: string;
+    readonly groundingAdapterVersion: string;
+    readonly modelArchitecture: string;
+    readonly preprocessingRevision: string;
+    readonly decodingRevision: string;
+    readonly calibrationRevision: string;
+  };
 }
 
 /** Worker load reply: effective capabilities after probing. */
@@ -398,6 +484,8 @@ export interface GroundingWorkerLoadResult {
   readonly availableProviders: readonly string[];
   readonly loadMs: number;
   readonly memoryEstimateBytes: number;
+  /** Immutable identity every later result must repeat (audit B09). */
+  readonly identity: GroundingModelIdentity;
 }
 
 /** One grounding request. Single in flight; queue depth 1. */
@@ -475,17 +563,64 @@ export interface GroundingAdapterCapabilities {
  * adapter observes the OS and executes authorized input; it is stateless
  * with respect to authority (design §10.1).
  */
+/** Correlation context the supervisor passes to every observation (audit B02). */
+export interface ComputerUseObserveContext {
+  readonly sessionId: string;
+  readonly generation: ComputerUseSessionGeneration;
+  /** Host-minted id of this observation call; the reply must carry it back. */
+  readonly requestId: string;
+}
+
+/** Audit R05: host-checked geometry of one resolved endpoint, in capture pixels. */
+export interface ComputerUseResolvedTargetBinding {
+  readonly capturePoint: { readonly x: number; readonly y: number };
+  readonly region: ComputerUseRect;
+  readonly observationId: ComputerUseObservationId;
+}
+
+/** Negotiated backend capability snapshot reported by a live desktop adapter (R05). */
+export interface ComputerUseNegotiatedCapabilities {
+  readonly backendVersion: string;
+  readonly protocolVersion: string;
+  readonly contractVersion: number;
+  readonly capture?: boolean;
+  readonly dispatch?: boolean;
+  readonly supportedActions: readonly string[];
+  readonly permissions?: Readonly<Record<string, string>>;
+  readonly displaySupport?: { readonly multiMonitor: boolean; readonly mixedDpi: boolean };
+  readonly grounder?: { readonly state: string; readonly provider: string };
+  readonly plannerMode?: "local_only" | "visual_planner";
+}
+
 export interface ComputerUseDesktopAdapter {
+  /** Optional negotiated readiness/capabilities probe (audit R05). */
+  capabilities?(): Promise<ComputerUseNegotiatedCapabilities>;
   listWindows(): Promise<ComputerUseWindowInfo[]>;
-  observe(targetWindowId: string): Promise<ComputerUseObservation>;
+  /**
+   * Capture the target window. The reply's `metadata.generation` and
+   * `requestId` must echo `context` so the supervisor can prove the evidence
+   * belongs to this call (audit B02).
+   */
+  observe(
+    targetWindowId: string,
+    context?: ComputerUseObserveContext
+  ): Promise<ComputerUseObservation>;
   dispatchInput(
     action: ComputerUseActionRequest,
     context: {
       readonly sessionId: string;
       readonly generation: ComputerUseSessionGeneration;
       readonly actionId: string;
+      /** Audit R05: the supervisor's checked endpoints travel with the action. */
+      readonly resolvedTarget?: ComputerUseResolvedTargetBinding;
+      readonly resolvedDestinationTarget?: ComputerUseResolvedTargetBinding;
     }
-  ): Promise<{ readonly dispatchedAt: number }>;
+  ): Promise<{
+    readonly dispatchedAt: number;
+    readonly uncertain?: boolean;
+    readonly verification?: "satisfied" | "unsatisfied" | "unknown";
+    readonly postObservationId?: string;
+  }>;
   /** Optional post-action state check (adapter/verification service). */
   verify?(
     action: ComputerUseActionRequest,
@@ -493,6 +628,12 @@ export interface ComputerUseDesktopAdapter {
   ): Promise<boolean>;
   /** Release backend resources on session stop. */
   dispose?(): Promise<void>;
+  /**
+   * Release any keys/buttons the backend may still be holding, before
+   * `dispose` (audit B01: held-input cleanup on stop). Deadline-bounded by
+   * the supervisor; process-tree escalation remains the adapter owner's.
+   */
+  releaseHeldInput?(): Promise<void>;
 }
 
 /** Stop-hotkey lifecycle seam (design §10.5.1). */
@@ -526,6 +667,8 @@ export interface ComputerUseSafetyController {
     readonly generation: ComputerUseSessionGeneration;
     readonly request: ComputerUseActionRequest;
     readonly target: ComputerUseResolvedTarget;
+    /** Audit R04: destination target for drag actions so safety validates both ends. */
+    readonly destinationTarget?: ComputerUseResolvedTarget;
     /** Session's selected window (audit F02: foreground/scope enforcement). */
     readonly targetWindowId: string;
   }): Promise<ComputerUseSafetyVerdict>;

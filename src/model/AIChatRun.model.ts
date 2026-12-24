@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseDb } from "@/model/Basedb";
 import { AIChatRunEntity } from "@/entity/AIChatRun.entity";
 import { Repository, In } from "typeorm";
@@ -61,26 +62,32 @@ export class AIChatRunModel extends BaseDb {
     sourceId?: string | null;
     resourceClass?: "general" | "browser" | "cpu" | "artifact_batch";
   }): Promise<AIChatRunEntity> {
-    this.assertMainProcess();
-    const now = new Date();
-    const entity = new AIChatRunEntity();
-    entity.runId = newRunId();
-    entity.conversationId = input.conversationId;
-    entity.owner = input.owner;
-    entity.sourceId = input.sourceId ?? null;
-    entity.resourceClass = input.resourceClass ?? "general";
-    entity.status = "queued";
-    entity.queuedAt = now;
-    entity.startedAt = null;
-    entity.waitingAt = null;
-    entity.finishedAt = null;
-    entity.assistantMessageId = null;
-    entity.errorCode = null;
-    entity.errorSummary = null;
-    entity.revision = 0;
-    entity.createdAt = now;
-    entity.updatedAt = now;
-    return this.repository.save(entity);
+    const release = reserveConversationWrite(input.conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      this.assertMainProcess();
+      const now = new Date();
+      const entity = new AIChatRunEntity();
+      entity.runId = newRunId();
+      entity.conversationId = input.conversationId;
+      entity.owner = input.owner;
+      entity.sourceId = input.sourceId ?? null;
+      entity.resourceClass = input.resourceClass ?? "general";
+      entity.status = "queued";
+      entity.queuedAt = now;
+      entity.startedAt = null;
+      entity.waitingAt = null;
+      entity.finishedAt = null;
+      entity.assistantMessageId = null;
+      entity.errorCode = null;
+      entity.errorSummary = null;
+      entity.revision = 0;
+      entity.createdAt = now;
+      entity.updatedAt = now;
+      return await this.repository.save(entity);
+    } finally {
+      release();
+    }
   }
 
   async getByRunId(runId: string): Promise<AIChatRunEntity | null> {

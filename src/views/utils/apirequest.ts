@@ -24,6 +24,12 @@ export class IpcRequestError extends Error {
   readonly existing_draft_id?: number;
   readonly next_action?: string;
   readonly requestCorrelationId?: string;
+  /**
+   * Sidebar project actions TODO-06: structured progress a `status:false`
+   * envelope carries next to `msg` (e.g. which chats a partially failed
+   * project deletion DID remove). Untrusted shape — consumers validate it.
+   */
+  readonly data?: unknown;
 
   constructor(
     message: string,
@@ -32,6 +38,7 @@ export class IpcRequestError extends Error {
       readonly existing_draft_id?: number;
       readonly next_action?: string;
       readonly requestCorrelationId?: string;
+      readonly data?: unknown;
     } = {}
   ) {
     super(message);
@@ -40,6 +47,7 @@ export class IpcRequestError extends Error {
     this.existing_draft_id = fields.existing_draft_id;
     this.next_action = fields.next_action;
     this.requestCorrelationId = fields.requestCorrelationId;
+    this.data = fields.data;
   }
 }
 
@@ -49,6 +57,7 @@ function toIpcRequestError(result: Iresponse): IpcRequestError {
     existing_draft_id: result.existing_draft_id,
     next_action: result.next_action,
     requestCorrelationId: result.requestCorrelationId,
+    data: result.data,
   });
 }
 

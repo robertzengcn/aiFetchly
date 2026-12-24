@@ -1,3 +1,7 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
+import { AIChatProjectModel, type ProjectDeleteCommit } from "@/model/AIChatProject.model";
+import { PluginFileArtifactModule } from "@/modules/PluginFileArtifactModule";
+import { clearToolResultContextCache } from "@/service/agentTools/toolResultContext";
 import { BaseModule } from "@/modules/baseModule";
 import { AIChatConversationModel } from "@/model/AIChatConversation.model";
 import { AIChatConversationEntity } from "@/entity/AIChatConversation.entity";
@@ -23,6 +27,7 @@ import type {
   PreparedTitleCandidate,
 } from "@/service/aiChatTitle/AIChatTitleTypes";
 import type {
+  ClearConversationReport,
   ConversationAttention,
   ConversationRuntimeStatus,
   WorkspaceConversationSummary,
@@ -227,16 +232,10 @@ export class AIChatConversationModule extends BaseModule {
         p.conversationId.startsWith(V2_CONVERSATION_PREFIX) && !p.archivedAt
     );
 
-    // Newest binding row per conversation → workspace group + trust state.
-    const bindings = await this.workspaceModel().repository.find({
-      order: { createdAt: "DESC" },
-    });
-    const bindingByConversation = new Map<string, WorkspaceEntity>();
-    for (const row of bindings) {
-      if (!bindingByConversation.has(row.conversationId)) {
-        bindingByConversation.set(row.conversationId, row);
-      }
-    }
+    // Newest binding row per conversation → workspace group + trust state
+    // (shared with project-scoped operations so the rule can never drift).
+    const bindingByConversation =
+      await this.loadNewestBindingByConversation();
 
     const conversationIds = projections.map((p) => p.conversationId);
     const durableActive = await this.runModel().listActiveByConversationIds(
@@ -327,6 +326,61 @@ export class AIChatConversationModule extends BaseModule {
     }));
 
     return { workspaces, unassigned, selectedConversationId };
+  }
+
+  /**
+   * Newest binding row per conversation, deterministic on same-second ties
+   * (`createdAt` DESC, `id` DESC) — the ONE effective-membership rule shared
+   * by the sidebar projection and project-scoped operations.
+   */
+  private async loadNewestBindingByConversation(): Promise<
+    Map<string, WorkspaceEntity>
+  > {
+    const bindings = await this.workspaceModel().repository.find({
+      order: { createdAt: "DESC", id: "DESC" },
+    });
+    const bindingByConversation = new Map<string, WorkspaceEntity>();
+    for (const row of bindings) {
+      if (!bindingByConversation.has(row.conversationId)) {
+        bindingByConversation.set(row.conversationId, row);
+      }
+    }
+    return bindingByConversation;
+  }
+
+  /**
+   * Sidebar project actions (PRD FR-06): every non-archived v2 conversation
+   * whose CURRENT effective workspace is `workspaceKey`, using the exact
+   * same newest-binding + projection rule as `getWorkspaceSidebar`. A
+   * conversation that moved from project A to project B is no longer a member
+   * of A, so deleting A can never touch it.
+   */
+  async listConversationIdsByWorkspaceKey(
+    workspaceKey: string
+  ): Promise<string[]> {
+    await this.ensureConnection();
+    return new AIChatProjectModel(this.dbpath).listConversationIds(workspaceKey);
+  }
+
+  async listProjectPaths(workspaceKey: string): Promise<string[]> {
+    await this.ensureConnection();
+    return this.workspaceModel().listProjectPaths(workspaceKey);
+  }
+
+  async commitProjectDeletion(
+    workspaceKey: string,
+    conversationIds: readonly string[]
+  ): Promise<ProjectDeleteCommit> {
+    await this.ensureConnection();
+    return new AIChatProjectModel(this.dbpath).deleteProject(workspaceKey, conversationIds);
+  }
+
+  cleanupDeletedProject(
+    conversationIds: readonly string[],
+    projectPaths: readonly string[]
+  ): number {
+    for (const id of conversationIds) clearToolResultContextCache(id);
+    return new PluginFileArtifactModule().removeProjectConversationCopies(conversationIds, projectPaths);
   }
 
   /** Point lookup for the conversation projection row (send hot path). */
@@ -795,12 +849,27 @@ export class AIChatConversationModule extends BaseModule {
    * summaries, session memory, and artifacts via the V2 module, then removes
    * the workspace binding and the sidebar projection row.
    */
-  async deleteConversation(conversationId: string): Promise<void> {
-    await this.ensureConnection();
-    const v2 = new AIChatV2Module();
-    await v2.clearConversation(conversationId);
-    await this.workspaceModel().repository.delete({ conversationId });
-    await this.convModel().deleteByConversationId(conversationId);
+  /**
+   * Delete every record of a conversation (messages, fences, bindings, the
+   * projection row). Returns the best-effort cleanup failure count (TODO-06)
+   * so a project deletion can surface "deleted, but N records were left
+   * behind" instead of a silently clean success.
+   */
+  async deleteConversation(
+    conversationId: string
+  ): Promise<ClearConversationReport> {
+    const release = reserveConversationWrite(conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      await this.ensureConnection();
+      const v2 = new AIChatV2Module();
+      const report = await v2.clearConversationReporting(conversationId);
+      await this.workspaceModel().repository.delete({ conversationId });
+      await this.convModel().deleteByConversationId(conversationId);
+      return report;
+    } finally {
+      release();
+    }
   }
 
   /**

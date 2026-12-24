@@ -9,6 +9,8 @@
  */
 import type { GroundingAdapterCapabilities } from "@/entityTypes/computerUseTypes";
 import { GuiActorOnnxAdapter } from "@/childprocess/computer-use/grounding/GuiActorOnnxAdapter";
+import { GUI_ACTOR_PREPROCESSING_REVISION } from "@/childprocess/computer-use/GuiActorPreprocessor";
+import { GUI_ACTOR_DECODING_REVISION } from "@/childprocess/computer-use/GuiActorPostprocessor";
 import {
   TestGroundingAdapter,
   TEST_GROUNDING_ADAPTER_ID,
@@ -53,4 +55,32 @@ export function createAdapter(adapterId: string): GroundingModelAdapter | null {
 /** Whether this app build knows the adapter at all (audit F08: own-property). */
 export function isRegisteredAdapter(adapterId: string): boolean {
   return Object.prototype.hasOwnProperty.call(REGISTRY, adapterId);
+}
+
+/** The processing revisions a bundled adapter implements (audit B06 tuple check). */
+export interface AdapterProcessingRevisions {
+  readonly preprocessingRevision: string;
+  readonly decodingRevision: string;
+}
+
+const PROCESSING_REVISIONS: Record<GroundingAdapterId, AdapterProcessingRevisions> = {
+  "gui-actor-onnx": {
+    preprocessingRevision: GUI_ACTOR_PREPROCESSING_REVISION,
+    decodingRevision: GUI_ACTOR_DECODING_REVISION,
+  },
+  [TEST_GROUNDING_ADAPTER_ID]: {
+    preprocessingRevision: GUI_ACTOR_PREPROCESSING_REVISION,
+    decodingRevision: GUI_ACTOR_DECODING_REVISION,
+  },
+};
+
+/**
+ * Revisions this build actually implements for an adapter, or null for an
+ * unknown id. A catalog model entry must declare exactly these: a model
+ * packaged for a different preprocessing/decoding revision can never run on
+ * this build even when its adapter id and version look right (audit B06).
+ */
+export function processingRevisionsOf(adapterId: string): AdapterProcessingRevisions | null {
+  if (!Object.prototype.hasOwnProperty.call(PROCESSING_REVISIONS, adapterId)) return null;
+  return PROCESSING_REVISIONS[adapterId as GroundingAdapterId];
 }

@@ -37,8 +37,8 @@ vi.mock("@/service/browserDecision/BrowserAiAvailabilityService", () => ({
       return true;
     }
   },
-  getDefaultBrowserAiAvailabilityService: () => ({
-    evaluate: () => ({ available: true, reasonCode: null }),
+  getDefaultBrowserAiAvailabilityService: (): { evaluate: () => { available: boolean; reasonCode: null } } => ({
+    evaluate: (): { available: boolean; reasonCode: null } => ({ available: true, reasonCode: null }),
   }),
 }));
 
@@ -54,9 +54,9 @@ vi.mock("@/service/aiProvider/AIProviderSettingsService", () => ({
 // that the live getter observes the change.
 const providerEpochState = vi.hoisted(() => ({ epoch: 0 }));
 vi.mock("@/service/aiProvider/AIProviderConfigVersion", () => ({
-  providerConfigKey: () => `provider-config:test:${providerEpochState.epoch}`,
-  currentProviderConfigVersion: () => providerEpochState.epoch,
-  bumpProviderConfigVersion: () => {
+  providerConfigKey: (): string => `provider-config:test:${providerEpochState.epoch}`,
+  currentProviderConfigVersion: (): number => providerEpochState.epoch,
+  bumpProviderConfigVersion: (): number => {
     providerEpochState.epoch += 1;
     return providerEpochState.epoch;
   },
@@ -303,7 +303,7 @@ function makeModule() {
   };
 }
 
-function makeService(browserModule: ReturnType<typeof makeModule>) {
+function makeService(browserModule: ReturnType<typeof makeModule>): ManagedBrowserAiToolService {
   return new ManagedBrowserAiToolService({
     browserModule: browserModule as unknown as BrowserModuleLike,
     settings: {
@@ -1226,11 +1226,11 @@ describe("routine dispatch requires the batch grant (C02)", () => {
     const approveAt = Date.now() + 100;
     (module as unknown as {
       peekApprovalForProgram?: () => "approve" | null;
-    }).peekApprovalForProgram = () =>
+    }).peekApprovalForProgram = (): "approve" | null =>
       Date.now() >= approveAt && !consumed ? "approve" : null;
     (module as unknown as {
       consumeApprovalForProgram?: () => "approve" | null;
-    }).consumeApprovalForProgram = () => {
+    }).consumeApprovalForProgram = (): "approve" | null => {
       if (Date.now() >= approveAt && !consumed) {
         consumed = true;
         return "approve";
@@ -1301,13 +1301,11 @@ describe("executeTask live epoch getter (A01)", () => {
       "@/service/aiProvider/AIProviderConfigVersion"
     );
     const before = configVersion.currentProviderConfigVersion();
-    const scriptedChat = vi.fn(async (request: { model?: string }) => {
+    const scriptedChat = vi.fn(async (_request: { model?: string }) => {
       decisions++;
       if (decisions === 2) {
         configVersion.bumpProviderConfigVersion();
       }
-      const prompt = request.model ? "" : "";
-      void prompt;
       return {
         choices: [
           {
@@ -1362,7 +1360,7 @@ describe("executeTask live epoch getter (A01)", () => {
     }).runActions;
     (module as unknown as {
       runActions: (sessionId: string, program: { actions: Array<{ type: string }> }) => Promise<unknown>;
-    }).runActions = async (sessionId, program) => {
+    }).runActions = async (sessionId, program): Promise<unknown> => {
       for (const action of program.actions) {
         if (action.type === "click") clicks++;
       }

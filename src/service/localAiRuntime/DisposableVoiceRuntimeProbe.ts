@@ -137,7 +137,7 @@ export class DisposableVoiceRuntimeProbe {
     runtime: ResolvedLocalAiRuntime,
     signal: AbortSignal
   ): Promise<HealthProbeOutcome> {
-    const entryModule = runtime.manifest.entryModule;
+    const entryModule = runtime.manifest?.entryModule;
     if (!entryModule) {
       return {
         ok: false,
@@ -146,6 +146,21 @@ export class DisposableVoiceRuntimeProbe {
     }
     const requiredExports =
       REQUIRED_EXPORTS_BY_RUNTIME[runtime.runtimeId] ?? [];
+    // Audit R06: a native ML runtime must prove its declared execution
+    // providers initialize on the packaged health graph — an export symbol
+    // alone says nothing about whether the engine can run a model. A runtime
+    // of that kind without a declared health graph fails closed.
+    const declaresProviders = (runtime.manifest?.executionProviders?.length ?? 0) > 0;
+    const healthGraphPath = runtime.manifest?.healthGraph?.path;
+    if (runtime.runtimeId === "grounding-onnxruntime" && !healthGraphPath) {
+      return {
+        ok: false,
+        errorMessage:
+          "ONNX Runtime package declares no health graph; its execution providers cannot be verified.",
+      };
+    }
+    const executionProviders =
+      declaresProviders ? [...(runtime.manifest?.executionProviders ?? [])] : undefined;
 
     const platform = process.platform === "win32" ? "win" : process.platform;
     const platformArch = `${platform}-${process.arch}`;
@@ -246,6 +261,8 @@ export class DisposableVoiceRuntimeProbe {
             runtimeRoot: runtime.runtimeRoot,
             entryModule,
             requiredExports,
+            ...(executionProviders ? { executionProviders } : {}),
+            ...(healthGraphPath ? { healthGraphPath } : {}),
           })
         );
       } catch (postError) {
@@ -296,6 +313,11 @@ export function interpretProbeMessage(raw: unknown): HealthProbeOutcome | null {
 function resultToOutcome(data: RuntimeProbeResult): HealthProbeOutcome {
   const details: Record<string, boolean> = {};
   for (const entry of data.exports) details[entry.name] = entry.present;
+  // Audit R06: every declared provider's health-graph initialization is
+  // recorded as its own detail (CU-VISION-10 evidence).
+  for (const provider of data.providers ?? []) {
+    details[`provider:${provider.name}`] = provider.initialized;
+  }
   return {
     ok: data.ok,
     details,

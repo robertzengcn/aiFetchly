@@ -59,7 +59,7 @@ async function defaultVoiceProbe(
     }
     const runtimeRequire = createRequire(path.join(runtime.runtimeRoot, "package.json"));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mod = (runtimeRequire(runtime.manifest.entryModule ?? "sherpa-onnx-node") as Record<string, unknown>) ?? {};
+    const mod = (runtimeRequire(runtime.manifest?.entryModule ?? "sherpa-onnx-node") as Record<string, unknown>) ?? {};
     const hasRecognizer = typeof mod.OfflineRecognizer === "function";
     const hasTts = typeof mod.OfflineTts === "function";
     const hasConfig = typeof mod.GenerationConfig === "function";
@@ -84,7 +84,7 @@ async function defaultEmbeddingProbe(
   _mode: "runtime_only" | "full",
   _signal: AbortSignal,
 ): Promise<HealthProbeOutcome> {
-  const entry = runtime.entryPath ?? runtime.manifest.entryPoint;
+  const entry = runtime.entryPath ?? runtime.manifest?.entryPoint;
   if (!entry) {
     return { ok: false, errorMessage: "No embedding worker entry point." };
   }
@@ -103,10 +103,15 @@ export class LocalAiRuntimeHealthService {
   private readonly probes: Map<LocalAiRuntimeId, RuntimeHealthProbe>;
 
   constructor(probes?: Partial<Record<LocalAiRuntimeId, RuntimeHealthProbe>>) {
-    this.probes = new Map<LocalAiRuntimeId, RuntimeHealthProbe>([
-      ["voice-sherpa", probes?.["voice-sherpa"] ?? defaultVoiceProbe],
-      ["embedding-xenova", probes?.["embedding-xenova"] ?? defaultEmbeddingProbe],
-    ]);
+    // Audit D04: EVERY injected probe is registered — the previous constructor
+    // copied voice and embedding only, so a grounding runtime probe was
+    // silently ignored and the installer refused to activate a healthy
+    // runtime. Voice/embedding keep their defaults when none is supplied.
+    this.probes = new Map<LocalAiRuntimeId, RuntimeHealthProbe>(
+      Object.entries(probes ?? {}) as [LocalAiRuntimeId, RuntimeHealthProbe][]
+    );
+    this.probes.set("voice-sherpa", this.probes.get("voice-sherpa") ?? defaultVoiceProbe);
+    this.probes.set("embedding-xenova", this.probes.get("embedding-xenova") ?? defaultEmbeddingProbe);
   }
 
   async check(ctx: RuntimeHealthCheckContext): Promise<RuntimeHealthCheckResult> {

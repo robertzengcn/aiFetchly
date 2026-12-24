@@ -28,6 +28,8 @@ vi.mock("@/views/api/aiChatWorkspace", () => ({
     createWorkspaceConversationIdMock(...args),
   renameConversation: vi.fn(),
   deleteConversation: vi.fn(),
+  openProjectFolder: vi.fn(),
+  deleteProject: vi.fn(),
   duplicateConversation: vi.fn(),
   exportConversation: vi.fn(),
   selectConversation: (...args: unknown[]) => selectConversationMock(...args),

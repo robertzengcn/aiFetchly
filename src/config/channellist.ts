@@ -570,6 +570,19 @@ export const AI_CHAT_WORKSPACE_DELETE = "ai-chat-workspace:delete";
 export const AI_CHAT_WORKSPACE_DUPLICATE = "ai-chat-workspace:duplicate";
 export const AI_CHAT_WORKSPACE_EXPORT = "ai-chat-workspace:export";
 export const AI_CHAT_WORKSPACE_ACTIVITY = "ai-chat-workspace:activity";
+/**
+ * Sidebar project actions (project-folder-actions PRD FR-04): open a project's
+ * authoritative folder in the OS file manager. The renderer sends ONLY the
+ * workspace key — main resolves the path from the database.
+ */
+export const AI_CHAT_WORKSPACE_OPEN_PROJECT_FOLDER =
+  "ai-chat-workspace:open-project-folder";
+/**
+ * Sidebar project actions (PRD FR-06): delete every AiFetchly conversation in
+ * a project. Deletes database rows only — never files on disk.
+ */
+export const AI_CHAT_WORKSPACE_DELETE_PROJECT =
+  "ai-chat-workspace:delete-project";
 /** Main→Renderer: redacted sidebar projection updates (no content bodies). */
 export const AI_CHAT_WORKSPACE_SUMMARY_EVENT =
   "ai-chat-workspace:summary-event";
@@ -1012,6 +1025,12 @@ export const LOCAL_AI_RUNTIME_CHECK_UPDATE = "local-ai-runtime:check-update";
 export const LOCAL_AI_RUNTIME_REPAIR = "local-ai-runtime:repair";
 export const LOCAL_AI_RUNTIME_REMOVE = "local-ai-runtime:remove";
 export const LOCAL_AI_RUNTIME_PROGRESS = "local-ai-runtime:progress";
+// T07: install sets (native runtime + grounding models in one consented offer)
+// and grouped component management.
+export const LOCAL_AI_RUNTIME_PREPARE_INSTALL_SET =
+  "local-ai-runtime:prepare-install-set";
+export const LOCAL_AI_RUNTIME_INSTALL_SET = "local-ai-runtime:install-set";
+export const LOCAL_AI_RUNTIME_LIST_GROUP = "local-ai-runtime:list-group";
 
 /* Computer Use (computer-use design §7.9, §10) */
 export const COMPUTER_USE_STATUS = "computer-use:status";
@@ -1024,6 +1043,13 @@ export const COMPUTER_USE_SETTINGS_GET = "computer-use:settings-get";
 export const COMPUTER_USE_SETTINGS_SET = "computer-use:settings-set";
 export const COMPUTER_USE_VALIDATE_HOTKEY = "computer-use:validate-hotkey";
 export const COMPUTER_USE_GROUNDING_READINESS = "computer-use:grounding-readiness";
+// T02 (CU-INST-01/09): the managed backend installation is a component.
+export const COMPUTER_USE_BACKEND_STATUS = "computer-use:backend-status";
+export const COMPUTER_USE_BACKEND_UNINSTALL = "computer-use:backend-uninstall";
+// T08 (CU-DEBUG-05–08): redacted, opt-in trace bundles (list / reviewed export / prune).
+export const COMPUTER_USE_TRACES_LIST = "computer-use:traces-list";
+export const COMPUTER_USE_TRACES_EXPORT = "computer-use:traces-export";
+export const COMPUTER_USE_TRACES_PRUNE = "computer-use:traces-prune";
 
 // Hooks system — Phase 4 management UI channels.
 export const HOOKS_LIST = "hooks:list";

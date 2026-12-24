@@ -182,6 +182,10 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
   let server: http.Server;
 
   beforeAll(async () => {
+    cleanDbFiles();
+    (SqliteDb as unknown as { instance: unknown }).instance = null;
+    (SqliteDb as unknown as { currentDbPath: string | null }).currentDbPath = null;
+    (SqliteDb as unknown as { initPromise: unknown }).initPromise = null;
     server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
@@ -226,7 +230,9 @@ describe("Real IPC -> Queue -> Coordinator -> QueryEngine -> QueryLoop -> HTTP S
     // The queue, engine, and coordinator are process singletons. This file
     // replaces the SQLite file at the same path, so the path check does not
     // drop them. Drop them before the file is deleted so the next case
-    // claims and promotes on the new connection.
+    // claims and promotes on the new connection. (e2940934d keeps pending
+    // claims on the live database connection, so per-test recreation is
+    // safe and exercises the connection-switch path.)
     resetAiChatV2RuntimeForDatabaseSwitch();
     resetAiChatWorkspaceCoordinatorForScopeChange();
     AIChatV2EventBroadcaster.getInstance().clearWindows();

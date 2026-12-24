@@ -20,8 +20,34 @@ import type {
   LocalAiRuntimeId,
   LocalAiRuntimePackageManifest,
   LocalAiRuntimeCatalog,
+  InstalledGroundingModelManifest,
 } from "@/entityTypes/localAiRuntimeTypes";
 import type { LocalAiRuntimePathService } from "./LocalAiRuntimePathService";
+import { installedGroundingModelManifestSchema } from "./LocalAiRuntimeModelManifestAdapter";
+import { z } from "zod";
+
+const PENDING_ACTIVATION_FILE = "pending-activation.json";
+
+/** Durable intent of a deferred activation (audit B07). */
+export const pendingActivationRecordSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    runtimeVersion: z.string().min(1),
+    /** SHA-256 the staged bytes were verified against before deferral. */
+    packageSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    operationId: z.string().min(1),
+    deferredAt: z.string().min(1),
+    /**
+     * Audit R07: how far the recoverable swap got before a crash. `staged`
+     * (the default) means the bytes are still in `.pending-<v>`; `swapped`
+     * means they were already renamed into the version root and only the
+     * manifest/pointer commit is outstanding.
+     */
+    phase: z.enum(["staged", "swapped"]).optional(),
+  })
+  .strict();
+
+export type PendingActivationRecord = z.infer<typeof pendingActivationRecordSchema>;
 
 async function readJsonOrNull(filePath: string): Promise<unknown | null> {
   try {
@@ -108,6 +134,84 @@ export class LocalAiRuntimeStateStore {
       {
         mode: 0o600,
       }
+    );
+  }
+
+  // ---- grounding model manifest (audit B05) ----
+  //
+  // Model records share the manifest path but have their own schema: a
+  // native runtime record expects platform/ABI/requiredFiles, none of which a
+  // model has. Each reader accepts only its own shape.
+
+  async readModelManifest(
+    runtimeId: LocalAiRuntimeId,
+    version: string
+  ): Promise<InstalledGroundingModelManifest | null> {
+    const { packageManifestPath } = this.paths.getRuntimePaths(
+      runtimeId,
+      version
+    );
+    const parsed = await readJsonOrNull(packageManifestPath);
+    if (parsed === null) return null;
+    const result = installedGroundingModelManifestSchema.safeParse(parsed);
+    if (!result.success) return null;
+    return result.data as InstalledGroundingModelManifest;
+  }
+
+  async writeModelManifest(
+    runtimeId: LocalAiRuntimeId,
+    version: string,
+    manifest: InstalledGroundingModelManifest
+  ): Promise<void> {
+    // Validate before persisting so the stored blob always reads back.
+    installedGroundingModelManifestSchema.parse(manifest);
+    const { versionRoot, packageManifestPath } = this.paths.getRuntimePaths(
+      runtimeId,
+      version
+    );
+    await ensureDir(versionRoot);
+    await writeFileAtomic(
+      packageManifestPath,
+      JSON.stringify(manifest, null, 2),
+      {
+        mode: 0o600,
+      }
+    );
+  }
+
+  // ---- deferred activation record (audit B07) ----
+  //
+  // A deferred activation swaps directory names in two steps; a crash between
+  // them must be reconcilable, so the intent is durable BEFORE the deferral
+  // and cleared only after the pointer flip commits.
+
+  async writePendingActivation(
+    runtimeId: LocalAiRuntimeId,
+    record: PendingActivationRecord
+  ): Promise<void> {
+    const runtimeDir = this.paths.getRuntimeDir(runtimeId);
+    await ensureDir(runtimeDir);
+    await writeFileAtomic(
+      path.join(runtimeDir, PENDING_ACTIVATION_FILE),
+      JSON.stringify(record, null, 2),
+      { mode: 0o600 }
+    );
+  }
+
+  async readPendingActivation(
+    runtimeId: LocalAiRuntimeId
+  ): Promise<PendingActivationRecord | null> {
+    const parsed = await readJsonOrNull(
+      path.join(this.paths.getRuntimeDir(runtimeId), PENDING_ACTIVATION_FILE)
+    );
+    const result = pendingActivationRecordSchema.safeParse(parsed);
+    return result.success ? result.data : null;
+  }
+
+  async clearPendingActivation(runtimeId: LocalAiRuntimeId): Promise<void> {
+    await fs.rm(
+      path.join(this.paths.getRuntimeDir(runtimeId), PENDING_ACTIVATION_FILE),
+      { force: true }
     );
   }
 

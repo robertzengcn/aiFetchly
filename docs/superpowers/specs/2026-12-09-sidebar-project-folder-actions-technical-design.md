@@ -25,12 +25,9 @@ Before detailing each layer, this section records the key technical tradeoffs ev
 | **A. Send `{ workspaceKey }`; main resolves `canonicalRootPath` from DB (Recommended)** | Enforces renderer-sandbox trust boundary (same pattern as `AI_PORTABLE_WORKSPACE_MEMORY_REVEAL_FILE` / FR-055): renderer can never instruct main to open arbitrary filesystem locations. Main validates `fs.stat(dir).isDirectory()` before launching the OS file manager. | **Selected** |
 | **B. Send raw `canonicalRootPath` from renderer** | Weakens Electron IPC security boundary by turning the handler into an arbitrary path opener. | Rejected (security) |
 
-### 1.3 Per-Project New Chat (`+`): Reuse `AI_WORKSPACE_SET` + `AI_WORKSPACE_APPROVE` vs. New Combined IPC
+### 1.3 Per-Project New Chat
 
-| Approach | Tradeoffs | Decision |
-| --- | --- | --- |
-| **A. Renderer coordinator calls existing `setWorkspace` + conditional `approveWorkspace` before `loadSelection` (Recommended)** | Reuses the single authoritative workspace bind/approve path (`WorkspaceModule.setWorkspace`, `WorkspaceModule.approveWorkspace`, `ensureConversationProjection`, redacted `conversation_updated` broadcast) without duplicating bind/approval logic in a second handler. Running bind+approve *before* `selectedStore.loadSelection(id)` eliminates the `useConversationWorkspace.refresh()` race. | **Selected** |
-| **B. New dedicated `ai-chat-workspace:create-in-project` IPC** | Duplicates workspace creation/approval/projection/broadcast logic across two IPC files (`ai-workspace-ipc.ts` and `ai-chat-workspace-ipc.ts`). | Rejected (duplication) |
+Reuse the existing `AI_WORKSPACE_SET` channel. The project-specific request carries `expectedWorkspaceKey` and optional `inheritProjectApproval`. Main validates the canonical directory, checks current approval, and commits the binding and conversation projection together. The summary notification is best-effort after commit. The renderer selects the conversation after this call returns. The manual workspace picker continues to use `AI_WORKSPACE_SET` and `AI_WORKSPACE_APPROVE` for explicit folder approval.
 
 ### 1.4 Project Folder Template Sharing: Extracted Subcomponent vs. Inline Duplication
 
@@ -96,13 +93,14 @@ export interface OpenProjectFolderRequest {
 }
 
 export interface OpenProjectFolderResponse {
-  readonly opened: true;
+  readonly opened: boolean;
   readonly workspaceKey: string;
 }
 
 export interface DeleteProjectRequest {
   readonly workspaceKey: string;
   readonly confirm: true;
+  readonly expectedConversationIds: readonly string[];
 }
 
 export interface DeleteProjectResponse {
@@ -137,6 +135,7 @@ export const deleteProjectRequestSchema = z
   .object({
     workspaceKey: workspaceKeySchema,
     confirm: z.literal(true),
+    expectedConversationIds: z.array(conversationIdSchema),
   })
   .strict();
 ```
@@ -239,36 +238,11 @@ Renderer sends { workspaceKey }
 
 #### Handler 2: `AI_CHAT_WORKSPACE_DELETE_PROJECT`
 
-```text
-Renderer sends { workspaceKey, confirm: true }
-  -> Zod parse (deleteProjectRequestSchema)
-  -> conversationModule = new AIChatConversationModule()
-  -> conversationIds = await conversationModule.listConversationIdsByWorkspaceKey(workspaceKey)
-  -> ATOMIC PRE-CHECK (zero mutations before this passes):
-     for each id of conversationIds:
-       reason = await getConversationBusyReason(id)
-       if reason:
-         incrementWorkspace(..., action: "project_delete", outcome: "denied_busy")
-         return denied(`Cannot delete project while a conversation is busy (${reason}). Stop active runs first.`)
-  -> DELETE LOOP (DB ONLY — ZERO FILESYSTEM CALLS):
-     for each id of conversationIds:
-       getSharedAIChatTitleService().cancelConversation(id)
-       await conversationModule.deleteConversation(id)
-  -> incrementWorkspace(..., action: "project_delete", outcome: "deleted")
-  -> return ok({
-       deleted: true,
-       workspaceKey,
-       deletedConversationIds: conversationIds,
-       deletedCount: conversationIds.length,
-     })
-```
+1. Validate the workspace key, explicit confirmation and exact membership presented in the dialog.
+2. Lock deletion for the project and reserve all members before checking their runtime state. An existing writer or execution that is busy or cannot be verified denies deletion.
+3. In a single SQLite write transaction, recheck current membership and durable execution state, retire archive and output scopes, then remove the confirmed members' conversation records. A changed membership, active writer or database failure preserves the whole project.
+4. After commit, cancel pending titles and clean up conversation-owned copies in app data whose resolved paths are outside the project. Preserve project files when a cleanup directory overlaps the project in either direction. Report cleanup failures separately with the committed conversation IDs and no additional membership read.
 
-**Hard Disk-Safety Invariant:**
-- `AIChatConversationModule.deleteConversation(id)` calls:
-  1. `AIChatV2Module.clearConversation(id)` — fences archive/compaction/tool-result epochs and deletes SQLite message/artifact/compact records (plus plugin-owned internal app-data artifacts for that conversation, NEVER user workspace files).
-  2. `WorkspaceModel.repository.delete({ conversationId: id })` — removes DB binding rows only.
-  3. `AIChatConversationModel.deleteByConversationId(id)` — removes DB projection row only.
-- Neither the IPC handler nor any called module ever deletes, unlinks, trashes, or writes to `canonicalRootPath` or any file inside the user's project folder on disk.
 
 ---
 
@@ -364,44 +338,23 @@ export async function openProjectFolder(
 }
 
 export async function deleteProject(
-  workspaceKey: string
+  workspaceKey: string,
+  expectedConversationIds: readonly string[]
 ): Promise<DeleteProjectResponse> {
   return windowInvoke(AI_CHAT_WORKSPACE_DELETE_PROJECT, {
     workspaceKey,
     confirm: true,
+    expectedConversationIds: [...expectedConversationIds],
   });
 }
 ```
 
-### 6.2 Per-Project New Chat Coordinator (`src/views/composables/chatWorkspaceSelection.ts`)
+### 6.2 Per-Project New Chat Coordinator
 
-```ts
-export interface CreateProjectChatTarget {
-  readonly workspaceKey: string;
-  readonly rootPath: string;
-  readonly label?: string | null;
-  readonly approvalState?: string;
-}
-```
-
-Updated `createAndSelectWorkspaceChat(targetProject?: CreateProjectChatTarget): Promise<string>`:
-1. Refresh model list: `useChatModelsStore().requestRefresh()`.
-2. Generate conversation ID: `const id = createWorkspaceConversationId()`.
-3. If `targetProject` is provided:
-   - `const created = await setWorkspace({ conversationId: id, rootPath: targetProject.rootPath, label: targetProject.label ?? null })`.
-   - If `!created`, throw `new Error("Failed to bind workspace for new chat")`.
-   - If `targetProject.approvalState === "approved"`:
-     - `const approved = await approveWorkspace(created.id)`.
-     - If `!approved`, throw `new Error("Failed to approve workspace for new chat")`.
-   - Expand the project folder in `workspaceStore.expandWorkspace(created.workspaceKey ?? targetProject.workspaceKey)`.
-   - Call `workspaceStore.upsertLocalConversation({ conversationId: id, workspaceKey: created.workspaceKey ?? targetProject.workspaceKey, title: "", preview: "", lastActivityAt: new Date().toISOString(), unread: false, attention: "none", runtimeStatus: "idle", activeRunId: null })`.
-4. Else (global New chat):
-   - Existing unassigned `upsertLocalConversation` behavior unchanged.
-5. Run selection handshake: `await selectedStore.loadSelection(id)`.
-   - Because `setWorkspace` + `approveWorkspace` completed BEFORE `loadSelection(id)`, `useConversationWorkspace.watch(conversationId)` immediately resolves the approved workspace via `getWorkspace(id)` and acquires the workspace watcher with zero race condition.
-6. Return `id`.
+Generate a fresh conversation ID and call strict `setWorkspace` with the selected workspace key, directory, optional label and approval preference. After the atomic write, expand the folder, insert the returned project chat and select it. When search is active, the selected empty draft is included in the filtered group so the user can see it.
 
 ---
+
 
 ## 7. UI Components & Interaction Architecture
 
@@ -711,7 +664,7 @@ Handles all project-level actions in one place alongside `sidebarRename`:
    - Looks up group in `chatWorkspace.workspaces`. Captures target `{ workspaceKey, displayName, conversationCount }` and opens `AiChatProjectDeleteDialog`.
 4. **`onConfirmDeleteProject()`**:
    - Sets `deleteProjectLoading = true`, clears `deleteProjectError`.
-   - Calls `const result = await deleteProject(target.workspaceKey)`.
+   - Sends the confirmed conversation IDs with the workspace key. A membership denial requires a successful refresh and a new confirmation.
    - Removes prefs: `chatWorkspace.removeWorkspacePrefs(target.workspaceKey)`.
    - If `chatWorkspace.selectedConversationId` is in `result.deletedConversationIds`, calls `await selectedStore.loadSelection(null)`.
    - Calls `await chatWorkspace.bootstrap()`.
@@ -781,8 +734,8 @@ workspaceChat: {
 
 1. **Path safety:** Renderer only sends `workspaceKey`. Main process resolves `canonicalRootPath` from the local SQLite database and validates `stat.isDirectory()` before launching the OS file manager.
 2. **Destructive-action confirmation:** `AI_CHAT_WORKSPACE_DELETE_PROJECT` enforces `confirm: z.literal(true)` at the Zod IPC boundary and requires an explicit user confirmation dialog in the renderer.
-3. **Zero disk mutation:** Project deletion strictly invokes database-layer conversation deletion (`AIChatConversationModule.deleteConversation`). No filesystem delete APIs exist anywhere in the project-deletion path.
-4. **No path leakage in telemetry:** Action counters record bounded labels only (`capability: "workspace"`, `action: "project_open_folder" | "project_delete"`, `outcome: "opened" | "failed" | "deleted" | "denied_busy"`). Raw directory paths and project names are never written to metrics.
+3. **Project files are preserved.** The database transaction performs the destructive conversation mutation. The post-commit cleanup removes only registered app-managed copies whose resolved paths cannot overlap the project.
+4. **No path leakage in telemetry:** Action counters record bounded labels only (`capability: "workspace"`, `action: "project_open_folder" | "project_delete"`, `outcome: "opened" | "unconfirmed" | "failed" | "deleted" | "denied_busy"`). Raw directory paths and project names are never written to metrics.
 
 ---
 
@@ -816,9 +769,15 @@ workspaceChat: {
 
 ### 10.2 Verification Commands
 
-Before claiming completion, run and verify all of:
-- `npx vitest run test/vitest/main/aiChatWorkspaceProjectActionsIpc.test.ts`
-- `npx vitest run test/vitest/main/components/AiChatWorkspaceSidebar.test.ts test/vitest/main/components/AiChatProjectDeleteDialog.test.ts`
-- `yarn test:components`
-- `yarn vue-check`
-- `yarn build`
+Run the project-action IPC suite with the main config and the UI tests with the component config.
+
+```sh
+npx vitest run --config vite.main.config.mjs test/vitest/main/aiChatWorkspaceProjectActionsIpc.test.ts
+yarn test:components
+yarn vue-typecheck
+yarn build
+yarn build:e2e
+xvfb-run -a npx playwright test test/e2e/specs/sidebar-project-actions.test.ts test/e2e/specs/workspace-shell-keyboard.test.ts
+```
+
+On hosts with a desktop session, run Playwright directly. The Linux Electron test verifies the exact directory argument passed to a deterministic desktop opener. Native File Explorer, Finder and WSL handoffs still require evidence on those platforms.

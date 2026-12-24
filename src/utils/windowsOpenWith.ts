@@ -31,6 +31,44 @@ export type DetachedSpawnFn = (
   options: SpawnOptions
 ) => ChildProcess;
 
+export const OPENER_EXIT_GRACE_MS = 5_000;
+export const UNCONFIRMED_HANDOFF = "unconfirmed" as const;
+export type DetachedHandoff = "opened" | typeof UNCONFIRMED_HANDOFF;
+
+/** Watch for a confirmed handoff without blocking on long-running file managers. */
+export function launchDetachedProcessChecked(
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions = {},
+  spawnFn: DetachedSpawnFn = (spawnCommand, spawnArgs, spawnOptions) =>
+    spawn(spawnCommand, [...spawnArgs], spawnOptions),
+  graceMs: number = OPENER_EXIT_GRACE_MS,
+  onLateFailure?: () => void
+): Promise<DetachedHandoff> {
+  return new Promise<DetachedHandoff>((resolve, reject) => {
+    const proc = spawnFn(command, args, { ...options, detached: true, stdio: "ignore" });
+    let finished = false;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      resolve(UNCONFIRMED_HANDOFF);
+    }, graceMs);
+    function finish(error?: Error): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      if (!error) resolve("opened");
+      else if (timedOut) onLateFailure?.();
+      else reject(error);
+    }
+    proc.on("error", finish);
+    proc.once("spawn", () => proc.unref());
+    proc.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      finish(code === 0 ? undefined : new Error(`${command} exited with ${signal ?? `code ${code}`}`));
+    });
+  });
+}
+
 /**
  * Start a detached process, but wait until Node confirms that it spawned.
  * This keeps asynchronous spawn errors inside the caller's promise instead of
@@ -94,6 +132,40 @@ export async function openWindowsFileFromWsl(
     { windowsHide: true },
     spawnFn
   );
+}
+
+/** Request a Windows host handoff and watch for a confirmed exit. */
+export async function openWindowsFileFromWslChecked(
+  windowsPath: string,
+  spawnFn?: DetachedSpawnFn,
+  graceMs?: number,
+  onLateFailure?: () => void
+): Promise<DetachedHandoff> {
+  return launchDetachedProcessChecked(
+    "rundll32.exe",
+    ["url.dll,FileProtocolHandler", windowsPath],
+    { windowsHide: true },
+    spawnFn,
+    graceMs,
+    onLateFailure
+  );
+}
+
+export async function openWindowsFileChecked(
+  windowsPath: string,
+  openPathFn: OpenWindowsFileFn = (p) => shell.openPath(p),
+  spawnFn?: DetachedSpawnFn,
+  graceMs?: number
+): Promise<string> {
+  const errorMessage = await openPathFn(windowsPath);
+  if (!errorMessage) return "";
+
+  try {
+    const handoff = await openWindowsFileFromWslChecked(windowsPath, spawnFn, graceMs);
+    return handoff === "opened" ? "" : UNCONFIRMED_HANDOFF;
+  } catch {
+    return errorMessage;
+  }
 }
 
 /**

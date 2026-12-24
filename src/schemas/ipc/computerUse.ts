@@ -85,6 +85,20 @@ export const computerUseSettingsInputSchema = lazySchema(() =>
     localVisionEnabled: z.boolean().optional(),
     groundingModelRuntimeId: z.string().min(1).max(120).nullable().optional(),
     visualPlannerEnabled: z.boolean().optional(),
+    // T05 / CU-PERM-02: independent input permission (off = locate-only).
+    inputEnabled: z.boolean().optional(),
+    // T05: hosted model selected for screenshots (consent must name it).
+    visualPlannerModelId: z.string().min(1).max(200).nullable().optional(),
+    // Audit B14: explicit consent bound to the configured provider/model.
+    visualPlannerConsent: z
+      .strictObject({
+        provider: z.string().min(1).max(200),
+        modelId: z.string().min(1).max(200),
+        policyRevision: z.string().min(1).max(200),
+        grantedAt: z.number().int().nonnegative(),
+      })
+      .nullable()
+      .optional(),
     stopHotkey: acceleratorSchema.optional(),
     debugCaptureEnabled: z.boolean().optional(),
     debugRetentionDays: z.number().int().min(1).max(365).optional(),

@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { lazySchema } from "@/utils/lazySchema";
@@ -13,17 +14,13 @@ import {
 import { WorkspaceModule } from "@/modules/WorkspaceModule";
 import { registerValidatedHandler } from "@/main-process/communication/_shared/registerValidatedHandler";
 import { byIdInputSchema, noInputSchema } from "@/schemas/ipc/_shared/common";
+import { workspaceSetSchema } from "@/schemas/ipc/workspace";
+import type { WorkspaceRecord } from "@/entityTypes/workspaceTypes";
 import { AIChatConversationModule } from "@/modules/AIChatConversationModule";
 import { sharedWorkspaceEventRouter } from "@/service/aiChatWorkspaceRuntime";
 
 // WS-1 R1.5: input schemas (replacing the manual safeParse + typeof checks).
-const workspaceSetSchema = lazySchema(() =>
-  z.strictObject({
-    conversationId: z.string(),
-    rootPath: z.string(),
-    label: z.string().optional(),
-  })
-);
+const workspaceSetRequestSchema = lazySchema(() => workspaceSetSchema);
 const conversationIdSchema = lazySchema(() =>
   z.strictObject({ conversationId: z.string() })
 );
@@ -36,6 +33,21 @@ export function _resetAIWorkspaceSingletonsForTesting(): void {
   // WorkspaceModule is cheap to construct; no persistent singleton to clear.
 }
 
+function publishWorkspaceAssignment(
+  conversationId: string,
+  record: WorkspaceRecord
+): void {
+  sharedWorkspaceEventRouter.broadcastSummary({
+    conversationId,
+    workspaceKey: record?.workspaceKey ?? null,
+    runtimeStatus: "idle",
+    attention: "none",
+    unread: false,
+    lastActivityAt: new Date().toISOString(),
+    reason: "conversation_updated",
+  });
+}
+
 export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
   // Workspace choosing is intentionally NOT AI-gated: picking/listing a
   // local folder and its DB records involves no hosted-AI call, and users
@@ -45,41 +57,37 @@ export function registerAIWorkspaceIpcHandlers(_win: BrowserWindow): void {
   // emits the {status,msg,data} envelope and converts thrown errors to
   // {status:false,msg}. The renderer reads result.status / result.data.
 
-  registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetSchema, async (payload) => {
-    const module = new WorkspaceModule();
-    const record = await module.setWorkspace({
-      conversationId: payload.conversationId,
-      rootPath: payload.rootPath,
-      label: payload.label ?? null,
-    });
-    // BUGFIX 2026-11-02 (left menu never shows the new chat's workspace
-    // folder): workspace assignment must reach the live sidebar. Ensure the
-    // conversation projection row exists first (a brand-new chat has no
-    // messages yet — without the row the next sidebar projection would drop
-    // the chat entirely), then broadcast a REDACTED conversation_updated
-    // summary so every live window refreshes its grouping. Failures here
-    // are a display hint — never fail the binding itself.
+  registerValidatedHandler(AI_WORKSPACE_SET, workspaceSetRequestSchema, async (payload) => {
+    const release = reserveConversationWrite(payload.conversationId);
+    if (!release) throw new Error("project_folder_changed");
     try {
-      await new AIChatConversationModule().ensureConversationProjection(
-        payload.conversationId,
-        record?.workspaceKey ?? null
+      const strict = payload.expectedWorkspaceKey !== undefined;
+      const record = await new WorkspaceModule().setWorkspace(
+        {
+          conversationId: payload.conversationId,
+          rootPath: payload.rootPath,
+          label: payload.label ?? null,
+        },
+        strict ? {
+          expectedWorkspaceKey: payload.expectedWorkspaceKey,
+          ...(payload.inheritProjectApproval ? { inheritProjectApproval: true } : {}),
+        } : {}
       );
-      sharedWorkspaceEventRouter.broadcastSummary({
-        conversationId: payload.conversationId,
-        workspaceKey: record?.workspaceKey ?? null,
-        runtimeStatus: "idle",
-        attention: "none",
-        unread: false,
-        lastActivityAt: new Date().toISOString(),
-        reason: "conversation_updated",
-      });
-    } catch (err) {
-      console.warn(
-        "[ai-workspace-ipc] sidebar assignment broadcast failed:",
-        err
-      );
+      try {
+        if (!strict) {
+          await new AIChatConversationModule().ensureConversationProjection(
+            payload.conversationId,
+            record.workspaceKey
+          );
+        }
+        publishWorkspaceAssignment(payload.conversationId, record);
+      } catch (error) {
+        console.warn("[ai-workspace-ipc] sidebar assignment notification failed:", error);
+      }
+      return record;
+    } finally {
+      release();
     }
-    return record;
   });
 
   registerValidatedHandler(AI_WORKSPACE_GET, conversationIdSchema, async (payload) => {

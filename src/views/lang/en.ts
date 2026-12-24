@@ -11,6 +11,27 @@ export default {
     title: "Computer Use",
     status: { desktop_busy: "Desktop is controlled by another session", stop_hotkey_unavailable: "Stop hotkey could not be registered; choose another combination", host_elevated: "AiFetchly is running as administrator; restart it normally", model_not_ready: "Local vision components are not ready", backend_unavailable: "Desktop backend is not installed" },
     settings: { localVision: "Local vision", visualPlanner: "Visual planner mode", stopHotkey: "Stop hotkey", debugCapture: "Debug capture", save: "Save" },
+    select_window: "Select target window",
+    refresh_windows: "Refresh windows",
+    start_session: "Start session",
+    stop: "Stop",
+    pause: "Pause",
+    take_over: "Take over",
+    resume: "Resume",
+    planner_local_only: "Local-only",
+    planner_visual: "Visual planner",
+    permission_locate_only: "Locate-only",
+    permission_input_enabled: "Input enabled",
+    stop_hotkey: "Stop shortcut",
+    validate_hotkey: "Validate",
+    interrupted_notice: "{count} previous session(s) were interrupted and marked stopped (never replayed).",
+    no_windows: "No selectable windows available.",
+    traces_title: "Computer Use Traces",
+    traces_empty: "No traces retained.",
+    traces_redacted: "Redacted",
+    traces_export: "Export reviewed trace",
+    traces_review_confirm: "I have reviewed this trace and consent to exporting the redacted bundle.",
+    traces_prune: "Prune expired traces",
   },
   common: {
     back: "Back",
@@ -3744,6 +3765,11 @@ export default {
       body: "Pick a folder for this conversation's workspace.",
       pick: "Pick folder",
       cancel: "Cancel",
+      pendingBody:
+        'This chat is already bound to "{folder}". Approve it to use that folder here.',
+      pendingApprove: "Approve folder",
+      pendingPickAnother: "Pick another folder",
+      approveFailed: "Failed to approve workspace.",
     },
     chooseAction: "Choose workspace",
     chooseHint: "Pick a folder for this conversation's workspace.",
@@ -3762,6 +3788,16 @@ export default {
     title: "Local AI Components",
     embedding_title: "Local Embedding (on-device)",
     voice_title: "Local Voice (on-device)",
+    computer_use_section_title: "Computer Use Local Vision",
+    grounding_onnxruntime_title: "ONNX Runtime (Local Vision)",
+    grounding_model_int4_title: "GUI-Actor 2B (INT4)",
+    grounding_model_fp16_title: "GUI-Actor 2B (FP16)",
+    install_set: "Install set",
+    install_set_confirm: "Install these local vision components? They will be downloaded on demand.",
+    total_download: "Total download",
+    total_storage: "Total storage",
+    update: "Update",
+    deferred_activation: "Prepared and will activate after active sessions stop.",
     not_installed: "Not installed",
     ready: "Ready",
     incompatible: "Incompatible with this version",
@@ -4030,6 +4066,8 @@ export default {
       clearFailed: "Could not clear this chat. Try again.",
     },
     errors: {
+      conversationDeleting:
+        "This conversation is being deleted. Choose another conversation.",
       queueLimit:
         "The message queue is full. Wait for the current reply or stop it before sending again.",
       contentTooLong: "The message is too long. Shorten it and try again.",
@@ -4085,6 +4123,29 @@ export default {
       expand: "Expand projects",
       workspace: "Workspace",
       needsAttentionCount: "{count} conversations need attention",
+      // Sidebar project actions (project-folder-actions PRD FR-08)
+      pinned: "Pinned",
+      collapsePinned: "Collapse pinned projects",
+      expandPinned: "Expand pinned projects",
+      newChatInProject: "New chat in {project}",
+      newChatInProjectUnavailable:
+        "This project has no folder on disk, so a new chat can't be started in it.",
+      newChatInProjectFolderChanged:
+        "This project now points to a different folder, so a new chat can't be started in it. Refresh the sidebar and try again.",
+      projectActions: "Project actions for {project}",
+      showInFileExplorer: "Show in File Explorer",
+      pinProject: "Pin Project",
+      unpinProject: "Unpin Project",
+      deleteProject: "Delete project",
+      openFolderNotFound: "Project folder could not be found on disk.",
+      openFolderNotDirectory: "This project path is not a folder.",
+      openFolderInaccessible:
+        "This project folder could not be accessed. Check its permissions.",
+      openFolderUnconfirmed: "AiFetchly could not confirm that the file manager opened the project folder.",
+      openFolderFailed: "Could not open project folder in File Explorer.",
+      newChatInProjectFailed: "Could not start a new chat in this project.",
+      deleteProjectCleanupWarnings:
+        "{count} cached item(s) for the deleted chats could not be cleaned up. Your files are not affected.",
     },
     status: {
       running: "Running",
@@ -4121,6 +4182,25 @@ export default {
       duplicate: "Duplicate conversation",
       deleteConfirm:
         "Delete this conversation? All messages and generated artifacts will be removed. This cannot be undone.",
+    },
+    deleteProjectDialog: {
+      title: "Delete project",
+      description:
+        'Delete "{project}" and its {count} chat(s) from AiFetchly? This cannot be undone.',
+      diskSafetyNotice:
+        "Your local files and folders on disk will not be deleted.",
+      cancel: "Cancel",
+      confirm: "Delete project",
+      errorBusy:
+        "A conversation in this project is currently running. Stop it before deleting the project.",
+      errorFailed: "Could not delete this project. Please try again.",
+      errorQueued:
+        "A conversation in this project has a queued turn. Wait for it to finish or cancel it before deleting the project.",
+      errorUnverifiable:
+        "Could not verify that no chat in this project is running. Try again in a moment.",
+      errorChanged:
+        "This project's chats changed since you opened this dialog. It now has {count} chat(s). Review and confirm again.",
+      partialDeleted: "{count} chat(s) were already deleted.",
     },
     renameDialog: {
       title: "Rename chat",

@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseModule } from "@/modules/baseModule";
 import { log } from "@/modules/Logger";
 import { AIChatModule } from "@/modules/AIChatModule";
@@ -24,6 +25,7 @@ import type {
   ChatV2MessageMetadata,
   ChatV2ToolCallDetailView,
 } from "@/entityTypes/aiChatV2Types";
+import type { ClearConversationReport } from "@/entityTypes/aiChatWorkspaceTypes";
 import type {
   AIChatPlanQuestionView,
   AIChatPlanStateView,
@@ -613,7 +615,37 @@ export class AIChatV2Module extends BaseModule {
     return this.chatModule.getRecentMessages(conversationId, limit);
   }
 
+  /**
+   * Conversation deletion outcome (sidebar project actions TODO-06): the
+   * mandatory steps (fences + message delete) either complete or throw; the
+   * conversation-scoped CLEANUP steps are best-effort and a failure there is
+   * counted here so callers can surface it instead of reporting a clean
+   * success that left records behind.
+   */
+  async clearConversationReporting(
+    conversationId: string
+  ): Promise<ClearConversationReport> {
+    return this.clearConversationInternal(conversationId);
+  }
+
+  /** Deleted message count (legacy contract); see {@link clearConversationReporting}. */
   async clearConversation(conversationId: string): Promise<number> {
+    return (await this.clearConversationInternal(conversationId)).deletedMessages;
+  }
+
+  private async clearConversationInternal(
+    conversationId: string
+  ): Promise<ClearConversationReport> {
+    const release = reserveConversationWrite(conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      return await this.clearReservedConversation(conversationId);
+    } finally {
+      release();
+    }
+  }
+
+  private async clearReservedConversation(conversationId: string): Promise<ClearConversationReport> {
     // Fence first (P1-4, §11.6/AC-13): tombstone + invalidate the compaction
     // epoch BEFORE deleting sources so an in-flight summarize cannot recreate
     // derived records after the messages are gone. Fencing is mandatory, not
@@ -678,9 +710,11 @@ export class AIChatV2Module extends BaseModule {
       );
     }
     const deleted = await this.chatModule.clearConversation(conversationId);
+    let cleanupFailures = 0;
     try {
       await this.sessionMemoryModule.deleteByConversation(conversationId);
     } catch (err) {
+      cleanupFailures += 1;
       log.error(
         "[ai-chat-v2] clearConversation: session memory clear failed:",
         err
@@ -689,11 +723,13 @@ export class AIChatV2Module extends BaseModule {
     try {
       await this.compactModule.deleteByConversation(conversationId);
     } catch (err) {
+      cleanupFailures += 1;
       log.error("[ai-chat-v2] clearConversation: compact clear failed:", err);
     }
     try {
       await new AIArtifactModule().deleteByConversation(conversationId);
     } catch (err) {
+      cleanupFailures += 1;
       log.error("[ai-chat-v2] clearConversation: artifact clear failed:", err);
     }
     // B12: plugin-owned file artifacts are conversation-scoped too — the
@@ -703,12 +739,13 @@ export class AIChatV2Module extends BaseModule {
         conversationId
       );
     } catch (err) {
+      cleanupFailures += 1;
       log.error(
         "[ai-chat-v2] clearConversation: plugin artifact clear failed:",
         err
       );
     }
-    return deleted;
+    return { deletedMessages: deleted, cleanupFailures };
   }
 
   async clearAllV2History(): Promise<number> {

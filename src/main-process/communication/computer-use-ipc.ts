@@ -22,6 +22,11 @@ import {
   COMPUTER_USE_SETTINGS_SET,
   COMPUTER_USE_STATUS,
   COMPUTER_USE_VALIDATE_HOTKEY,
+  COMPUTER_USE_BACKEND_STATUS,
+  COMPUTER_USE_BACKEND_UNINSTALL,
+  COMPUTER_USE_TRACES_LIST,
+  COMPUTER_USE_TRACES_EXPORT,
+  COMPUTER_USE_TRACES_PRUNE,
 } from "@/config/channellist";
 import { log } from "@/modules/Logger";
 import {
@@ -46,9 +51,20 @@ import {
 import {
   isValidStopHotkeyAccelerator,
 } from "@/service/computerUse/ComputerUseStopHotkeyService";
+import {
+  applySettingsChange,
+  type PlannerProviderInfo,
+} from "@/service/computerUse/ComputerUsePlannerConsent";
 import { z } from "zod";
+import type { TraceManifestV1 } from "@/service/computerUse/ComputerUseTraceStore";
 
 const noInputSchema = z.strictObject({});
+const traceExportInputSchema = z.strictObject({
+  traceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+  reviewedConsent: z.boolean(),
+});
+
+type ComputerUseSettingsInput = z.infer<ReturnType<typeof computerUseSettingsInputSchema>>;
 
 /** Settings persistence seam (Token store in production; injectable). */
 export interface ComputerUseSettingsStore {
@@ -59,7 +75,7 @@ export interface ComputerUseSettingsStore {
 let settingsStore: ComputerUseSettingsStore | null = null;
 
 /** Install the settings store (composition root); defaults otherwise. */
-export function setComputerUseSettingsStore(store: ComputerUseSettingsStore): void {
+export function setComputerUseSettingsStore(store: ComputerUseSettingsStore | null): void {
   settingsStore = store;
 }
 
@@ -113,13 +129,78 @@ export function registerComputerUseIpcHandlers(deps: {
     import("@/entityTypes/computerUseTypes").ComputerUseWindowInfo[]
   >;
   groundingReadiness: () => GroundingReadiness;
+  /**
+   * Audit B14: the planner provider/model the user's chat is configured
+   * with (null/absent = none configured, so the visual planner stays off).
+   */
+  plannerProvider?: () => PlannerProviderInfo | null;
+  /** Audit B14: whether a grounding model runtime id is installed+compatible. */
+  isModelReady?: (runtimeId: string) => boolean;
+  /**
+   * T05: the visual planner was toggled while sessions exist; every active
+   * session must switch mode so the change applies by its next observation.
+   */
+  onPlannerModeChanged?: (sessionId: string, mode: "visual" | "local_only") => void;
+  /**
+   * T02: the managed Windows backend installation. Status and revoke are
+   * component-management controls: they never depend on the AI gate, so a
+   * user can always see and remove an installed backend.
+   */
+  backendInstallStatus?: () => Promise<{
+    readonly state: "not_installed" | "corrupted" | "installed";
+    readonly backendVersion?: string;
+    readonly lockDigest?: string;
+    readonly runtimeRoot?: string;
+    readonly identity?: "verified" | "mismatch";
+    readonly detail?: string;
+  }>;
+  uninstallBackend?: () => Promise<{ readonly removed: boolean; readonly backendVersion?: string }>;
+  /** T08: opt-in redacted trace listing, reviewed export, and pruning. */
+  listTraces?: () => Promise<TraceManifestV1[]>;
+  exportReviewedTrace?: (input: {
+    readonly traceId: string;
+    readonly reviewedConsent: boolean;
+  }) => Promise<TraceManifestV1>;
+  pruneTraces?: () => Promise<{ readonly removedIds: readonly string[]; readonly retainedBytes: number }>;
 }): void {
   const modelChangeBlocked = (): boolean =>
     deps.listSessions().some(
       (session) =>
         session.state !== "STOPPED" && session.state !== "FAILED"
     );
-  void modelChangeBlocked;
+
+  // Audit B14: reject an unusable stop-hotkey change before it is persisted.
+  const assertStopHotkeyChange = (
+    input: ComputerUseSettingsInput,
+    next: ComputerUseSettings
+  ): void => {
+    if (input.stopHotkey === undefined) return;
+    if (isValidStopHotkeyAccelerator(next.stopHotkey)) return;
+    throw new ComputerUseError(
+      "stop_hotkey_unavailable",
+      "Stop hotkey must be an accelerator with at least two modifiers"
+    );
+  };
+
+  // Audit R04: propagate a planner-mode change to active sessions before saving.
+  const applyPlannerModeChange = (
+    input: ComputerUseSettingsInput,
+    previousSettings: ComputerUseSettings,
+    next: ComputerUseSettings
+  ): void => {
+    const plannerChanged =
+      (input.visualPlannerEnabled !== undefined &&
+        input.visualPlannerEnabled !== previousSettings.visualPlannerEnabled) ||
+      (input.visualPlannerConsent !== undefined &&
+        input.visualPlannerConsent !== previousSettings.visualPlannerConsent);
+    if (!plannerChanged) return;
+    const mode = next.visualPlannerEnabled ? "visual" : "local_only";
+    for (const session of deps.listSessions()) {
+      if (session.state !== "STOPPED" && session.state !== "FAILED") {
+        deps.onPlannerModeChanged?.(session.sessionId, mode);
+      }
+    }
+  };
   // ---- AI-gated session channels (CU-PERM-01) ----
   registerAiValidatedHandler(
     COMPUTER_USE_SESSION_START,
@@ -127,13 +208,19 @@ export function registerComputerUseIpcHandlers(deps: {
     async (input) => deps.startSession(input).catch(unwrapCode)
   );
 
-  registerAiValidatedHandler(
+  // ---- Safety controls (audit D02, CU-SESSION-04/08) ----
+  // Stop, Pause and Take over are authenticated local controls, not AI
+  // features: they must reach the supervisor while the AI gate is closed and
+  // even when the entitlement reconciliation the AI wrapper awaits stalls.
+  // Revoking automation on authority loss is the composition's authority
+  // watch; starting or resuming capture/inference/input stays gated below.
+  registerValidatedHandler(
     COMPUTER_USE_SESSION_STOP,
     computerUseSessionControlInputSchema,
     async (input) => deps.stopSession(input.sessionId).catch(unwrapCode)
   );
 
-  registerAiValidatedHandler(
+  registerValidatedHandler(
     COMPUTER_USE_SESSION_PAUSE,
     computerUseSessionPauseInputSchema,
     async (input) =>
@@ -168,32 +255,25 @@ export function registerComputerUseIpcHandlers(deps: {
     COMPUTER_USE_SETTINGS_SET,
     computerUseSettingsInputSchema,
     async (input) => {
-      const next = { ...currentSettings(), ...input };
-      // Audit F16: model selection is locked while ANY session exists
-      // (active, paused, or handoff) — CU-VISION-14, desktop_busy semantics.
-      if (
-        input.groundingModelRuntimeId !== undefined &&
-        modelChangeBlocked()
-      ) {
-        throw new ComputerUseError(
-          "desktop_busy",
-          "A Computer Use session is active; stop it before changing the grounding model"
-        );
+      // Audit B14: every change goes through the consent/rules module —
+      // model selection must be qualified and unlocked, enabling the visual
+      // planner requires current explicit consent with an image-capable
+      // provider, disabling is always allowed.
+      const previousSettings = currentSettings();
+      const change = applySettingsChange(input, previousSettings, {
+        provider: deps.plannerProvider?.() ?? null,
+        sessionsActive: modelChangeBlocked(),
+        isModelReady: (runtimeId) => deps.isModelReady?.(runtimeId) ?? false,
+        now: Date.now,
+      });
+      if (!change.ok) {
+        throw new ComputerUseError(change.code, change.reason);
       }
-      // Visual planner consent is a SEPARATE explicit grant: enabling it
-      // requires the flag to arrive as its own deliberate setting, and any
-      // provider/model change resets it (fresh consent needed).
-      if (input.visualPlannerEnabled === true && !currentSettings().visualPlannerEnabled) {
-        // First enable: allow, the consent dialog owns the UX.
-      }
-      if (input.stopHotkey !== undefined) {
-        if (!isValidStopHotkeyAccelerator(next.stopHotkey)) {
-          throw new ComputerUseError(
-            "stop_hotkey_unavailable",
-            "Stop hotkey must be an accelerator with at least two modifiers"
-          );
-        }
-      }
+      const next = change.next;
+      assertStopHotkeyChange(input, next);
+      // Audit R04: apply planner mode changes to active sessions BEFORE saving
+      // the new flag so settings never diverge ahead of live session state.
+      applyPlannerModeChange(input, previousSettings, next);
       settingsStore?.write(next);
       return next;
     }
@@ -212,6 +292,37 @@ export function registerComputerUseIpcHandlers(deps: {
     () => noInputSchema,
     async () => deps.groundingReadiness()
   );
+
+  // T02: the backend installation is a managed component (status + revoke).
+  if (deps.backendInstallStatus) {
+    registerValidatedHandler(COMPUTER_USE_BACKEND_STATUS, () => noInputSchema, async () =>
+      deps.backendInstallStatus!()
+    );
+  }
+  if (deps.uninstallBackend) {
+    registerValidatedHandler(COMPUTER_USE_BACKEND_UNINSTALL, () => noInputSchema, async () =>
+      deps.uninstallBackend!()
+    );
+  }
+
+  // T08: redacted, opt-in trace management (local diagnostics, not AI-gated).
+  if (deps.listTraces) {
+    registerValidatedHandler(COMPUTER_USE_TRACES_LIST, () => noInputSchema, async () =>
+      deps.listTraces!()
+    );
+  }
+  if (deps.exportReviewedTrace) {
+    registerValidatedHandler(
+      COMPUTER_USE_TRACES_EXPORT,
+      () => traceExportInputSchema,
+      async (input) => deps.exportReviewedTrace!(input).catch(unwrapCode)
+    );
+  }
+  if (deps.pruneTraces) {
+    registerValidatedHandler(COMPUTER_USE_TRACES_PRUNE, () => noInputSchema, async () =>
+      deps.pruneTraces!()
+    );
+  }
 
   // Keep ipcMain referenced for future event pushes (control strip state).
   void ipcMain;

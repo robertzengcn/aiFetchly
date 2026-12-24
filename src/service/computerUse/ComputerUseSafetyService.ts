@@ -82,6 +82,15 @@ export interface ComputerUseSafetyProviders {
   ownProcessIds?: ReadonlySet<number>;
   /** Per-session capture→executor transform provider. */
   captureToExecutorFor?(sessionId: string): CaptureToExecutorTransform | null;
+  /**
+   * Audit R04: optional final native hit-ownership probe (backend `window_at_point`)
+   * in physical executor screen coordinates. Checked for source and drag destination.
+   */
+  hitOwnerAtPoint?(point: { readonly x: number; readonly y: number }): Promise<{
+    readonly windowHandle?: string;
+    readonly processId: number;
+    readonly isOwnProcess?: boolean;
+  } | null>;
 }
 
 export class ComputerUseSafetyService implements ComputerUseSafetyController {
@@ -128,12 +137,13 @@ export class ComputerUseSafetyService implements ComputerUseSafetyController {
     return { allowed: true };
   }
 
-  /** Full pre-dispatch verdict (design §10.5.3 + audit F02 scope rules). */
+  /** Full pre-dispatch verdict (design §10.5.3 + audit F02/R04 scope rules). */
   async preDispatchCheck(input: {
     sessionId: string;
     generation: number;
     request: ComputerUseActionRequest;
     target: ComputerUseResolvedTarget;
+    destinationTarget?: ComputerUseResolvedTarget;
     targetWindowId: string;
   }): Promise<ComputerUseSafetyVerdict> {
     const { request, target } = input;
@@ -161,38 +171,14 @@ export class ComputerUseSafetyService implements ComputerUseSafetyController {
       };
     }
 
+    // Audit R04: validate focused window for ALL input (keyboard AND pointer)
+    // so input never fires while AiFetchly or a foreign application has focus.
+    if (KEYBOARD_ACTIONS.has(request.actionKind) || POINTER_ACTIONS.has(request.actionKind)) {
+      const focusVerdict = this.checkFocusedWindow(input.targetWindowId);
+      if (focusVerdict) return focusVerdict;
+    }
+
     if (KEYBOARD_ACTIONS.has(request.actionKind)) {
-      // Keyboard input is refused while AiFetchly has focus (§10.5.3)…
-      if (this.providers.ownWindowFocused()) {
-        return {
-          allowed: false,
-          errorCode: "own_window",
-          reason: "an AiFetchly window has keyboard focus",
-        };
-      }
-      // …or while the foreground is anything other than the session's
-      // target window (audit F02): a KNOWN different application refuses,
-      // and an UNKNOWN foreground fails closed — typing into an
-      // unidentifiable window is a scope violation.
-      if (this.providers.foregroundWindowId) {
-        const foreground = this.providers.foregroundWindowId();
-        if (foreground !== input.targetWindowId) {
-          return {
-            allowed: false,
-            errorCode: "unsupported_target",
-            reason:
-              foreground === null
-                ? "keyboard focus could not be verified; refusing to type"
-                : "another application has keyboard focus",
-          };
-        }
-      } else {
-        return {
-          allowed: false,
-          errorCode: "unsupported_target",
-          reason: "no foreground provider is configured; refusing to type",
-        };
-      }
       return { allowed: true };
     }
 
@@ -207,16 +193,28 @@ export class ComputerUseSafetyService implements ComputerUseSafetyController {
           reason: "no capture→executor transform available for the session",
         };
       }
-      const point = request.point ?? target.capturePoint;
-      const executorPoint = mapCaptureToExecutor(transform, point);
-      for (const rect of this.providers.ownWindowScreenRects()) {
-        if (pointInRect(executorPoint.x, executorPoint.y, rect)) {
+      const sourcePoint = request.point ?? target.capturePoint;
+      const sourceVerdict = await this.checkPointerEndpoint(
+        mapCaptureToExecutor(transform, sourcePoint),
+        targetPid,
+        "source"
+      );
+      if (sourceVerdict) return sourceVerdict;
+
+      if (request.actionKind === "drag") {
+        if (!input.destinationTarget) {
           return {
             allowed: false,
-            errorCode: "own_window",
-            reason: "resolved point lands on an AiFetchly window",
+            errorCode: "coordinates_invalid",
+            reason: "drag requires a resolved destination target for safety validation",
           };
         }
+        const destVerdict = await this.checkPointerEndpoint(
+          mapCaptureToExecutor(transform, input.destinationTarget.capturePoint),
+          targetPid,
+          "destination"
+        );
+        if (destVerdict) return destVerdict;
       }
       return { allowed: true };
     }
@@ -227,6 +225,85 @@ export class ComputerUseSafetyService implements ComputerUseSafetyController {
       errorCode: "unsupported_target",
       reason: `unknown action kind ${request.actionKind}`,
     };
+  }
+
+  private checkFocusedWindow(targetWindowId: string): ComputerUseSafetyVerdict | null {
+    if (this.providers.ownWindowFocused()) {
+      return {
+        allowed: false,
+        errorCode: "own_window",
+        reason: "an AiFetchly window has keyboard focus",
+      };
+    }
+    if (!this.providers.foregroundWindowId) {
+      return {
+        allowed: false,
+        errorCode: "unsupported_target",
+        reason: "no foreground provider is configured; refusing input",
+      };
+    }
+    const foreground = this.providers.foregroundWindowId();
+    if (foreground !== targetWindowId) {
+      return {
+        allowed: false,
+        errorCode: "unsupported_target",
+        reason:
+          foreground === null
+            ? "focused window could not be verified; refusing input"
+            : "another application has focus",
+      };
+    }
+    return null;
+  }
+
+  private async checkPointerEndpoint(
+    executorPoint: { readonly x: number; readonly y: number },
+    targetPid: number,
+    label: "source" | "destination"
+  ): Promise<ComputerUseSafetyVerdict | null> {
+    for (const rect of this.providers.ownWindowScreenRects()) {
+      if (pointInRect(executorPoint.x, executorPoint.y, rect)) {
+        return {
+          allowed: false,
+          errorCode: "own_window",
+          reason: `resolved ${label} point lands on an AiFetchly window`,
+        };
+      }
+    }
+    if (this.providers.hitOwnerAtPoint) {
+      let hit: { readonly windowHandle?: string; readonly processId: number; readonly isOwnProcess?: boolean } | null;
+      try {
+        hit = await this.providers.hitOwnerAtPoint(executorPoint);
+      } catch {
+        return {
+          allowed: false,
+          errorCode: "unsupported_target",
+          reason: `native hit ownership could not be verified for ${label} point`,
+        };
+      }
+      if (!hit) {
+        return {
+          allowed: false,
+          errorCode: "unsupported_target",
+          reason: `no target window owns ${label} point`,
+        };
+      }
+      if (hit.isOwnProcess === true || this.isOwnProcess(hit.processId)) {
+        return {
+          allowed: false,
+          errorCode: "own_window",
+          reason: `native hit ownership for ${label} point belongs to AiFetchly`,
+        };
+      }
+      if (hit.processId !== targetPid) {
+        return {
+          allowed: false,
+          errorCode: "unsupported_target",
+          reason: `native hit ownership for ${label} point belongs to another process`,
+        };
+      }
+    }
+    return null;
   }
 
   /**

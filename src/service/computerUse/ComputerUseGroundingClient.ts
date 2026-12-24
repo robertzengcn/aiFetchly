@@ -21,12 +21,22 @@
 import {
   ComputerUseError,
   type ComputerUseSessionGeneration,
+  type GroundingModelIdentity,
   type GroundingResult,
+  type GroundingWorkerError,
   type GroundingWorkerErrorCode,
   type GroundingWorkerLoadRequest,
   type GroundingWorkerLoadResult,
   type GroundingWorkerOutboundMessage,
 } from "@/entityTypes/computerUseTypes";
+import {
+  validateLoadedReply,
+  validateResultReply,
+  type LoadedBinding,
+} from "@/childprocess/computer-use/grounding/GroundingReplyValidation";
+import {
+  GroundingAdapterError,
+} from "@/childprocess/computer-use/grounding/GroundingModelAdapter";
 
 /** Structural seam over Electron's utilityProcess child. */
 export interface GroundingWorkerProcess {
@@ -46,6 +56,8 @@ export interface GroundingClientOptions {
    * before the watchdog kills it (PRD stop budget: ≤1 s).
    */
   readonly cancelWatchdogMs?: number;
+  /** T03/R03: invoked when the active worker exits unexpectedly (not via unload/killNow). */
+  readonly onWorkerFailed?: (reason: string) => void;
 }
 
 interface PendingGround {
@@ -94,6 +106,7 @@ export class ComputerUseGroundingClient {
   } | null = null;
   private readonly replyTimeoutMs: number;
   private readonly cancelWatchdogMs: number;
+  private readonly onWorkerFailed: ((reason: string) => void) | undefined;
   /** Results for generations below this are discarded silently (§5.6). */
   private minimumGeneration = 0;
   /**
@@ -102,6 +115,8 @@ export class ComputerUseGroundingClient {
    * caller loads a fresh one, so no second request can overlap the old run.
    */
   private cancelling = false;
+  /** B09: the identity + provider the loaded worker promised; results must repeat it. */
+  private loaded: LoadedBinding | null = null;
 
   constructor(
     private readonly forkWorker: GroundingWorkerFactory,
@@ -109,6 +124,12 @@ export class ComputerUseGroundingClient {
   ) {
     this.replyTimeoutMs = options.replyTimeoutMs ?? 120_000;
     this.cancelWatchdogMs = options.cancelWatchdogMs ?? 1_000;
+    this.onWorkerFailed = options.onWorkerFailed;
+  }
+
+  /** Identity of the loaded model, or null before load / after teardown (B09). */
+  get loadedIdentity(): GroundingModelIdentity | null {
+    return this.loaded?.identity ?? null;
   }
 
   /** Raise the generation floor: late old-session results are discarded. */
@@ -135,7 +156,7 @@ export class ComputerUseGroundingClient {
     this.worker = worker;
     this.cancelling = false; // fresh worker (audit F09)
     worker.on("message", (raw) => this.handleMessage(raw, workerId));
-    worker.once("exit", () => this.handleExit(workerId));
+    worker.once("exit", (code) => this.handleExit(workerId, code));
 
     const reply = this.awaitLoadReply(workerId);
     this.loadReply = reply;
@@ -214,7 +235,13 @@ export class ComputerUseGroundingClient {
   cancel(requestKey: string): void {
     const reply = this.groundReplies.get(requestKey);
     if (!reply) return;
-    this.worker?.postMessage({ type: "cancel", requestKey });
+    // B09: a closed port must not skip the rejection, quarantine or watchdog
+    // below — the worker is killed by the watchdog either way.
+    try {
+      this.worker?.postMessage({ type: "cancel", requestKey });
+    } catch {
+      /* port already closed: the watchdog path below still terminates it */
+    }
     this.groundReplies.delete(requestKey);
     clearTimeout(reply.timer);
     if (reply.watchdog) clearTimeout(reply.watchdog);
@@ -270,100 +297,121 @@ export class ComputerUseGroundingClient {
     if (workerId !== this.workerId) return;
     const message = parseOutboundMessage(raw);
     if (!message) return; // malformed payload: ignore, never poison pending
-
     switch (message.type) {
-      case "loaded": {
-        const reply = this.loadReply;
-        this.loadReply = null;
-        if (reply && reply.workerId === workerId) {
-          clearTimeout(reply.timer);
-          reply.resolve(message.payload);
-        }
+      case "loaded":
+        this.handleLoaded(message.payload, workerId);
         return;
-      }
-      case "result": {
-        const reply = this.groundReplies.get(message.payload.requestKey);
-        if (!reply || reply.workerId !== workerId) {
-          return; // late reply for a finished/cancelled request: discard
-        }
-        // Audit F08: identity correlation — a result must match the
-        // pending request's generation AND observation, and be structurally
-        // valid, before it can resolve anything.
-        if (
-          message.payload.generation !== reply.generation ||
-          message.payload.observationId !== reply.observationId ||
-          !Array.isArray(message.payload.candidates) ||
-          message.payload.candidates.length === 0 ||
-          !isValidTransform(message.payload.transform)
-        ) {
-          this.groundReplies.delete(message.payload.requestKey);
-          clearTimeout(reply.timer);
-          if (reply.watchdog) clearTimeout(reply.watchdog);
-          reply.reject(
-            new ComputerUseError(
-              "unknown_error",
-              "grounding result failed identity or shape validation"
-            )
-          );
-          return;
-        }
-        this.groundReplies.delete(message.payload.requestKey);
-        clearTimeout(reply.timer);
-        if (reply.watchdog) clearTimeout(reply.watchdog);
-        // Stale-generation discard: a late old-session result never reaches
-        // the planner or creates a target handle.
-        if (message.payload.generation <= this.minimumGeneration) {
-          reply.reject(
-            new ComputerUseError("target_stale", "result generation is stale")
-          );
-          return;
-        }
-        reply.resolve(message.payload);
+      case "result":
+        this.handleResult(message.payload, workerId);
         return;
-      }
-      case "error": {
-        if (message.payload.requestKey === "load") {
-          const reply = this.loadReply;
-          this.loadReply = null;
-          if (reply && reply.workerId === workerId) {
-            clearTimeout(reply.timer);
-            reply.reject(
-              new ComputerUseError("model_not_ready", message.payload.message)
-            );
-          }
-          return;
-        }
-        const reply = this.groundReplies.get(message.payload.requestKey);
-        if (!reply || reply.workerId !== workerId) return;
-        this.groundReplies.delete(message.payload.requestKey);
-        clearTimeout(reply.timer);
-        if (reply.watchdog) clearTimeout(reply.watchdog);
-        reply.reject(
-          new ComputerUseError(
-            mapWorkerError(message.payload.code),
-            message.payload.message
-          )
-        );
+      case "error":
+        this.handleWorkerError(message.payload, workerId);
         return;
-      }
-      case "unloaded": {
-        const reply = this.unloadReply;
-        this.unloadReply = null;
-        if (reply) {
-          clearTimeout(reply.timer);
-          reply.resolve();
-        }
+      case "unloaded":
+        this.handleUnloaded();
         return;
-      }
     }
   }
 
-  private handleExit(workerId: number): void {
+  private handleLoaded(payload: GroundingWorkerLoadResult, workerId: number): void {
+    const reply = this.loadReply;
+    this.loadReply = null;
+    if (!reply || reply.workerId !== workerId) return;
+    clearTimeout(reply.timer);
+    // B09: the loaded reply must carry the full identity tuple bound to
+    // the active provider; a bare provider string is not a loaded model.
+    try {
+      const validated = validateLoadedReply(payload);
+      this.loaded = validated.binding;
+      reply.resolve(validated.result);
+    } catch (error) {
+      reply.reject(
+        new ComputerUseError("model_not_ready", `loaded reply invalid: ${error instanceof Error ? error.message : String(error)}`)
+      );
+    }
+  }
+
+  private handleResult(payload: GroundingResult, workerId: number): void {
+    const reply = this.groundReplies.get(payload.requestKey);
+    if (!reply || reply.workerId !== workerId) return; // late reply for a finished/cancelled request
+    this.groundReplies.delete(payload.requestKey);
+    clearTimeout(reply.timer);
+    if (reply.watchdog) clearTimeout(reply.watchdog);
+    // Audit F08: identity correlation — a result must match the pending
+    // request's generation AND observation before it can resolve anything.
+    if (payload.generation !== reply.generation || payload.observationId !== reply.observationId) {
+      reply.reject(
+        new ComputerUseError("unknown_error", "grounding result failed identity or shape validation: request generation/observation correlation")
+      );
+      return;
+    }
+    const validated = this.validateResultShape(payload);
+    if (validated instanceof ComputerUseError) {
+      reply.reject(validated);
+      return;
+    }
+    // Stale-generation discard: a late old-session result never reaches
+    // the planner or creates a target handle.
+    if (validated.generation <= this.minimumGeneration) {
+      reply.reject(new ComputerUseError("target_stale", "result generation is stale"));
+      return;
+    }
+    reply.resolve(validated);
+  }
+
+  /** B09: full shape + loaded-identity binding; a valid absence with no candidates passes. */
+  private validateResultShape(payload: GroundingResult): GroundingResult | ComputerUseError {
+    try {
+      return validateResultReply(payload, requireBinding(this.loaded));
+    } catch (error) {
+      if (error instanceof GroundingAdapterError && error.adapterError.code === "model_not_ready") {
+        return new ComputerUseError("model_not_ready", error.adapterError.message);
+      }
+      return new ComputerUseError(
+        "unknown_error",
+        `grounding result failed shape validation: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  private handleWorkerError(payload: GroundingWorkerError, workerId: number): void {
+    if (payload.requestKey === "load") {
+      const reply = this.loadReply;
+      this.loadReply = null;
+      if (reply && reply.workerId === workerId) {
+        clearTimeout(reply.timer);
+        reply.reject(new ComputerUseError("model_not_ready", payload.message));
+      }
+      return;
+    }
+    const reply = this.groundReplies.get(payload.requestKey);
+    if (!reply || reply.workerId !== workerId) return;
+    this.groundReplies.delete(payload.requestKey);
+    clearTimeout(reply.timer);
+    if (reply.watchdog) clearTimeout(reply.watchdog);
+    reply.reject(new ComputerUseError(mapWorkerError(payload.code), payload.message));
+  }
+
+  private handleUnloaded(): void {
+    const reply = this.unloadReply;
+    this.unloadReply = null;
+    if (reply) {
+      clearTimeout(reply.timer);
+      reply.resolve();
+    }
+  }
+
+  private handleExit(workerId: number, code: number): void {
     if (workerId !== this.workerId) return; // an OLD worker's exit
+    const unexpected = this.worker !== null && this.unloadReply === null;
+    this.worker = null;
+    this.loaded = null;
     this.rejectPending(
       new ComputerUseError("backend_unavailable", "grounding worker exited")
     );
-    this.worker = null;
+    if (unexpected) {
+      this.onWorkerFailed?.(`grounding worker exited unexpectedly (code ${code})`);
+    }
   }
 
   private rejectPending(error: Error): void {
@@ -388,6 +436,7 @@ export class ComputerUseGroundingClient {
   private destroyWorker(): void {
     const worker = this.worker;
     this.worker = null;
+    this.loaded = null;
     if (worker) {
       try {
         worker.kill();
@@ -457,16 +506,11 @@ export class ComputerUseGroundingClient {
   }
 }
 
-/** Runtime shape validation of a worker reply (audit A10). */
+/** Runtime shape validation of a worker reply (audit A10). Deep validation happens in the handler (B09). */
 function parseOutboundMessage(raw: unknown): GroundingWorkerOutboundMessage | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
-  if (
-    record.type === "loaded" &&
-    typeof record.payload === "object" &&
-    record.payload !== null &&
-    typeof (record.payload as { provider?: unknown }).provider === "string"
-  ) {
+  if (record.type === "loaded" && typeof record.payload === "object" && record.payload !== null) {
     return raw as GroundingWorkerOutboundMessage;
   }
   if (record.type === "unloaded") return raw as GroundingWorkerOutboundMessage;
@@ -501,16 +545,15 @@ function parseOutboundMessage(raw: unknown): GroundingWorkerOutboundMessage | nu
   return null;
 }
 
-/** Structural transform validation (audit F08). */
-function isValidTransform(transform: unknown): boolean {
-  if (typeof transform !== "object" || transform === null) return false;
-  const t = transform as Record<string, unknown>;
-  return (
-    Number.isFinite(t.modelWidth) && Number.isFinite(t.modelHeight) &&
-    (t.modelWidth as number) > 0 && (t.modelHeight as number) > 0 &&
-    Number.isFinite(t.scaleX) && Number.isFinite(t.scaleY) &&
-    (t.scaleX as number) > 0 && (t.scaleY as number) > 0
-  );
+/** A result can only arrive after a validated load; otherwise the worker is not ready (B09). */
+function requireBinding(loaded: LoadedBinding | null): LoadedBinding {
+  if (!loaded) {
+    throw new GroundingAdapterError({
+      code: "model_not_ready",
+      message: "grounding result arrived before a validated loaded reply",
+    });
+  }
+  return loaded;
 }
 
 function normalizeSpawnError(error: unknown): ComputerUseError {

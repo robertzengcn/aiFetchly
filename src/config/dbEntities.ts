@@ -147,6 +147,8 @@ import { AIChatArchiveStateEntity } from "@/entity/AIChatArchiveState.entity";
 import { AIChatArchiveTurnEntity } from "@/entity/AIChatArchiveTurn.entity";
 import { AIChatArchiveEntryEntity } from "@/entity/AIChatArchiveEntry.entity";
 import { AIChatCompactionRunEntity } from "@/entity/AIChatCompactionRun.entity";
+import { ComputerUseSessionEntity } from "@/entity/ComputerUseSessionEntity.entity";
+import { ComputerUseActionEntity } from "@/entity/ComputerUseActionEntity.entity";
 import { AIChatCompactionSectionEntity } from "@/entity/AIChatCompactionSection.entity";
 import { AIChatContextGenerationEntity } from "@/entity/AIChatContextGeneration.entity";
 import { AIChatArchiveSearchFragmentEntity } from "@/entity/AIChatArchiveSearchFragment.entity";
@@ -294,4 +296,6 @@ export const DB_ENTITIES = [
   AIChatCompactionSectionEntity,
   AIChatContextGenerationEntity,
   AIChatArchiveSearchFragmentEntity,
+  ComputerUseSessionEntity,
+  ComputerUseActionEntity,
 ];

@@ -459,6 +459,7 @@ function consumeServerCandidates(params: {
     fromAddress?: string | null;
     subject?: string | null;
     date: string | null;
+    // Adapter rows report unknown visibility as null; only `false` means unread.
     seen?: boolean | null;
   }>;
   folder: string;

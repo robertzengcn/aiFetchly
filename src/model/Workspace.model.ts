@@ -1,3 +1,6 @@
+import { AIChatConversationEntity } from "@/entity/AIChatConversation.entity";
+import { sqliteEntityTransaction } from "@/model/sqliteEntityTransaction";
+import { isProjectBeingDeleted, reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseDb } from "@/model/Basedb";
 import { WorkspaceEntity } from "@/entity/Workspace.entity";
 import { Repository } from "typeorm";
@@ -33,16 +36,76 @@ export class WorkspaceModel extends BaseDb {
     workspaceKey?: string | null;
     canonicalRootPath?: string | null;
   }): Promise<WorkspaceRecord> {
-    const entity = this.repository.create({
-      conversationId: input.conversationId,
-      rootPath: input.rootPath,
-      label: input.label,
-      approvalState: input.approvalState,
-      workspaceKey: input.workspaceKey ?? null,
-      canonicalRootPath: input.canonicalRootPath ?? null,
+    const release = reserveConversationWrite(input.conversationId);
+    if (!release || (input.workspaceKey && isProjectBeingDeleted(input.workspaceKey))) {
+      release?.();
+      throw new Error("project_folder_changed");
+    }
+    try {
+      const entity = this.repository.create({
+        conversationId: input.conversationId,
+        rootPath: input.rootPath,
+        label: input.label,
+        approvalState: input.approvalState,
+        workspaceKey: input.workspaceKey ?? null,
+        canonicalRootPath: input.canonicalRootPath ?? null,
+      });
+      const saved = await this.repository.save(entity);
+      return this.toRecord(saved);
+    } finally {
+      release();
+    }
+  }
+
+  async bindProjectConversation(input: {
+    conversationId: string;
+    rootPath: string;
+    label: string | null;
+    canonicalRootPath: string;
+    workspaceKey: string;
+    inheritProjectApproval: boolean;
+  }): Promise<WorkspaceRecord> {
+    if (isProjectBeingDeleted(input.workspaceKey)) throw new Error("project_folder_changed");
+    const source = this.sqliteDb.connection;
+    const now = new Date();
+    return sqliteEntityTransaction(source, (tx): WorkspaceRecord => {
+      const projectRows = source.createQueryBuilder(WorkspaceEntity, "w")
+        .select("w.approvalState", "approvalState")
+        .where("w.workspaceKey = :key", { key: input.workspaceKey })
+        .andWhere("w.conversationId <> :id", { id: input.conversationId });
+      const newerBinding = source.createQueryBuilder(WorkspaceEntity, "newer")
+        .select("1").where("newer.conversationId = w.conversationId")
+        .andWhere("(newer.createdAt > w.createdAt OR (newer.createdAt = w.createdAt AND newer.id > w.id))");
+      const approved = input.inheritProjectApproval && tx.all(projectRows
+        .andWhere("w.approvalState = 'approved'")
+        .andWhere(`NOT EXISTS (${newerBinding.getQuery()})`)
+        .limit(1)).length > 0;
+      const entity = source.getRepository(WorkspaceEntity).create({
+        conversationId: input.conversationId,
+        rootPath: input.rootPath,
+        label: input.label,
+        workspaceKey: input.workspaceKey,
+        canonicalRootPath: input.canonicalRootPath,
+        approvalState: approved ? "approved" : "pending",
+        approvedAt: approved ? now : null,
+        revokedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      // The projection's unique conversation ID also prevents a strict SET
+      // from overwriting an existing chat or silently appending another binding.
+      const saved = tx.run(source.createQueryBuilder().insert().into(WorkspaceEntity).values(entity));
+      tx.run(source.createQueryBuilder().insert().into(AIChatConversationEntity).values({
+        conversationId: input.conversationId,
+        workspaceKey: input.workspaceKey,
+        titleSource: "placeholder",
+        titleGenerationStatus: "pending",
+        createdAt: now,
+        updatedAt: now,
+      }));
+      entity.id = Number(saved.lastInsertRowid);
+      return this.toRecord(entity);
     });
-    const saved = await this.repository.save(entity);
-    return this.toRecord(saved);
   }
 
   /**
@@ -80,6 +143,46 @@ export class WorkspaceModel extends BaseDb {
   }
 
   /**
+   * Sidebar project actions (PRD FR-04): the authoritative on-disk folder for
+   * a workspace key, resolved from the DB — never from a renderer-supplied
+   * path. Newest row wins (`createdAt` has second precision, so `id` breaks
+   * ties).
+   *
+   * Design §4.1 precedence (TODO-07):
+   *   1. the newest NON-REVOKED row that carries a canonical root;
+   *   2. else the newest row of any approval state that carries one;
+   *   3. else the NEWEST row's raw pick path — the design names the newest
+   *      row, never an approval-filtered raw fallback.
+   */
+  async findCanonicalPathByWorkspaceKey(
+    workspaceKey: string
+  ): Promise<string | null> {
+    const entities = await this.repository.find({
+      where: { workspaceKey },
+      order: { createdAt: "DESC", id: "DESC" },
+    });
+    if (entities.length === 0) return null;
+    const eligible = entities.filter((e) => e.approvalState !== "revoked");
+    const preferredCanonical =
+      eligible.find((e) => e.canonicalRootPath) ??
+      entities.find((e) => e.canonicalRootPath);
+    if (preferredCanonical?.canonicalRootPath) {
+      return preferredCanonical.canonicalRootPath;
+    }
+    return entities[0]?.rootPath ?? null;
+  }
+
+  async listProjectPaths(workspaceKey: string): Promise<string[]> {
+    const rows = await this.repository.find({
+      where: { workspaceKey },
+      select: { rootPath: true, canonicalRootPath: true },
+    });
+    return [...new Set(rows.flatMap((row) =>
+      [row.rootPath, row.canonicalRootPath].filter((value): value is string => !!value)
+    ))];
+  }
+
+  /**
    * Find a workspace by its database ID.
    */
   async findById(id: number): Promise<WorkspaceRecord | null> {
@@ -96,11 +199,18 @@ export class WorkspaceModel extends BaseDb {
   ): Promise<WorkspaceRecord | null> {
     const entity = await this.repository.findOne({ where: { id } });
     if (!entity) return null;
-    entity.approvalState = state;
-    if (state === "approved") entity.approvedAt = new Date();
-    if (state === "revoked") entity.revokedAt = new Date();
-    const saved = await this.repository.save(entity);
-    return this.toRecord(saved);
+    const release = reserveConversationWrite(entity.conversationId);
+    if (!release) throw new Error("project_folder_changed");
+    try {
+      const updated = await this.repository.update({ id }, {
+        approvalState: state,
+        ...(state === "approved" ? { approvedAt: new Date() } : {}),
+        ...(state === "revoked" ? { revokedAt: new Date() } : {}),
+      });
+      return updated.affected ? await this.findById(id) : null;
+    } finally {
+      release();
+    }
   }
 
   /**

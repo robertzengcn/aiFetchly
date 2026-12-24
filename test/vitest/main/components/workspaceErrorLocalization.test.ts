@@ -3,6 +3,7 @@ import { localizeWorkspaceError } from "@/views/utils/workspaceErrorLocalization
 
 const EN: Record<string, string> = {
   "workspaceChat.errors.queueLimit": "QUEUE FULL (en)",
+  "workspaceChat.errors.conversationDeleting": "BEING DELETED (en)",
 };
 
 /**
@@ -18,6 +19,22 @@ describe("localizeWorkspaceError (B15)", () => {
     );
     expect(out.code).toBe("QUEUE_LIMIT_REACHED");
     expect(out.text).toBe("QUEUE FULL (en)");
+  });
+
+  it("localizes the project-deletion fence refusal (TODO-05)", () => {
+    const out = localizeWorkspaceError(
+      "[CONVERSATION_DELETE_IN_PROGRESS] This conversation is being deleted. Choose another conversation.",
+      (key) => EN[key]
+    );
+    expect(out.code).toBe("CONVERSATION_DELETE_IN_PROGRESS");
+    expect(out.text).toBe("BEING DELETED (en)");
+
+    const fallback = localizeWorkspaceError(
+      "[CONVERSATION_DELETE_IN_PROGRESS] This conversation is being deleted. Choose another conversation.",
+      () => undefined
+    );
+    expect(fallback.text).toContain("being deleted");
+    expect(fallback.text.startsWith("[")).toBe(false);
   });
 
   it("falls back to prefix-stripped English guidance when the key is missing", () => {

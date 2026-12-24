@@ -12,6 +12,27 @@ export default {
     title: "コンピューター操作",
     status: { desktop_busy: "デスクトップは別のセッションに制御されています", stop_hotkey_unavailable: "停止ホットキーを登録できませんでした。別の組み合わせを選択してください", host_elevated: "AiFetchly が管理者として実行中です。通常モードで再起動してください", model_not_ready: "ローカルビジョンコンポーネントの準備ができていません", backend_unavailable: "デスクトップバックエンドが未インストールです" },
     settings: { localVision: "ローカルビジョン", visualPlanner: "ビジュアルプランナーモード", stopHotkey: "停止ホットキー", debugCapture: "デバッグキャプチャ", save: "保存" },
+    select_window: "対象ウィンドウを選択",
+    refresh_windows: "ウィンドウを更新",
+    start_session: "セッション開始",
+    stop: "停止",
+    pause: "一時停止",
+    take_over: "引き継ぐ",
+    resume: "再開",
+    planner_local_only: "ローカルのみ",
+    planner_visual: "ビジュアルプランナー",
+    permission_locate_only: "位置特定のみ",
+    permission_input_enabled: "入力有効",
+    stop_hotkey: "停止ショートカット",
+    validate_hotkey: "検証",
+    interrupted_notice: "前回のセッション {count} 件は中断されました（自動再実行されません）。",
+    no_windows: "選択可能なウィンドウがありません。",
+    traces_title: "デスクトップ操作トレース",
+    traces_empty: "保持されているトレースはありません。",
+    traces_redacted: "マスク済み",
+    traces_export: "確認済みトレースをエクスポート",
+    traces_review_confirm: "このトレースを確認し、マスク済みバンドルのエクスポートに同意します。",
+    traces_prune: "期限切れトレースを削除",
   },
   common: {
     back: "戻る",
@@ -3670,6 +3691,11 @@ export default {
       body: "この会話のワークスペース用フォルダを選択してください。",
       pick: "フォルダを選択",
       cancel: "キャンセル",
+      pendingBody:
+        "この会話はすでに「{folder}」にバインドされています。ここでそのフォルダを使用するには承認してください。",
+      pendingApprove: "フォルダを承認",
+      pendingPickAnother: "別のフォルダを選択",
+      approveFailed: "ワークスペースを承認できませんでした。",
     },
     chooseAction: "ワークスペースを選択",
     loading: "ワークスペースを読み込み中…",
@@ -3687,6 +3713,16 @@ export default {
     title: "ローカル AI コンポーネント",
     embedding_title: "ローカル埋め込み（オンデバイス）",
     voice_title: "ローカル音声（オンデバイス）",
+    computer_use_section_title: "Computer Use ローカルビジョン",
+    grounding_onnxruntime_title: "ONNX Runtime（ローカルビジョン）",
+    grounding_model_int4_title: "GUI-Actor 2B (INT4)",
+    grounding_model_fp16_title: "GUI-Actor 2B (FP16)",
+    install_set: "セットをインストール",
+    install_set_confirm: "これらのローカルビジョンコンポーネントをインストールしますか？必要に応じてダウンロードされます。",
+    total_download: "合計ダウンロードサイズ",
+    total_storage: "合計ストレージ容量",
+    update: "更新",
+    deferred_activation: "準備完了。アクティブなセッションの終了後に有効化されます。",
     not_installed: "未インストール",
     ready: "準備完了",
     incompatible: "このバージョンと互換性がありません",
@@ -3957,6 +3993,8 @@ export default {
       clearFailed: "このチャットを消去できませんでした。再試行してください。",
     },
     errors: {
+      conversationDeleting:
+        "この会話は削除中です。別の会話を選択してください。",
       queueLimit:
         "メッセージキューがいっぱいです。現在の返信を待つか停止してから送信してください。",
       contentTooLong: "メッセージが長すぎます。短くしてから再試行してください。",
@@ -4008,6 +4046,32 @@ export default {
       expand: "プロジェクトを展開",
       workspace: "ワークスペース",
       needsAttentionCount: "{count} 件の会話に注意が必要です",
+      // サイドバーのプロジェクト操作 (project-folder-actions PRD FR-08)
+      pinned: "ピン留め",
+      collapsePinned: "ピン留めプロジェクトを折りたたむ",
+      expandPinned: "ピン留めプロジェクトを展開",
+      newChatInProject: "{project} で新しいチャット",
+      newChatInProjectUnavailable:
+        "このプロジェクトにはディスク上のフォルダがないため、新しいチャットを開始できません。",
+      newChatInProjectFolderChanged:
+        "このプロジェクトは現在別のフォルダを指しているため、新しいチャットを開始できません。サイドバーを更新してから再試行してください。",
+      projectActions: "{project} のプロジェクト操作",
+      showInFileExplorer: "ファイルマネージャーで表示",
+      pinProject: "プロジェクトをピン留め",
+      unpinProject: "ピン留めを解除",
+      deleteProject: "プロジェクトを削除",
+      openFolderNotDirectory: "このプロジェクトパスはフォルダではありません。",
+      openFolderInaccessible:
+        "このプロジェクトフォルダにアクセスできませんでした。アクセス権限を確認してください。",
+      openFolderNotFound:
+        "プロジェクトフォルダがディスク上で見つかりませんでした。",
+      openFolderUnconfirmed: "ファイルマネージャーでプロジェクトフォルダーが開いたことを確認できませんでした。",
+      openFolderFailed:
+        "ファイルマネージャーでプロジェクトフォルダを開けませんでした。",
+      newChatInProjectFailed:
+        "このプロジェクトで新しいチャットを開始できませんでした。",
+      deleteProjectCleanupWarnings:
+        "削除されたチャットのキャッシュ {count} 件をクリーンアップできませんでした。ファイルには影響しません。",
     },
     status: {
       running: "実行中",
@@ -4044,6 +4108,26 @@ export default {
       duplicate: "会話を複製",
       deleteConfirm:
         "この会話を削除しますか？すべてのメッセージと生成済みアーティファクトが削除され、元に戻せません。",
+    },
+    deleteProjectDialog: {
+      title: "プロジェクトを削除",
+      description:
+        "AiFetchly から「{project}」とその {count} 件のチャットを削除しますか？この操作は元に戻せません。",
+      diskSafetyNotice:
+        "ディスク上のローカルファイルとフォルダは削除されません。",
+      cancel: "キャンセル",
+      confirm: "プロジェクトを削除",
+      errorBusy:
+        "このプロジェクトのチャットが実行中です。プロジェクトを削除する前に停止してください。",
+      errorFailed:
+        "このプロジェクトを削除できませんでした。もう一度お試しください。",
+      errorQueued:
+        "このプロジェクトの会話に待機中のターンがあります。完了するまで待つかキャンセルしてから、プロジェクトを削除してください。",
+      errorUnverifiable:
+        "このプロジェクトで実行中の会話がないことを確認できませんでした。しばらくしてからもう一度お試しください。",
+      errorChanged:
+        "このダイアログを開いてからこのプロジェクトのチャットが変更されました。現在 {count} 件のチャットがあります。確認してもう一度承認してください。",
+      partialDeleted: "{count} 件のチャットはすでに削除されました。",
     },
     renameDialog: {
       title: "チャットの名前を変更",

@@ -12,6 +12,27 @@ export default {
     title: "Contrôle de l'ordinateur",
     status: { desktop_busy: "Le bureau est contrôlé par une autre session", stop_hotkey_unavailable: "Impossible d'enregistrer le raccourci d'arrêt ; choisissez-en un autre", host_elevated: "AiFetchly s'exécute en administrateur ; redémarrez-le normalement", model_not_ready: "Les composants de vision locale ne sont pas prêts", backend_unavailable: "Le backend du bureau n'est pas installé" },
     settings: { localVision: "Vision locale", visualPlanner: "Mode planificateur visuel", stopHotkey: "Raccourci d'arrêt", debugCapture: "Capture de débogage", save: "Enregistrer" },
+    select_window: "Sélectionner la fenêtre cible",
+    refresh_windows: "Actualiser les fenêtres",
+    start_session: "Démarrer la session",
+    stop: "Arrêter",
+    pause: "Mettre en pause",
+    take_over: "Prendre la main",
+    resume: "Reprendre",
+    planner_local_only: "Local uniquement",
+    planner_visual: "Planificateur visuel",
+    permission_locate_only: "Localisation uniquement",
+    permission_input_enabled: "Entrée activée",
+    stop_hotkey: "Raccourci d'arrêt",
+    validate_hotkey: "Valider",
+    interrupted_notice: "{count} session(s) précédente(s) ont été interrompues et ne seront pas rejouées.",
+    no_windows: "Aucune fenêtre sélectionnable disponible.",
+    traces_title: "Traces de contrôle du bureau",
+    traces_empty: "Aucune trace conservée.",
+    traces_redacted: "Anonymisé",
+    traces_export: "Exporter la trace vérifiée",
+    traces_review_confirm: "J'ai vérifié cette trace et j'accepte d'exporter le lot anonymisé.",
+    traces_prune: "Purger les traces expirées",
   },
   common: {
     back: "Retour",
@@ -3732,6 +3753,11 @@ export default {
       body: "Choisissez un dossier pour l'espace de travail de cette conversation.",
       pick: "Choisir un dossier",
       cancel: "Annuler",
+      pendingBody:
+        'Cette discussion est déjà liée à « {folder} ». Approuvez-le pour utiliser ce dossier ici.',
+      pendingApprove: "Approuver le dossier",
+      pendingPickAnother: "Choisir un autre dossier",
+      approveFailed: "Impossible d'approuver l'espace de travail.",
     },
     chooseAction: "Choisir un espace de travail",
     loading: "Chargement de l'espace de travail…",
@@ -3748,6 +3774,16 @@ export default {
     title: "Composants IA locaux",
     embedding_title: "Embeddings locaux (sur l'appareil)",
     voice_title: "Voix locale (sur l'appareil)",
+    computer_use_section_title: "Vision locale Computer Use",
+    grounding_onnxruntime_title: "ONNX Runtime (Vision locale)",
+    grounding_model_int4_title: "GUI-Actor 2B (INT4)",
+    grounding_model_fp16_title: "GUI-Actor 2B (FP16)",
+    install_set: "Installer le lot",
+    install_set_confirm: "Installer ces composants de vision locale ? Ils seront téléchargés à la demande.",
+    total_download: "Téléchargement total",
+    total_storage: "Espace total",
+    update: "Mettre à jour",
+    deferred_activation: "Préparé ; l'activation aura lieu après l'arrêt des sessions actives.",
     not_installed: "Non installé",
     ready: "Prêt",
     incompatible: "Incompatible avec cette version",
@@ -4027,6 +4063,8 @@ export default {
       clearFailed: "Impossible de vider cette conversation. Réessayez.",
     },
     errors: {
+      conversationDeleting:
+        "Cette discussion est en cours de suppression. Choisissez une autre discussion.",
       queueLimit:
         "La file de messages est pleine. Attendez la réponse en cours ou arrêtez-la avant d'envoyer.",
       contentTooLong: "Le message est trop long. Raccourcissez-le et réessayez.",
@@ -4079,6 +4117,32 @@ export default {
       expand: "Développer les projets",
       workspace: "Espace de travail",
       needsAttentionCount: "{count} conversations nécessitent votre attention",
+      // Actions de projet dans la barre latérale (project-folder-actions PRD FR-08)
+      pinned: "Épinglés",
+      collapsePinned: "Replier les projets épinglés",
+      expandPinned: "Déplier les projets épinglés",
+      newChatInProject: "Nouvelle discussion dans {project}",
+      newChatInProjectUnavailable:
+        "Ce projet n'a pas de dossier sur le disque ; impossible d'y démarrer une nouvelle discussion.",
+      newChatInProjectFolderChanged:
+        "Ce projet pointe maintenant vers un autre dossier ; impossible d'y démarrer une nouvelle discussion. Actualisez la barre latérale et réessayez.",
+      projectActions: "Actions du projet {project}",
+      showInFileExplorer: "Afficher dans l'explorateur de fichiers",
+      pinProject: "Épingler le projet",
+      unpinProject: "Désépingler le projet",
+      deleteProject: "Supprimer le projet",
+      openFolderNotDirectory: "Ce chemin de projet n'est pas un dossier.",
+      openFolderInaccessible:
+        "Ce dossier de projet n'a pas pu être accédé. Vérifiez ses autorisations.",
+      openFolderNotFound:
+        "Le dossier du projet est introuvable sur le disque.",
+      openFolderUnconfirmed: "AiFetchly n’a pas pu confirmer que le gestionnaire de fichiers a ouvert le dossier du projet.",
+      openFolderFailed:
+        "Impossible d'ouvrir le dossier du projet dans l'explorateur de fichiers.",
+      newChatInProjectFailed:
+        "Impossible de démarrer une nouvelle discussion dans ce projet.",
+      deleteProjectCleanupWarnings:
+        "{count} élément(s) en cache des discussions supprimées n'ont pas pu être nettoyés. Vos fichiers ne sont pas affectés.",
     },
     status: {
       running: "En cours",
@@ -4115,6 +4179,26 @@ export default {
       duplicate: "Dupliquer la conversation",
       deleteConfirm:
         "Supprimer cette conversation ? Tous les messages et artefacts générés seront supprimés. Action irréversible.",
+    },
+    deleteProjectDialog: {
+      title: "Supprimer le projet",
+      description:
+        "Supprimer « {project} » et ses {count} discussion(s) dans AiFetchly ? Cette action est irréversible.",
+      diskSafetyNotice:
+        "Vos fichiers et dossiers locaux sur le disque ne seront pas supprimés.",
+      cancel: "Annuler",
+      confirm: "Supprimer le projet",
+      errorBusy:
+        "Une discussion de ce projet est en cours. Arrêtez-la avant de supprimer le projet.",
+      errorFailed:
+        "Impossible de supprimer ce projet. Veuillez réessayer.",
+      errorQueued:
+        "Une discussion de ce projet a un tour en file d'attente. Attendez qu'il se termine ou annulez-le avant de supprimer le projet.",
+      errorUnverifiable:
+        "Impossible de vérifier qu'aucune discussion de ce projet n'est en cours. Réessayez dans un instant.",
+      errorChanged:
+        "Les discussions de ce projet ont changé depuis l'ouverture de cette boîte de dialogue. Il en compte maintenant {count}. Vérifiez puis confirmez à nouveau.",
+      partialDeleted: "{count} discussion(s) ont déjà été supprimées.",
     },
     renameDialog: {
       title: "Renommer la conversation",

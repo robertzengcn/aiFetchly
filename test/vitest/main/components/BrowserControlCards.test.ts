@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,56 +27,68 @@ vi.mock("@/views/api/managedBrowser", async (importOriginal) => {
       listPendingCredentials(conversationId),
     onManagedBrowserBatchEvent: (cb: (event: unknown) => void) => {
       batchListeners.add(cb);
-      return () => batchListeners.delete(cb);
+      return (): void => {
+        batchListeners.delete(cb);
+      };
     },
     onManagedBrowserCredentialRequest: (cb: (request: unknown) => void) => {
       credentialListeners.add(cb);
-      return () => credentialListeners.delete(cb);
+      return (): void => {
+        credentialListeners.delete(cb);
+      };
     },
     onManagedBrowserAccountPickerRequest: (cb: (request: unknown) => void) => {
       pickerListeners.add(cb);
-      return () => pickerListeners.delete(cb);
+      return (): void => {
+        pickerListeners.delete(cb);
+      };
     },
     onManagedBrowserSiteConfirmRequest: (cb: (request: unknown) => void) => {
       siteConfirmListeners.add(cb);
-      return () => siteConfirmListeners.delete(cb);
+      return (): void => {
+        siteConfirmListeners.delete(cb);
+      };
     },
     onManagedBrowserBatchConfirmRequest: (cb: (request: unknown) => void) => {
       batchConfirmListeners.add(cb);
-      return () => batchConfirmListeners.delete(cb);
+      return (): void => {
+        batchConfirmListeners.delete(cb);
+      };
     },
     onManagedBrowserBatchConfirmCancelled: (cb: (event: unknown) => void) => {
       batchConfirmCancelledListeners.add(cb);
-      return () => batchConfirmCancelledListeners.delete(cb);
+      return (): void => {
+        batchConfirmCancelledListeners.delete(cb);
+      };
     },
-    submitBrowserBatchConfirm: (input: unknown) => {
+    submitBrowserBatchConfirm: (input: unknown): Promise<{ accepted: boolean }> => {
       invokeMock("MANAGED_BROWSER_SUBMIT_BATCH_CONFIRM", input);
       return Promise.resolve({ accepted: true });
     },
-    submitBrowserSiteConfirm: (input: unknown) => {
+    submitBrowserSiteConfirm: (input: unknown): Promise<{ accepted: boolean }> => {
       invokeMock("MANAGED_BROWSER_SUBMIT_SITE_CONFIRM", input);
       return Promise.resolve({ accepted: true });
     },
-    submitBrowserAccountPicker: (input: unknown) => {
+    submitBrowserAccountPicker: (input: unknown): Promise<{ accepted: boolean }> => {
       invokeMock("MANAGED_BROWSER_SUBMIT_ACCOUNT_PICKER", input);
       return Promise.resolve({ accepted: true });
     },
-    browserBatchReturnNow: (input: { batchId: string }) => {
+    browserBatchReturnNow: (input: { batchId: string }): Promise<{ ok: boolean }> => {
       invokeMock("BROWSER_BATCH_RETURN_NOW", input);
       return Promise.resolve({ ok: true });
     },
-    pauseBrowserTask: (input: { taskId: string }) => {
+    pauseBrowserTask: (input: { taskId: string }): Promise<{ ok: boolean; reason?: string }> => {
       invokeMock("BROWSER_TASK_PAUSE", input);
       // R04: controllable refusals — a queued result is consumed if
       // present, otherwise the control succeeds.
       const queued = pauseResults.shift();
       return Promise.resolve(queued ?? { ok: true });
     },
-    resumeBrowserTask: (input: { taskId: string }) => {
+    resumeBrowserTask: (input: { taskId: string }): Promise<{ ok: boolean }> => {
       invokeMock("BROWSER_TASK_RESUME", input);
       return Promise.resolve({ ok: true });
     },
-    stopBrowserTask: (input: { taskId: string }) => {
+    stopBrowserTask: (input: { taskId: string }): Promise<{ ok: boolean }> => {
       invokeMock("BROWSER_TASK_STOP", input);
       return Promise.resolve({ ok: true });
     },
@@ -140,8 +152,16 @@ function emit(event: unknown): void {
   }
 }
 
-function mountCard() {
+function mountCard(): VueWrapper {
   return mount(BrowserControlCards, {
+    global: { plugins: [i18n] },
+  });
+}
+
+/** Mounts the cards scoped to one conversation (the common `describe` setup). */
+function mountWith(conversationId: string | null): VueWrapper {
+  return mount(BrowserControlCards, {
+    props: { conversationId },
     global: { plugins: [i18n] },
   });
 }
@@ -341,13 +361,6 @@ describe("BrowserControlCards (F21 live batch card)", () => {
 });
 
 describe("BrowserControlCards P1 conversation routing", () => {
-  function mountWith(conversationId: string | null) {
-    return mount(BrowserControlCards, {
-      props: { conversationId },
-      global: { plugins: [i18n] },
-    });
-  }
-
   it("a second batch never discards the first; each shows for its own conversation", async () => {
     const wrapperA = mountWith("conv-a");
     emit({ batchId: "batch_A", conversationId: "conv-a", phase: "started" });
@@ -448,13 +461,6 @@ describe("BrowserControlCards credential card (N07)", () => {
 // ---------------------------------------------------------------------------
 
 describe("BrowserControlCards credential conversation binding (B01)", () => {
-  function mountWith(conversationId: string | null) {
-    return mount(BrowserControlCards, {
-      props: { conversationId },
-      global: { plugins: [i18n] },
-    });
-  }
-
   it("restores a pending credential card when its chat mounts after the request", async () => {
     listPendingCredentials.mockResolvedValueOnce([{
       requestId: "cred-pending",
@@ -523,13 +529,6 @@ describe("BrowserControlCards credential conversation binding (B01)", () => {
 // ---------------------------------------------------------------------------
 
 describe("BrowserControlCards account picker (B02)", () => {
-  function mountWith(conversationId: string | null) {
-    return mount(BrowserControlCards, {
-      props: { conversationId },
-      global: { plugins: [i18n] },
-    });
-  }
-
   const pickerRequest = {
     requestId: "pick-b02",
     conversationId: "conv-a",
@@ -600,13 +599,6 @@ describe("BrowserControlCards account picker (B02)", () => {
 // ---------------------------------------------------------------------------
 
 describe("BrowserControlCards site confirm (B03)", () => {
-  function mountWith(conversationId: string | null) {
-    return mount(BrowserControlCards, {
-      props: { conversationId },
-      global: { plugins: [i18n] },
-    });
-  }
-
   const confirmRequest = {
     requestId: "site-b03",
     conversationId: "conv-a",
@@ -672,7 +664,7 @@ describe("BrowserControlCards site confirm (B03)", () => {
 });
 
 describe("BrowserTaskBatchCard resume-with-instructions dialog (V01/C-FR-04)", () => {
-  function mountCardWithTask() {
+  function mountCardWithTask(): VueWrapper {
     const wrapper = mount(BrowserControlCards, {
       global: {
         plugins: [i18n],
@@ -774,13 +766,6 @@ describe("BrowserTaskBatchCard resume-with-instructions dialog (V01/C-FR-04)", (
 // ---------------------------------------------------------------------------
 
 describe("BrowserControlCards batch confirm (W08/M-FR-04)", () => {
-  function mountWith(conversationId: string | null) {
-    return mount(BrowserControlCards, {
-      props: { conversationId },
-      global: { plugins: [i18n] },
-    });
-  }
-
   const confirmRequest = {
     requestId: "bconfirm-1",
     conversationId: "conv-a",

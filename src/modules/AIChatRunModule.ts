@@ -1,3 +1,4 @@
+import { reserveConversationWrite } from "@/service/ConversationDeletionFence";
 import { BaseModule } from "@/modules/baseModule";
 import { AIChatRunModel } from "@/model/AIChatRun.model";
 import { AIChatRunEntity } from "@/entity/AIChatRun.entity";
@@ -19,8 +20,14 @@ export class AIChatRunModule extends BaseModule {
     sourceId?: string | null;
     resourceClass?: "general" | "browser" | "cpu" | "artifact_batch";
   }): Promise<AIChatRunEntity> {
-    await this.ensureConnection();
-    return this.getModel().createRun(input);
+    const release = reserveConversationWrite(input.conversationId);
+    if (!release) throw new Error("This conversation is being deleted.");
+    try {
+      await this.ensureConnection();
+      return await this.getModel().createRun(input);
+    } finally {
+      release();
+    }
   }
 
   async getByRunId(runId: string): Promise<AIChatRunEntity | null> {
@@ -43,6 +50,19 @@ export class AIChatRunModule extends BaseModule {
   ): Promise<AIChatRunEntity[]> {
     await this.ensureConnection();
     return this.getModel().listByConversation(conversationId, limit);
+  }
+
+  /**
+   * Every NON-TERMINAL run envelope for the given conversations (status
+   * predicate in SQL). The authoritative "is anything still writing" input
+   * for delete protection — a bounded newest-N window can miss an active
+   * envelope that sits behind terminal history (sidebar actions TODO-05).
+   */
+  async listActiveByConversationIds(
+    conversationIds: string[]
+  ): Promise<AIChatRunEntity[]> {
+    await this.ensureConnection();
+    return this.getModel().listActiveByConversationIds(conversationIds);
   }
 
   /** Transition rules per the §9.1 state machine. Throws on violations. */

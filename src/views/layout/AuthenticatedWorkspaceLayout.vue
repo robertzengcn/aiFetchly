@@ -9,10 +9,14 @@
   <AppWorkspaceShell>
     <template #navigation>
       <AiChatWorkspaceSidebar
+        :creating-chat-workspace-keys="projectActions.creatingChatWorkspaceKeys.value"
         @select="(id) => void openConversation(id)"
         @new-chat="() => void createChat()"
         @retry="() => void chatWorkspace.bootstrap()"
         @rename="onSidebarRename"
+        @new-chat-in-project="(key) => void projectActions.onNewChatInProject(key)"
+        @open-project-folder="(key) => void projectActions.onOpenProjectFolder(key)"
+        @delete-project="onSidebarDeleteProject"
       />
     </template>
     <!-- Narrow mode needs a visible menu action (PRD §16.3): the sidebar
@@ -47,6 +51,17 @@
       @cancel="sidebarRename.cancelRename()"
       @update:model-value="(v) => !v && sidebarRename.cancelRename()"
     />
+    <!-- Sidebar project actions FR-06: shared delete-project confirmation. -->
+    <AiChatProjectDeleteDialog
+      :model-value="projectActions.deleteTarget.value !== null"
+      :project-name="projectActions.deleteTarget.value?.displayName ?? ''"
+      :conversation-count="projectActions.deleteTarget.value?.conversationCount ?? 0"
+      :deleting="projectActions.deleteProjectLoading.value"
+      :error="projectActions.deleteProjectError.value"
+      :partial-deleted-count="projectActions.deletePartialDeletedCount.value"
+      @confirm="() => void projectActions.onConfirmDeleteProject()"
+      @cancel="projectActions.onCancelDeleteProject()"
+    />
   </AppWorkspaceShell>
 </template>
 
@@ -60,13 +75,16 @@ import AppWorkspaceShell from "@/views/components/appShell/AppWorkspaceShell.vue
 import AppCenterRouteHost from "@/views/components/appShell/AppCenterRouteHost.vue";
 import AiChatWorkspaceSidebar from "@/views/components/aiChatWorkspace/AiChatWorkspaceSidebar.vue";
 import AiChatRenameDialog from "@/views/components/aiChatWorkspace/AiChatRenameDialog.vue";
+import AiChatProjectDeleteDialog from "@/views/components/aiChatWorkspace/AiChatProjectDeleteDialog.vue";
 import { useConversationRename } from "@/views/composables/conversationRename";
+import { useProjectFolderActions } from "@/views/composables/projectFolderActions";
 import { useAppShellStore } from "@/views/store/appShell";
 import { useChatWorkspaceStore } from "@/views/store/chatWorkspace";
 import { useSelectedConversationStore } from "@/views/store/selectedConversation";
 import {
   CHAT_WORKSPACE_SELECTION_KEY,
   createAndSelectWorkspaceChat,
+  type CreateProjectChatTarget,
 } from "@/views/composables/chatWorkspaceSelection";
 import {
   fetchWorkspaceRedesignPreference,
@@ -109,6 +127,24 @@ const shell = useAppShellStore();
 const innerPageShell = useInnerPageShellFlag();
 const chatWorkspace = useChatWorkspaceStore();
 const selectedStore = useSelectedConversationStore();
+
+// Sidebar project actions FR-02/04/06: folder-scoped intents and the shared
+// delete-project dialog state, owned by the persistent shell.
+// (`ensureChatRoute` / `showSystemNotice` are hoisted function declarations.)
+const projectActions = useProjectFolderActions({
+  ensureChatRoute,
+  showNotice: showSystemNotice,
+  t: (key: string, named?: Record<string, unknown>): string => t(key, named ?? {}),
+});
+
+function onSidebarDeleteProject(workspaceKey: string): void {
+  // Focus returns to the folder's STABLE menu activator button (the menu
+  // item itself is transient — same rule as the rename dialog, F14).
+  const activator = document.querySelector<HTMLElement>(
+    `[data-testid="workspace-group-menu-${workspaceKey}"]`
+  );
+  projectActions.onRequestDeleteProject(workspaceKey, activator);
+}
 
 // Structured, content-free diagnostics (design §22): shell mount counting
 // doubles as duplicate-shell detection in development.
@@ -155,9 +191,14 @@ async function restoreWorkspaceSession(): Promise<void> {
   }
 }
 
-async function createChat(): Promise<string> {
+/**
+ * Selection-API entry for both surfaces: no target is the global New chat; a
+ * project target binds the new chat to that folder first (sidebar project
+ * actions FR-02 — the target must be forwarded, never dropped, TODO-01).
+ */
+async function createChat(target?: CreateProjectChatTarget): Promise<string> {
   await ensureChatRoute();
-  return createAndSelectWorkspaceChat();
+  return createAndSelectWorkspaceChat(target);
 }
 
 /**

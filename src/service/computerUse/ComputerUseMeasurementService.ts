@@ -24,6 +24,35 @@ export interface MeasurementSample {
   readonly sessionId: string;
 }
 
+/** PRD §8 / T03 minimum trials per native stop metric before qualification. */
+export const STOP_QUALIFICATION_MIN_TRIALS = 50;
+
+/** PRD §8 / T03 provisional p95 latency targets (ms). */
+export const STOP_QUALIFICATION_TARGETS_MS = {
+  stop_acknowledgment_ms: 250,
+  stop_completion_ms: 1_000,
+  overlay_display_ms: 500,
+} as const;
+
+export type StopQualificationMetricName = keyof typeof STOP_QUALIFICATION_TARGETS_MS;
+
+export interface StopQualificationMetricReport {
+  readonly count: number;
+  readonly p50: number | null;
+  readonly p95: number | null;
+  readonly max: number | null;
+  readonly targetP95Ms: number;
+  readonly meetsMinTrials: boolean;
+  readonly meetsTarget: boolean;
+}
+
+export interface StopQualificationReport {
+  readonly qualified: boolean;
+  readonly minTrials: number;
+  readonly totalPostStopViolations: number;
+  readonly metrics: Record<StopQualificationMetricName, StopQualificationMetricReport>;
+}
+
 export class ComputerUseMeasurementService {
   private readonly clock: MonotonicClock;
   private readonly samples = new Map<ComputerUseMetricName, MeasurementSample[]>();
@@ -133,6 +162,46 @@ export class ComputerUseMeasurementService {
       };
     }
     return out;
+  }
+
+  /**
+   * T03 / PRD §8 stop qualification gate: requires at least `minTrials` (50)
+   * per metric, zero post-acknowledgement input violations across all sessions,
+   * and p95 within the provisional targets (<=250 ms ack, <=1 s exit, <=500 ms overlay).
+   */
+  evaluateStopQualification(options: { readonly minTrials?: number } = {}): StopQualificationReport {
+    const minTrials = options.minTrials ?? STOP_QUALIFICATION_MIN_TRIALS;
+    const agg = this.snapshot();
+    const metrics = {} as Record<StopQualificationMetricName, StopQualificationMetricReport>;
+    let allMetricsPass = true;
+    for (const metric of Object.keys(STOP_QUALIFICATION_TARGETS_MS) as StopQualificationMetricName[]) {
+      const targetP95Ms = STOP_QUALIFICATION_TARGETS_MS[metric];
+      const stats = agg[metric] ?? { count: 0, p50: null, p95: null, max: null };
+      const meetsMinTrials = stats.count >= minTrials;
+      const meetsTarget = stats.p95 !== null && stats.p95 <= targetP95Ms;
+      if (!meetsMinTrials || !meetsTarget) {
+        allMetricsPass = false;
+      }
+      metrics[metric] = {
+        count: stats.count,
+        p50: stats.p50,
+        p95: stats.p95,
+        max: stats.max,
+        targetP95Ms,
+        meetsMinTrials,
+        meetsTarget,
+      };
+    }
+    let totalPostStopViolations = 0;
+    for (const sessionId of this.stopAcknowledgedAt.keys()) {
+      totalPostStopViolations += this.stopGateViolations(sessionId).length;
+    }
+    return {
+      qualified: allMetricsPass && totalPostStopViolations === 0,
+      minTrials,
+      totalPostStopViolations,
+      metrics,
+    };
   }
 
   /** Measurements in the renderer-safe record shape (no paths/secrets). */

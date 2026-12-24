@@ -79,11 +79,11 @@ import type {
 } from "@/entityTypes/aiChatWorkspaceTypes";
 import type { ChatV2MessageView } from "@/entityTypes/aiChatV2Types";
 
-function denied<T>(msg: string): CommonMessage<T> {
+export function denied<T>(msg: string): CommonMessage<T> {
   return { status: false, msg, data: undefined };
 }
 
-function ok<T>(data: T): CommonMessage<T> {
+export function ok<T>(data: T): CommonMessage<T> {
   return { status: true, msg: "", data };
 }
 
@@ -174,11 +174,44 @@ export function getAiChatWorkspaceEventRouter(): AIChatEventRouter {
  * predicate — a parked/queued run must not survive as a writer while the
  * transcript is wiped underneath it.
  */
-export async function getConversationBusyReason(
+/** Kind of busy reason, for localized wording (TODO-05): running vs queued. */
+export type ConversationBusyKind = "active" | "queued";
+
+export interface ConversationBusyState {
+  /** Short reason when ANY execution owner can still write to the conversation. */
+  readonly busyReason: string | null;
+  readonly busyKind: ConversationBusyKind | null;
+  /**
+   * TODO-05: an authoritative lookup that could NOT be completed. Destructive
+   * callers that need a verified answer (project deletion) treat this as a
+   * retriable denial instead of "idle".
+   */
+  readonly unverifiableReason: string | null;
+}
+
+function busyState(
+  busyReason: string,
+  busyKind: ConversationBusyKind
+): ConversationBusyState {
+  return { busyReason, busyKind, unverifiableReason: null };
+}
+
+function lookupFailure(what: string, err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err);
+  return `${what}: ${detail}`;
+}
+
+/**
+ * Authoritative busy state with explicit verifiability (TODO-05). The durable
+ * check is an ACTIVE-STATUS query — never a bounded newest-N window, which
+ * could miss an active envelope sitting behind terminal history — and a
+ * failed engine/queue/run lookup is REPORTED, never reported as idle.
+ */
+export async function getConversationBusyState(
   conversationId: string
-): Promise<string | null> {
+): Promise<ConversationBusyState> {
   if (getAiChatWorkspaceCoordinator().getLiveRuntime(conversationId)) {
-    return "live run";
+    return busyState("live run", "active");
   }
   // Scheduled-occurrence probe (bugfix 2026-11-02): a live scheduled turn
   // bypasses the coordinator and runs in a dedicated engine — without this
@@ -186,16 +219,17 @@ export async function getConversationBusyReason(
   // could wipe the transcript underneath a turn that is still writing
   // (the SAME projection the select snapshot and the sidebar use).
   if (scheduledAwareLiveRuntime(() => null)(conversationId)) {
-    return "scheduled turn";
+    return busyState("scheduled turn", "active");
   }
+  let unverifiableReason: string | null = null;
   try {
     if (
       getQueryEngine().getConversationRuntimeStatus(conversationId) !== "idle"
     ) {
-      return "engine turn active";
+      return busyState("engine turn active", "active");
     }
-  } catch {
-    // Engine status unavailable — fall through to durable checks below.
+  } catch (err) {
+    unverifiableReason = lookupFailure("engine status unavailable", err);
   }
   try {
     const pending = await getQueueService().list(conversationId);
@@ -204,30 +238,34 @@ export async function getConversationBusyReason(
         ["queued", "steering", "dispatching", "paused"].includes(row.status)
       )
     ) {
-      return "queued execution";
+      return busyState("queued execution", "queued");
     }
-  } catch {
-    // Queue list unavailable — fall through to run-envelope check.
+  } catch (err) {
+    unverifiableReason ??= lookupFailure("queue list unavailable", err);
   }
   try {
-    const runs = await new AIChatRunModule().listByConversation(
+    const runs = await new AIChatRunModule().listActiveByConversationIds([
       conversationId,
-      10
-    );
-    if (
-      runs.some((run) =>
-        ["queued", "running", "awaiting_permission", "awaiting_user"].includes(
-          run.status
-        )
-      )
-    ) {
-      return "durable run active";
+    ]);
+    if (runs.length > 0) {
+      return busyState("durable run active", "active");
     }
-  } catch {
-    // Run lookup unavailable — treat as not busy (fail open would be worse,
-    // but without storage we cannot confirm; the layers above already gate).
+  } catch (err) {
+    unverifiableReason ??= lookupFailure("run lookup unavailable", err);
   }
-  return null;
+  return { busyReason: null, busyKind: null, unverifiableReason };
+}
+
+/**
+ * B03: authoritative busy reason for delete protection (see
+ * {@link getConversationBusyState}). Legacy fail-open contract kept for the
+ * existing callers: a lookup that cannot be completed is NOT reported as busy
+ * here — callers that must know use the state directly.
+ */
+export async function getConversationBusyReason(
+  conversationId: string
+): Promise<string | null> {
+  return (await getConversationBusyState(conversationId)).busyReason;
 }
 
 /** One-time-per-process projection backfill guard. */
@@ -1038,7 +1076,7 @@ registerAiChatScopeChangeHook(() => {
   resetAiChatWorkspaceCoordinatorForScopeChange();
 });
 
-function parsePayload(data: unknown): unknown {
+export function parsePayload(data: unknown): unknown {
   if (typeof data === "string" && data.length > 0) {
     try {
       return JSON.parse(data);

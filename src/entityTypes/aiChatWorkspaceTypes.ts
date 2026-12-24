@@ -288,3 +288,73 @@ export interface RenameConversationRequest {
   readonly conversationId: string;
   readonly title: string;
 }
+
+// ---------------------------------------------------------------------------
+// Sidebar project folder actions (project-folder-actions PRD FR-04 / FR-06)
+// ---------------------------------------------------------------------------
+
+export function sameProjectMembership(
+  current: readonly string[],
+  expected: readonly string[]
+): boolean {
+  const members = new Set(current);
+  return current.length === expected.length &&
+    new Set(expected).size === members.size &&
+    expected.every((id) => members.has(id));
+}
+
+/** Renderer → main: open a project's canonical folder (key only — never a path). */
+export interface OpenProjectFolderRequest {
+  readonly workspaceKey: string;
+}
+
+export interface OpenProjectFolderResponse {
+  /** False when a helper launched and its handoff could not be confirmed. */
+  readonly opened: boolean;
+  readonly workspaceKey: string;
+}
+
+/** Confirmed destructive project deletion — deletes AiFetchly chats only, never disk files. */
+export interface DeleteProjectRequest {
+  readonly workspaceKey: string;
+  readonly confirm: true;
+  readonly expectedConversationIds: readonly string[];
+}
+
+/**
+ * TODO-06: outcome of one conversation's clear/delete. The mandatory steps
+ * complete or throw; `cleanupFailures` counts the best-effort conversation-
+ * scoped cleanup steps (session memory, compact records, artifacts, plugin
+ * file artifacts) that failed, so a caller never reports a clean success that
+ * left records behind.
+ */
+export interface ClearConversationReport {
+  readonly deletedMessages: number;
+  readonly cleanupFailures: number;
+}
+
+export interface DeleteProjectResponse {
+  readonly deleted: true;
+  readonly workspaceKey: string;
+  readonly deletedConversationIds: readonly string[];
+  readonly deletedCount: number;
+  /** TODO-06: best-effort conversation-scoped cleanup steps that failed. */
+  readonly cleanupFailureCount: number;
+  /** Compatibility field. Atomic deletion rejects a changed membership. */
+  readonly movedConversationIds: readonly string[];
+  /** Compatibility field. Atomic deletion rejects a changed membership. */
+  readonly joinedConversationIds: readonly string[];
+}
+
+/**
+ * TODO-06: progress of a project deletion that stopped part-way (a member
+ * became busy/unverifiable, or a delete threw). Carried on a `status:false`
+ * envelope so the renderer can reconcile exactly what WAS removed.
+ */
+export interface DeleteProjectFailureProgress {
+  readonly workspaceKey: string;
+  readonly deletedConversationIds: readonly string[];
+  readonly movedConversationIds: readonly string[];
+  /** Member at which the loop stopped, when it stopped on one. */
+  readonly failedConversationId: string | null;
+}

@@ -167,7 +167,7 @@ When no projects are pinned, the **PINNED** section is completely omitted so the
    - Navigates to the chat workspace route (`AI_Chat_Workspace`) if the user is currently on an inner route (e.g., Insights, Plugins, Knowledge Library).
    - Generates a fresh `v2-` conversation ID.
    - Binds the conversation to the project's `canonicalRootPath` (preserving the project's `displayName` label if set) via `AI_WORKSPACE_SET`.
-   - If the project folder's `approvalState === "approved"`, automatically approves the new conversation's workspace binding via `AI_WORKSPACE_APPROVE` so the user is not asked to re-approve the same project folder. If the folder is not approved, leaves the binding in `"pending"` state.
+   - If the project folder is approved, the strict `AI_WORKSPACE_SET` request inherits the current approval when it commits the workspace binding and chat together. An unapproved folder leaves the binding in `"pending"` state.
    - Inserts the new conversation directly under that project folder in the sidebar, automatically expands that project folder if it was collapsed, and selects the new conversation in the center surface.
 2. **Unavailable path:** If a project folder has `canonicalRootPath === null`, the `+` button is disabled (`disabled` attribute + explanatory tooltip).
 3. **Failure handling:** If workspace binding fails (e.g., folder deleted on disk or IPC error), the user receives a clear toast notice and no broken/unassigned phantom chat is left selected.
@@ -215,7 +215,7 @@ When no projects are pinned, the **PINNED** section is completely omitted so the
    - Body explaining that all `{count}` chat(s) in `"{projectName}"` will be permanently deleted from AiFetchly.
    - Explicit reassurance callout: **"Your local files and folders on disk will not be deleted."**
    - **Cancel** button and destructive **Delete project** button.
-2. Confirming sends `{ workspaceKey, confirm: true }` to `AI_CHAT_WORKSPACE_DELETE_PROJECT`.
+2. Confirming sends `{ workspaceKey, confirm: true, expectedConversationIds }` to `AI_CHAT_WORKSPACE_DELETE_PROJECT`. A changed membership requires another confirmation.
 3. **Main-process atomic busy guard:**
    - Main resolves every non-archived conversation currently belonging to `workspaceKey` (using the exact same newest-binding + projection rule as `getWorkspaceSidebar`).
    - Main checks `getConversationBusyReason(conversationId)` for **every** member conversation before deleting anything.

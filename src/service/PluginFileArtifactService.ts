@@ -1,3 +1,4 @@
+import { pathsOverlap, resolveExistingPath } from "@/utils/pathsOverlap";
 import * as fs from "fs";
 import * as path from "path";
 import { createHash, randomUUID } from "crypto";
@@ -2127,24 +2128,44 @@ export class PluginFileArtifactService {
    * they follow the normal startup/periodic aging sweeps.
    */
   public removeForConversation(conversationId: string): number {
+    return this.removeConversationCopies(new Set([conversationId]), []).removed;
+  }
+
+  public removeConversationCopies(
+    conversationIds: ReadonlySet<string>,
+    projectPaths: readonly string[]
+  ): { removed: number; failures: number } {
     let removed = 0;
+    let failures = 0;
     const artifactsRoot = path.join(this.root, "artifacts");
-    if (!this.fs.existsSync(artifactsRoot)) return 0;
+    if (!this.fs.existsSync(artifactsRoot)) return { removed, failures };
+    const realpath = (target: string): string => this.fs.realpathSync(target);
+    const protectedPaths = projectPaths.flatMap((projectPath) => [
+      path.resolve(projectPath),
+      resolveExistingPath(projectPath, realpath),
+    ]);
+    const realArtifactsRoot = realpath(artifactsRoot);
     for (const id of this.fs.readdirSync(artifactsRoot)) {
+      const target = path.join(artifactsRoot, id);
       try {
-        const artifact = this.readArtifact(path.join(artifactsRoot, id));
-        if (artifact && artifact.conversationId === conversationId) {
-          this.fs.rmSync(path.join(artifactsRoot, id), {
-            recursive: true,
-            force: true,
-          });
-          removed += 1;
+        const artifact = this.readArtifactMetadata(target);
+        if (!artifact || !conversationIds.has(artifact.conversationId)) continue;
+        const realTarget = realpath(target);
+        if (protectedPaths.some((projectPath) =>
+          pathsOverlap(projectPath, target) || pathsOverlap(projectPath, realTarget)
+        )) continue;
+        if (this.fs.lstatSync(target).isSymbolicLink() ||
+            path.dirname(realTarget) !== realArtifactsRoot) {
+          failures += 1;
+          continue;
         }
+        this.fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
       } catch {
-        continue;
+        failures += 1;
       }
     }
-    return removed;
+    return { removed, failures };
   }
 
   // ----------------------------------------------------------------- helpers
@@ -2310,61 +2331,65 @@ export class PluginFileArtifactService {
   }
 
   private readArtifact(dir: string): RegisteredPluginArtifact | null {
+    try {
+      return this.readArtifactMetadata(dir);
+    } catch {
+      return null;
+    }
+  }
+
+  private readArtifactMetadata(dir: string): RegisteredPluginArtifact | null {
     const metaPath = path.join(dir, "metadata.json");
     if (!this.fs.existsSync(metaPath)) return null;
-    try {
-      const parsed = JSON.parse(
-        this.fs.readBufferSync(metaPath).toString("utf8")
-      ) as {
-        id?: unknown;
-        conversationId?: unknown;
-        digest?: unknown;
-        format?: unknown;
-        recordCount?: unknown;
-        sizeBytes?: unknown;
-        createdAt?: unknown;
-        expiresAt?: unknown;
-        pluginName?: unknown;
-        schemaVersion?: unknown;
-        executionId?: unknown;
-        mimeType?: unknown;
-        userScopeId?: unknown;
-        status?: unknown;
-        pluginVersion?: unknown;
-        pluginGeneration?: unknown;
+    const parsed = JSON.parse(
+      this.fs.readBufferSync(metaPath).toString("utf8")
+    ) as {
+      id?: unknown;
+      conversationId?: unknown;
+      digest?: unknown;
+      format?: unknown;
+      recordCount?: unknown;
+      sizeBytes?: unknown;
+      createdAt?: unknown;
+      expiresAt?: unknown;
+      pluginName?: unknown;
+      schemaVersion?: unknown;
+      executionId?: unknown;
+      mimeType?: unknown;
+      userScopeId?: unknown;
+      status?: unknown;
+      pluginVersion?: unknown;
+      pluginGeneration?: unknown;
+    };
+    if (
+      typeof parsed.id === "string" &&
+      typeof parsed.conversationId === "string"
+    ) {
+      // G03: normalize metadata written by pre-G03 hosts so every consumer
+      // can rely on the identity/state fields (legacy entries get the
+      // values the host can prove; unknowns stay honest/default).
+      const format = parsed.format === "csv" ? "csv" : "json";
+      return {
+        ...(parsed as RegisteredPluginArtifact),
+        format,
+        schemaVersion: 1,
+        executionId:
+          typeof parsed.executionId === "string" ? parsed.executionId : "",
+        mimeType:
+          typeof parsed.mimeType === "string"
+            ? parsed.mimeType
+            : format === "csv"
+              ? "text/csv"
+              : "application/json",
+        userScopeId: typeof parsed.userScopeId === "string" ? parsed.userScopeId : this.scopeId,
+        status: this.parseArtifactStatus(parsed.status),
+        ...(typeof parsed.pluginVersion === "string"
+          ? { pluginVersion: parsed.pluginVersion }
+          : {}),
+        ...(typeof parsed.pluginGeneration === "string"
+          ? { pluginGeneration: parsed.pluginGeneration }
+          : {}),
       };
-      if (
-        typeof parsed.id === "string" &&
-        typeof parsed.conversationId === "string"
-      ) {
-        // G03: normalize metadata written by pre-G03 hosts so every consumer
-        // can rely on the identity/state fields (legacy entries get the
-        // values the host can prove; unknowns stay honest/default).
-        const format = parsed.format === "csv" ? "csv" : "json";
-        return {
-          ...(parsed as RegisteredPluginArtifact),
-          format,
-          schemaVersion: 1,
-          executionId:
-            typeof parsed.executionId === "string" ? parsed.executionId : "",
-          mimeType:
-            typeof parsed.mimeType === "string"
-              ? parsed.mimeType
-              : format === "csv"
-                ? "text/csv"
-                : "application/json",
-          userScopeId: typeof parsed.userScopeId === "string" ? parsed.userScopeId : this.scopeId,
-          status: this.parseArtifactStatus(parsed.status),
-          ...(typeof parsed.pluginVersion === "string"
-            ? { pluginVersion: parsed.pluginVersion }
-            : {}),
-          ...(typeof parsed.pluginGeneration === "string"
-            ? { pluginGeneration: parsed.pluginGeneration }
-            : {}),
-        };
-      }
-    } catch {
-      /* corrupt metadata → treat as absent */
     }
     return null;
   }

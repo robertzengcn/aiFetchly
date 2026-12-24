@@ -163,6 +163,15 @@ vi.mock("@/views/api/managedBrowser", async (importOriginal) => ({
   onManagedBrowserChatNotice: vi.fn(() => () => undefined),
   onManagedBrowserProgress: vi.fn(() => () => undefined),
   onManagedBrowserApprovalRequired: vi.fn(() => () => undefined),
+  // BrowserControlCards subscribes to these in its mounted hook; a missing
+  // export throws there and aborts Vue's render queue (the surface then
+  // never re-renders past its first paint).
+  onManagedBrowserBatchEvent: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserCredentialRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserAccountPickerRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserSiteConfirmRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserBatchConfirmRequest: vi.fn((): (() => void) => (): void => undefined),
+  onManagedBrowserBatchConfirmCancelled: vi.fn((): (() => void) => (): void => undefined),
 }));
 
 import AiChatCenterSurface from "@/views/components/aiChatWorkspace/AiChatCenterSurface.vue";

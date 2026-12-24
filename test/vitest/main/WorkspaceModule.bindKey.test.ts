@@ -1,3 +1,4 @@
+import { AIChatConversationEntity } from "@/entity/AIChatConversation.entity";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import path from "node:path";
 import os from "node:os";
@@ -133,5 +134,134 @@ describe("WorkspaceModule.setWorkspace key-at-bind resolution", () => {
     const b = await readBindingRow("v2-bind-key-3b");
     expect(a?.workspaceKey).toBeTruthy();
     expect(b?.workspaceKey).toBe(a?.workspaceKey);
+  });
+});
+
+/**
+ * Sidebar project actions TODO-02 — strict project binding.
+ *
+ * The sidebar's `+` binds a NEW chat to the folder the user clicked. The
+ * renderer only knows the folder as it was at bootstrap, so the main process
+ * must refuse to complete a binding whose folder vanished, was replaced by a
+ * file (realpath still succeeds), or now resolves to a different canonical
+ * root — and must write NOTHING in those cases, otherwise the chat appears
+ * under the project locally and falls into Other chats on the next refresh.
+ * Legacy callers (no expected key) keep the tolerant null-key behavior.
+ */
+describe("WorkspaceModule.setWorkspace strict project binding", () => {
+  beforeEach(() => {
+    fs.mkdirSync(tmpDir, { recursive: true });
+    resetDbSingleton();
+    SqliteDb.getInstance(tmpDir);
+  });
+
+  // One conversation id per case: the SQLite file persists across tests.
+  async function expectRejection(
+    conversationId: string,
+    promise: Promise<unknown>,
+    code: string
+  ): Promise<void> {
+    await expect(promise).rejects.toMatchObject({
+      name: "WorkspaceFolderError",
+      code,
+    });
+    expect(await readBindingRow(conversationId)).toBeUndefined();
+  }
+
+  it("binds when the folder exists and resolves to the expected key", async () => {
+    await SqliteDb.ensureInitialized();
+    const dir = fs.mkdtempSync(path.join(tmpDir, "strict-ok-"));
+    const expected = await new WorkspaceKeyService().resolve(dir);
+
+    const record = await new WorkspaceModule().setWorkspace(
+      { conversationId: "v2-strict-ok", rootPath: dir },
+      { expectedWorkspaceKey: expected.workspaceKey }
+    );
+
+    expect(record.workspaceKey).toBe(expected.workspaceKey);
+    const row = await readBindingRow("v2-strict-ok");
+    expect(row?.canonicalRootPath).toBe(expected.canonicalRootPath);
+    expect(row?.approvalState).toBe("pending");
+  });
+
+  it("rejects a folder removed after bootstrap and writes no binding row", async () => {
+    await SqliteDb.ensureInitialized();
+    await expectRejection(
+      "v2-strict-gone",
+      new WorkspaceModule().setWorkspace(
+        { conversationId: "v2-strict-gone", rootPath: path.join(tmpDir, "gone") },
+        { expectedWorkspaceKey: "ws_expected" }
+      ),
+      "project_folder_not_found"
+    );
+  });
+
+  it("rejects a folder replaced by a file (realpath succeeds) and writes no row", async () => {
+    await SqliteDb.ensureInitialized();
+    const file = path.join(tmpDir, "not-a-dir");
+    fs.writeFileSync(file, "replaced");
+    await expectRejection(
+      "v2-strict-file",
+      new WorkspaceModule().setWorkspace(
+        { conversationId: "v2-strict-file", rootPath: file },
+        { expectedWorkspaceKey: "ws_expected" }
+      ),
+      "project_folder_not_directory"
+    );
+  });
+
+  it("rejects when the canonical target changed and the resolved key differs", async () => {
+    await SqliteDb.ensureInitialized();
+    const dir = fs.mkdtempSync(path.join(tmpDir, "strict-moved-"));
+    const expected = await new WorkspaceKeyService().resolve(dir);
+    // Another folder the clicked project was replaced by (different key).
+    const other = fs.mkdtempSync(path.join(tmpDir, "strict-other-"));
+    await expectRejection(
+      "v2-strict-moved",
+      new WorkspaceModule().setWorkspace(
+        { conversationId: "v2-strict-moved", rootPath: other },
+        { expectedWorkspaceKey: expected.workspaceKey }
+      ),
+      "project_folder_changed"
+    );
+  });
+
+  it("legacy callers without an expected key keep the tolerant null-key row", async () => {
+    await SqliteDb.ensureInitialized();
+    const record = await new WorkspaceModule().setWorkspace({
+      conversationId: "v2-strict-legacy",
+      rootPath: path.join(tmpDir, "still-gone"),
+    });
+    expect(record.workspaceKey).toBeNull();
+    expect(await readBindingRow("v2-strict-legacy")).toBeDefined();
+  });
+});
+
+describe("atomic project chat binding", () => {
+  it("rolls back both rows on projection failure and commits inherited approval on retry", async () => {
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const connection = SqliteDb.getInstance(tmpDir).connection;
+    await SqliteDb.ensureInitialized();
+    const dir = fs.mkdtempSync(path.join(tmpDir, "atomic-chat-"));
+    const { workspaceKey } = await new WorkspaceKeyService().resolve(dir);
+    const module = new WorkspaceModule();
+    const project = await module.setWorkspace({ conversationId: "v2-atomic-parent", rootPath: dir });
+    await module.approveWorkspace(project.id);
+    const input = { conversationId: "v2-atomic-child", rootPath: dir, label: "Atomic" };
+    const options = { expectedWorkspaceKey: workspaceKey, inheritProjectApproval: true };
+    const projections = connection.getRepository(AIChatConversationEntity);
+    await connection.query(`CREATE TRIGGER reject_project_chat BEFORE INSERT ON ai_chat_conversations
+      WHEN NEW.conversationId = 'v2-atomic-child' BEGIN SELECT RAISE(ABORT, 'injected projection failure'); END`);
+    try {
+      await expect(module.setWorkspace(input, options)).rejects.toThrow("injected projection failure");
+      expect(await readBindingRow(input.conversationId)).toBeUndefined();
+      expect(await projections.findOneBy({ conversationId: input.conversationId })).toBeNull();
+    } finally {
+      await connection.query("DROP TRIGGER reject_project_chat");
+    }
+    await expect(module.setWorkspace(input, options)).resolves.toMatchObject({
+      workspaceKey, approvalState: "approved", label: "Atomic",
+    });
+    expect(await projections.findOneBy({ conversationId: input.conversationId })).toMatchObject({ workspaceKey });
   });
 });

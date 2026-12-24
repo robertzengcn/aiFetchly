@@ -102,6 +102,8 @@ export interface LocalAiRuntimeTarget {
 /** Catalog entry download URL host policy. */
 export interface RuntimeCatalogSourceConfig {
   catalogUrl: string;
+  /** T07: the v2 document (native ONNX runtime + grounding models); absent = no v2 catalog. */
+  catalogV2Url?: string;
   allowedHosts: readonly string[];
   cacheTtlMs: number;
 }
@@ -149,6 +151,13 @@ export interface LocalAiRuntimePackageManifest {
   entryModule?: string;
   requiredFiles: string[];
   dependencies: Record<string, string>;
+  /**
+   * Audit R06 (native ML runtimes): execution providers the package declares
+   * and the packaged health graph every declared provider (and CPU) must
+   * initialize on before the version may activate.
+   */
+  executionProviders?: readonly string[];
+  healthGraph?: { readonly path: string };
   build: {
     commit: string;
     workflowRunId: string;
@@ -303,12 +312,44 @@ export interface LocalAiRuntimeRemoveRequest {
   removeModels: boolean;
 }
 
+/**
+ * A grounding model's installed manifest (audit B05): the host's own shape,
+ * reachable either from a host-native manifest or through the validated
+ * conversion of the plugin producer's canonical manifest. Model records are
+ * stored and resolved with THIS schema — never the native package-manifest
+ * one, which expects a platform, ABI and native required-file list.
+ */
+export interface InstalledGroundingModelManifest {
+  schemaVersion: 1;
+  runtimeId: LocalAiRuntimeId;
+  runtimeVersion: string;
+  modelManifestVersion: number;
+  groundingContractVersion: number;
+  groundingAdapterId: string;
+  groundingAdapterVersion: string;
+  modelArchitecture: string;
+  preprocessingRevision: string;
+  decodingRevision: string;
+  calibrationRevision: string;
+  /** Download URL is present only when the record came from a host-native manifest. */
+  files: readonly { path: string; sizeBytes: number; sha256: string; url?: string }[];
+  license: { model: string; baseModel: string; baseModelId: string };
+  /** Producer notice chain (component → licence → notice path). */
+  licences?: readonly { component: string; licence: string; noticePath: string }[];
+  graphInputs?: Readonly<Record<string, string>>;
+  pointerOutput?: string;
+  attentionOutput?: string;
+}
+
 /** Main-process/worker-internal resolved runtime. Never sent to the renderer. */
 export interface ResolvedLocalAiRuntime {
   runtimeId: LocalAiRuntimeId;
   runtimeVersion: string;
   runtimeRoot: string;
-  manifest: LocalAiRuntimePackageManifest;
+  /** Native runtime record; absent for model ids (see modelManifest). */
+  manifest?: LocalAiRuntimePackageManifest;
+  /** Grounding model record; absent for native runtime ids. */
+  modelManifest?: InstalledGroundingModelManifest;
   entryPath?: string;
   moduleRequirePath?: string;
 }

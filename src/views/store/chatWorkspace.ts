@@ -21,8 +21,23 @@ import {
 
 export type WorkspaceInspectorTab = "artifacts" | "activity" | "context";
 
+/**
+ * Sidebar project actions FR-05: one project folder as the tree renders it —
+ * the authoritative group plus the search/collapse projection.
+ */
+export interface VisibleWorkspaceGroup extends WorkspaceGroupSummary {
+  readonly totalCount: number;
+  readonly collapsed: boolean;
+}
+
 const INSPECTOR_PREFS_KEY = "aiChatWorkspace.inspector";
 const COLLAPSED_PREFS_KEY = "aiChatWorkspace.collapsedWorkspaces";
+/**
+ * Sidebar project actions FR-05.4: pinned project folders, persisted as a
+ * window preference exactly like the collapsed-folder list. Keys that no
+ * longer match a loaded workspace are ignored at render time (no ghost rows).
+ */
+const PINNED_PREFS_KEY = "aiChatWorkspace.pinnedWorkspaces";
 /**
  * Audit R7-03: the selected conversation survives a renderer reload/crash
  * through this pointer. It stores ONLY an id — the authoritative content
@@ -82,6 +97,28 @@ function loadCollapsedKeys(): Set<string> {
   return new Set();
 }
 
+function loadPinnedKeys(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_PREFS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>();
+      const keys: string[] = [];
+      for (const item of parsed) {
+        if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+          seen.add(item);
+          keys.push(item);
+        }
+      }
+      return keys;
+    }
+  } catch {
+    // Storage unavailable or malformed JSON — fall back to an empty list.
+  }
+  return [];
+}
+
 function readSelectedPointer(): string | null {
   try {
     const raw = localStorage.getItem(SELECTED_POINTER_KEY);
@@ -124,6 +161,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   // -----------------------------------------------------------------------
   const inspectorPrefs = ref<InspectorPrefs>(loadInspectorPrefs());
   const collapsedWorkspaceKeys = ref<Set<string>>(loadCollapsedKeys());
+  const pinnedWorkspaceKeys = ref<string[]>(loadPinnedKeys());
 
   let summaryUnsubscribe: (() => void) | null = null;
   let titleUnsubscribe: (() => void) | null = null;
@@ -134,6 +172,13 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
    * a cleared-to-empty known title.
    */
   const titleVersionedKnown = new Set<string>();
+  /**
+   * Sidebar project actions TODO-03: ids of chats discarded locally (a
+   * project chat whose approval failed after its binding broadcast already
+   * rendered a row). A summary that lands late for such an id must not
+   * resurrect the row; the next authoritative projection clears the guard.
+   */
+  const discardedConversationIds = new Set<string>();
   /**
    * B17: title events arriving while a bootstrap response is in flight.
    * Buffered (newest revision per id) and reconciled after install so a
@@ -211,7 +256,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
    * request so an update arriving mid-bootstrap cannot be lost
    * (chat-titles design §10.3); the response then merges by revision.
    */
-  async function bootstrap(): Promise<void> {
+  async function bootstrap(): Promise<boolean> {
     bootstrapError.value = null;
     startEventSubscriptions();
     bootstrapInFlight = true;
@@ -221,22 +266,26 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       const response = await bootstrapWorkspace();
       // F11/B23: a scope reset or a NEWER request superseded this one —
       // install nothing and own no state transitions.
-      if (generation !== bootstrapGeneration) return;
+      if (generation !== bootstrapGeneration) return false;
       workspaces.value = mergeGroupTitles(response.workspaces);
       unassigned.value = mergeUnassignedTitles(response.unassigned);
       rebuildConversationIndex();
+      // The projection is authoritative: whatever it lists may render again.
+      discardedConversationIds.clear();
       // B17/B18: the response is a versioned source — every delivered row
       // now has authoritative title state.
       for (const conversation of conversationsById.value.values()) {
         titleVersionedKnown.add(conversation.conversationId);
       }
       bootstrapped.value = true;
+      return true;
     } catch (err) {
       // F11: a superseded request's rejection must not set the current
       // scope's error state.
-      if (generation !== bootstrapGeneration) return;
+      if (generation !== bootstrapGeneration) return false;
       bootstrapError.value =
         err instanceof Error ? err.message : "Failed to load workspace";
+      return false;
     } finally {
       // F11: only the ACTIVE request may clear in-flight state and drain
       // the shared buffer — a stale request must not consume current events.
@@ -297,18 +346,71 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     return rows.map(mergeConversationTitle);
   }
 
+  /** Whether the sidebar already renders a folder for this workspace key. */
+  function hasFolder(workspaceKey: string): boolean {
+    return workspaces.value.some((g) => g.workspaceKey === workspaceKey);
+  }
+
+  /**
+   * Put a row in exactly ONE place: its folder when that folder is rendered,
+   * else "Other chats". Any previous placement of the same id is removed
+   * first, so a row can never render twice or stay in a stale group.
+   */
+  function placeConversationRow(row: WorkspaceConversationSummary): void {
+    const { conversationId, workspaceKey } = row;
+    workspaces.value = workspaces.value.map((group) => ({
+      ...group,
+      conversations: group.conversations.filter(
+        (c) => c.conversationId !== conversationId
+      ),
+    }));
+    unassigned.value = unassigned.value.filter(
+      (c) => c.conversationId !== conversationId
+    );
+    if (workspaceKey !== null && hasFolder(workspaceKey)) {
+      workspaces.value = workspaces.value.map((group) =>
+        group.workspaceKey === workspaceKey
+          ? { ...group, conversations: [row, ...group.conversations] }
+          : group
+      );
+    } else {
+      unassigned.value = [row, ...unassigned.value];
+    }
+    rebuildConversationIndex();
+  }
+
+  /**
+   * TODO-03 summary placement: when the event's key names a folder that is
+   * already rendered and is not where the row sits, the row moves there now.
+   * Returns false when the row must take the legacy path instead (in-place
+   * update, or Unassigned until the debounced authoritative refresh).
+   */
+  function placeSummaryRow(
+    existing: WorkspaceConversationSummary | undefined,
+    updated: WorkspaceConversationSummary
+  ): boolean {
+    const key = updated.workspaceKey;
+    if (key === null || !hasFolder(key)) return false;
+    if (existing?.workspaceKey === key) return false;
+    placeConversationRow(updated);
+    return true;
+  }
+
   /**
    * Apply one redacted summary event to the sidebar projection. Only status
    * metadata is present — no content bodies ever arrive here (PRD §18.3).
    */
-  function applySummaryEvent(event: ConversationSummaryEvent): void {
-    const existing = conversationsById.value.get(event.conversationId);
-    // Titles PRD §10.3: apply a summary-carried title only when versioned
-    // at least as new as the stored revision; an unversioned legacy title
-    // cannot replace a versioned one (first-seen rows still accept it).
+  /**
+   * Titles PRD §10.3 + B18: the title a summary event may install. A
+   * summary-carried title applies only when versioned at least as new as the
+   * stored revision; an unversioned legacy title initializes only never-known
+   * rows (a versioned summary marks the row known).
+   */
+  function mergeSummaryTitle(
+    event: ConversationSummaryEvent,
+    existing: WorkspaceConversationSummary | undefined
+  ): { title: string; titleRevision: number } {
     const storedRevision = existing?.titleRevision ?? 0;
-    // B18: a versioned summary marks the row known; a legacy unversioned
-    // title initializes only never-known rows (never a cleared-known one).
     if (event.titleRevision !== undefined) {
       titleVersionedKnown.add(event.conversationId);
     }
@@ -316,16 +418,26 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       event.titleRevision === undefined
         ? !titleVersionedKnown.has(event.conversationId)
         : event.titleRevision > storedRevision;
-    const mergedTitle = event.title !== undefined && titleIsNewer;
+    if (event.title === undefined || !titleIsNewer) {
+      return { title: existing?.title ?? "", titleRevision: storedRevision };
+    }
+    return {
+      title: event.title,
+      titleRevision: event.titleRevision ?? storedRevision,
+    };
+  }
+
+  function applySummaryEvent(event: ConversationSummaryEvent): void {
+    const existing = conversationsById.value.get(event.conversationId);
+    // TODO-03: a chat discarded locally (approval failed after its bind
+    // broadcast) must never be resurrected by a summary that lands late.
+    if (!existing && discardedConversationIds.has(event.conversationId)) return;
+    const { title, titleRevision } = mergeSummaryTitle(event, existing);
     const updated: WorkspaceConversationSummary = {
       conversationId: event.conversationId,
       workspaceKey: event.workspaceKey ?? existing?.workspaceKey ?? null,
-      title: mergedTitle ? (event.title ?? "") : (existing?.title ?? ""),
-      titleRevision: mergedTitle
-        ? event.titleRevision !== undefined
-          ? event.titleRevision
-          : storedRevision
-        : storedRevision,
+      title,
+      titleRevision,
       preview: existing?.preview ?? "",
       lastActivityAt: event.lastActivityAt,
       unread: event.unread,
@@ -341,6 +453,14 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       bootstrapped.value &&
       updated.workspaceKey !== null &&
       (!existing || existing.workspaceKey !== updated.workspaceKey);
+    // TODO-03: a row whose key names a folder that already exists goes
+    // straight into that folder — whether it is first seen via this event
+    // (a project chat's bind broadcast) or it outgrows "Other chats". Only
+    // an unseen folder waits for the debounced authoritative refresh.
+    if (placeSummaryRow(existing, updated)) {
+      if (needsGroupingRefresh) scheduleGroupingRefresh();
+      return;
+    }
     if (!existing) {
       // A conversation first seen via an event (e.g. a brand-new chat)
       // appears under Unassigned until the next bootstrap refresh.
@@ -452,10 +572,53 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
       });
       return;
     }
-    unassigned.value = [
-      { ...conversation, titleRevision: conversation.titleRevision ?? 0 },
-      ...unassigned.value,
-    ];
+    // Sidebar project actions FR-02: a row created for a KNOWN project goes
+    // straight into its folder (never a flash under "Other chats"); unseen or
+    // unassigned rows keep the unassigned placement and the debounced
+    // grouping refresh reconciles new folders.
+    const row: WorkspaceConversationSummary = {
+      ...conversation,
+      titleRevision: conversation.titleRevision ?? 0,
+    };
+    if (row.workspaceKey !== null && hasFolder(row.workspaceKey)) {
+      placeConversationRow(row);
+    } else {
+      unassigned.value = [row, ...unassigned.value];
+      rebuildConversationIndex();
+    }
+  }
+
+  /**
+   * TODO-06: drop a deleted project's folder from the live projection once
+   * its last members were discarded locally, so a failed follow-up refresh
+   * can never leave an empty — or worse, stale — folder clickable. The
+   * folder's pinned/collapsed prefs go with it.
+   */
+  function removeWorkspaceLocally(workspaceKey: string): void {
+    workspaces.value = workspaces.value.filter(
+      (group) => group.workspaceKey !== workspaceKey
+    );
+    removeWorkspacePrefs(workspaceKey);
+    rebuildConversationIndex();
+  }
+
+  /**
+   * TODO-03: remove a locally discarded chat from the live projection and
+   * guard against a late summary resurrecting it. The persisted removal is
+   * the caller's responsibility (deleteConversation); this only keeps the
+   * sidebar consistent with it.
+   */
+  function discardLocalConversation(conversationId: string): void {
+    discardedConversationIds.add(conversationId);
+    workspaces.value = workspaces.value.map((group) => ({
+      ...group,
+      conversations: group.conversations.filter(
+        (c) => c.conversationId !== conversationId
+      ),
+    }));
+    unassigned.value = unassigned.value.filter(
+      (c) => c.conversationId !== conversationId
+    );
     rebuildConversationIndex();
   }
 
@@ -590,16 +753,80 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     }
   }
 
+  function persistCollapsedKeys(keys: Set<string>): void {
+    collapsedWorkspaceKeys.value = keys;
+    try {
+      localStorage.setItem(COLLAPSED_PREFS_KEY, JSON.stringify([...keys]));
+    } catch {
+      // ignore
+    }
+  }
+
   function toggleWorkspaceCollapsed(workspaceKey: string): void {
     const next = new Set(collapsedWorkspaceKeys.value);
     if (next.has(workspaceKey)) next.delete(workspaceKey);
     else next.add(workspaceKey);
-    collapsedWorkspaceKeys.value = next;
+    persistCollapsedKeys(next);
+  }
+
+  /** FR-07: ArrowLeft on an expanded folder collapses it (never toggles). */
+  function collapseWorkspace(workspaceKey: string): void {
+    if (collapsedWorkspaceKeys.value.has(workspaceKey)) return;
+    const next = new Set(collapsedWorkspaceKeys.value);
+    next.add(workspaceKey);
+    persistCollapsedKeys(next);
+  }
+
+  /** FR-02: a collapsed folder opens when a new chat is created inside it. */
+  function expandWorkspace(workspaceKey: string): void {
+    if (!collapsedWorkspaceKeys.value.has(workspaceKey)) return;
+    const next = new Set(collapsedWorkspaceKeys.value);
+    next.delete(workspaceKey);
+    persistCollapsedKeys(next);
+  }
+
+  // -----------------------------------------------------------------------
+  // Pinned projects (sidebar project actions FR-05)
+  // -----------------------------------------------------------------------
+  function persistPinnedKeys(): void {
     try {
-      localStorage.setItem(COLLAPSED_PREFS_KEY, JSON.stringify([...next]));
+      localStorage.setItem(
+        PINNED_PREFS_KEY,
+        JSON.stringify(pinnedWorkspaceKeys.value)
+      );
     } catch {
-      // ignore
+      // Storage unavailable — session-only fallback.
     }
+  }
+
+  function isWorkspacePinned(workspaceKey: string): boolean {
+    return pinnedWorkspaceKeys.value.includes(workspaceKey);
+  }
+
+  function pinWorkspace(workspaceKey: string): void {
+    if (isWorkspacePinned(workspaceKey)) return;
+    pinnedWorkspaceKeys.value = [...pinnedWorkspaceKeys.value, workspaceKey];
+    persistPinnedKeys();
+  }
+
+  function unpinWorkspace(workspaceKey: string): void {
+    pinnedWorkspaceKeys.value = pinnedWorkspaceKeys.value.filter(
+      (key) => key !== workspaceKey
+    );
+    persistPinnedKeys();
+  }
+
+  function toggleWorkspacePinned(workspaceKey: string): void {
+    if (isWorkspacePinned(workspaceKey)) unpinWorkspace(workspaceKey);
+    else pinWorkspace(workspaceKey);
+  }
+
+  /** FR-06.5: drop every local preference of a deleted project. */
+  function removeWorkspacePrefs(workspaceKey: string): void {
+    if (collapsedWorkspaceKeys.value.has(workspaceKey)) {
+      expandWorkspace(workspaceKey);
+    }
+    if (isWorkspacePinned(workspaceKey)) unpinWorkspace(workspaceKey);
   }
 
   function teardown(): void {
@@ -636,6 +863,7 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     conversationsById.value = new Map();
     titleVersionedKnown.clear();
     pendingTitleEvents.clear();
+    discardedConversationIds.clear();
     bootstrapInFlight = false;
     bootstrapped.value = false;
     bootstrapError.value = null;
@@ -653,13 +881,15 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
   );
 
   /** Flatten groups honoring collapse + search (sidebar rendering input). */
-  const visibleWorkspaceGroups = computed(() => {
+  const visibleWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
     const query = searchQuery.value.trim().toLowerCase();
     return workspaces.value.map((group) => {
       const collapsed = collapsedWorkspaceKeys.value.has(group.workspaceKey);
       const filtered = query
         ? group.conversations.filter(
-            (c) =>
+            // Keep the new selected draft visible while its title is empty.
+          (c) =>
+              (c.conversationId === selectedConversationId.value && !c.title && !c.preview) ||
               c.title.toLowerCase().includes(query) ||
               c.preview.toLowerCase().includes(query)
           )
@@ -671,6 +901,27 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
         collapsed: query ? false : collapsed,
       };
     });
+  });
+
+  /** FR-05.3: pinned folders in pin order; stale keys silently drop. */
+  const pinnedWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
+    const byKey = new Map(
+      visibleWorkspaceGroups.value.map((g) => [g.workspaceKey, g])
+    );
+    const pinned: VisibleWorkspaceGroup[] = [];
+    for (const key of pinnedWorkspaceKeys.value) {
+      const candidate = byKey.get(key);
+      if (candidate) pinned.push(candidate);
+    }
+    return pinned;
+  });
+
+  /** FR-05.3: every visible folder that is not pinned — the two lists partition. */
+  const unpinnedWorkspaceGroups = computed<VisibleWorkspaceGroup[]>(() => {
+    const pinned = new Set(pinnedWorkspaceKeys.value);
+    return visibleWorkspaceGroups.value.filter(
+      (g) => !pinned.has(g.workspaceKey)
+    );
   });
 
   const visibleUnassigned = computed(() => {
@@ -696,6 +947,8 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     applyTitleUpdate,
     resetForScopeChange,
     upsertLocalConversation,
+    discardLocalConversation,
+    removeWorkspaceLocally,
     markConversationReadLocally,
     requestedArtifactId,
     requestArtifactPreview,
@@ -710,6 +963,16 @@ export const useChatWorkspaceStore = defineStore("chatWorkspace", () => {
     visibleUnassigned,
     collapsedWorkspaceKeys,
     toggleWorkspaceCollapsed,
+    pinnedWorkspaceKeys,
+    pinnedWorkspaceGroups,
+    unpinnedWorkspaceGroups,
+    isWorkspacePinned,
+    pinWorkspace,
+    unpinWorkspace,
+    toggleWorkspacePinned,
+    collapseWorkspace,
+    expandWorkspace,
+    removeWorkspacePrefs,
     inspectorOpen: computed(() => inspectorPrefs.value.open),
     inspectorTab: computed(() => inspectorPrefs.value.tab),
     inspectorWidth: computed(() => inspectorPrefs.value.width),

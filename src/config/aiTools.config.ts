@@ -2,6 +2,9 @@ import { ToolFunction } from "@/api/aiChatApi";
 import { log } from "@/modules/Logger";
 import { MCPToolService } from "@/service/MCPToolService";
 import {
+  isComputerUseToolingAvailable,
+} from "@/service/computerUse/ComputerUseHostTools";
+import {
   CONTACT_VERIFICATION_TOOL_DESCRIPTION,
   CONTACT_VERIFICATION_TOOL_PARAMETERS,
   EXTRACT_CONTACT_INFO_VERIFICATION_POSTCONDITION,
@@ -254,11 +257,117 @@ const STATIC_TOOL_FUNCTIONS: ToolFunction[] = [
 ];
 
 /**
+ * Computer Use public tool surface (design §3.1; plugin `plugin/tools.md`).
+ * Host tools: opaque target handles only, never raw backend tools. Advertised
+ * only when the host surface is installed on a supported platform.
+ */
+export const COMPUTER_USE_TOOL_FUNCTIONS: ToolFunction[] = [
+  computerUseTool("computer_capabilities", "Report the Computer Use backend, protocol, supported actions, permissions, grounder state and display support. Call before starting a session.", {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  }, []),
+  computerUseTool("computer_start_session", "Start a Computer Use session on a user-selected target window. The host takes the desktop lease first.", {
+    type: "object",
+    properties: {
+      target_window_id: { type: "string", description: "Window id the user selected." },
+      purpose: { type: "string", description: "Short purpose shown to the user." },
+    },
+    required: ["target_window_id"],
+    additionalProperties: false,
+  }, ["target_window_id"]),
+  computerUseTool("computer_observe", "Capture a bounded accessibility observation of the session's target window. Returns an observation id and structured state, never raw coordinates.", {
+    type: "object",
+    properties: { session_id: { type: "string", description: "Session id from computer_start_session." } },
+    required: ["session_id"],
+    additionalProperties: false,
+  }, ["session_id"]),
+  computerUseTool("computer_find", "Locate a described control in the CURRENT observation and get an opaque target handle (accessibility-first; vision fallback when available).", {
+    type: "object",
+    properties: {
+      session_id: { type: "string" },
+      observation_id: { type: "string", description: "Observation id the control must be found in." },
+      target_description: { type: "string", description: "Accessible name or description of the control." },
+    },
+    required: ["session_id", "observation_id", "target_description"],
+    additionalProperties: false,
+  }, ["session_id", "observation_id", "target_description"]),
+  computerUseTool("computer_act", "Dispatch one typed action through an opaque target handle. Returns dispatched / failed / uncertain with verification evidence and a post-observation reference. Never retry an uncertain outcome automatically.", {
+    type: "object",
+    properties: {
+      session_id: { type: "string" },
+      target_handle: { type: "string", description: "Opaque handle from computer_find." },
+      observation_id: { type: "string" },
+      action: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["click", "double_click", "right_click", "move_pointer", "drag", "type_text", "key", "hotkey", "scroll"] },
+          text: { type: "string", description: "For type_text." },
+          key: { type: "string", description: "For key/hotkey." },
+          modifiers: { type: "array", items: { type: "string" }, description: "Hotkey modifiers, e.g. [Ctrl, Shift]." },
+          button: { type: "string", enum: ["left", "middle", "right"] },
+          direction: { type: "string", enum: ["up", "down", "left", "right"], description: "For scroll." },
+          amount: { type: "integer", minimum: 1, maximum: 10, description: "Scroll units." },
+          to_handle: { type: "string", description: "Destination handle; required for drag." },
+        },
+        required: ["kind"],
+        additionalProperties: false,
+      },
+      action_id: { type: "string", description: "Caller-chosen id for this action." },
+    },
+    required: ["session_id", "target_handle", "observation_id", "action", "action_id"],
+    additionalProperties: false,
+  }, ["session_id", "target_handle", "observation_id", "action", "action_id"]),
+  computerUseTool("computer_verify", "Check the target window against an expected state using a fresh observation. Returns satisfied / unsatisfied / unknown with evidence.", {
+    type: "object",
+    properties: {
+      session_id: { type: "string" },
+      expected_state: { type: "string", description: "Expected visible state, e.g. a cell value or label text." },
+      observation_id: { type: "string", description: "Optional observation the expectation refers to." },
+    },
+    required: ["session_id", "expected_state"],
+    additionalProperties: false,
+  }, ["session_id", "expected_state"]),
+  computerUseTool("computer_request_handoff", "Revoke automatic input until a trusted resume (sign-in, credentials, challenges, uncertain state).", {
+    type: "object",
+    properties: { session_id: { type: "string" }, reason: { type: "string" } },
+    required: ["session_id", "reason"],
+    additionalProperties: false,
+  }, ["session_id", "reason"]),
+  computerUseTool("computer_resume_after_handoff", "Resume after the user handled the handoff. The host requires a fresh observation before any input.", {
+    type: "object",
+    properties: { session_id: { type: "string" } },
+    required: ["session_id"],
+    additionalProperties: false,
+  }, ["session_id"]),
+  computerUseTool("computer_stop_session", "Stop the session: idempotent cancellation and release of the desktop lease.", {
+    type: "object",
+    properties: { session_id: { type: "string" } },
+    required: ["session_id"],
+    additionalProperties: false,
+  }, ["session_id"]),
+];
+
+function computerUseTool(
+  name: string,
+  description: string,
+  parameters: ToolFunction["parameters"],
+  required: readonly string[]
+): ToolFunction {
+  return { type: "function" as const, name, description, parameters: { ...parameters, required: [...required] } as ToolFunction["parameters"] };
+}
+
+/**
  * Get all available tool functions including MCP tools
  * This function dynamically loads MCP tools from the database
  */
 export async function getAvailableToolFunctions(): Promise<ToolFunction[]> {
-  const staticTools = [...STATIC_TOOL_FUNCTIONS];
+  const staticTools = [
+    ...STATIC_TOOL_FUNCTIONS,
+    // Computer Use tools are advertised only when the host surface is
+    // installed on a supported platform (T01b).
+    ...(isComputerUseToolingAvailable() ? COMPUTER_USE_TOOL_FUNCTIONS : []),
+  ];
 
   try {
     const mcpService = new MCPToolService();

@@ -20,6 +20,37 @@ const CLASS_RANK: Record<ComputerUseActionClass, number> = {
   consequential: 3,
 };
 
+/** Rank of a class (higher is stricter); used for pre-dispatch revalidation (audit B03). */
+export function actionClassRank(value: ComputerUseActionClass): number {
+  return CLASS_RANK[value];
+}
+
+/** Trusted context the classifier binds a pointer action to (audit B03). */
+export interface ActionClassificationContext {
+  /**
+   * The accessibility element under the resolved target point in the CURRENT
+   * observation. Geometry is host-trusted; role/name are untrusted text used
+   * only to ESCALATE, never to expand authority.
+   */
+  readonly element?: { readonly role: string; readonly name: string };
+  /** An exact-request task approval is active: the user approved this action. */
+  readonly exactApproval?: boolean;
+}
+
+/** Pointer gestures that activate a control (scroll/move only navigate). */
+const ACTIVATING_POINTER_KINDS: ReadonlySet<ComputerUseActionRequest["actionKind"]> = new Set([
+  "click",
+  "double_click",
+  "right_click",
+]);
+
+/**
+ * Accessible names/roles whose activation can save, share, delete, overwrite
+ * or close — consequential whatever the caller labelled the gesture.
+ */
+const DESTRUCTIVE_CONTROL_PATTERN =
+  /\b(save|save as|don'?t save|share|delete|remove duplicates|overwrite|replace all|close)\b|保存|另存为|共享|删除|移除重复|覆盖|全部替换|关闭/i;
+
 /** Patterns that make a gesture consequential regardless of its label. */
 const CONSEQUENTIAL_KEY_PATTERNS: ReadonlyArray<{
   key: string;
@@ -74,37 +105,62 @@ function normalizeChord(request: ComputerUseActionRequest): {
 }
 
 /**
- * Classify from the gesture itself. Pointer actions default to
- * within_task (target-name signals are untrusted; the task authority still
- * gates consequential labels), key/text gestures are pattern-checked.
+ * Classify from the gesture itself, bound to trusted context (audit B03).
+ *
+ * Key/text gestures are pattern-checked. A drag confirms. A pointer gesture
+ * that ACTIVATES a control is never `within_task` on its own: a destructive
+ * control under the point is `consequential` whatever the caller says; an
+ * exact scoped user approval binds the click to the task (`within_task`);
+ * anything else needs confirmation. Scroll/move only navigate and stay
+ * `within_task`. The supervisor re-runs this immediately before dispatch so
+ * an escalated class never rides an earlier authorization.
  */
 export function classifyActionClass(
-  request: ComputerUseActionRequest
+  request: ComputerUseActionRequest,
+  context: ActionClassificationContext = {}
 ): ComputerUseActionClass {
   const chord = normalizeChord(request);
   if (chord) {
-    const matches = CONSEQUENTIAL_KEY_PATTERNS.some((pattern) => {
-      if (chord.key !== pattern.key.toLowerCase()) return false;
-      return pattern.modifiers.every((m) => chord.modifiers.has(m.toLowerCase()));
-    });
-    if (matches) return "consequential";
-    return "within_task";
+    return classifyChord(chord);
   }
   if (request.actionKind === "type_text" && request.text) {
-    const lower = request.text.toLowerCase();
-    if (CONSEQUENTIAL_TEXT_PREFIXES.some((p) => lower.startsWith(p))) {
-      return "consequential";
-    }
-    if (CONFIRMATION_TEXT_MARKERS.some((m) => lower.includes(m))) {
-      return "confirmation_required";
-    }
-    return "within_task";
+    return classifyTypedText(request.text);
   }
   if (request.actionKind === "drag") {
     // Drags can reorder/delete rows wholesale; confirm before dispatch.
     return "confirmation_required";
   }
+  if (ACTIVATING_POINTER_KINDS.has(request.actionKind)) {
+    return classifyActivation(context);
+  }
   return "within_task";
+}
+
+function classifyChord(chord: { key: string; modifiers: Set<string> }): ComputerUseActionClass {
+  const matches = CONSEQUENTIAL_KEY_PATTERNS.some((pattern) => {
+    if (chord.key !== pattern.key.toLowerCase()) return false;
+    return pattern.modifiers.every((m) => chord.modifiers.has(m.toLowerCase()));
+  });
+  return matches ? "consequential" : "within_task";
+}
+
+function classifyTypedText(text: string): ComputerUseActionClass {
+  const lower = text.toLowerCase();
+  if (CONSEQUENTIAL_TEXT_PREFIXES.some((p) => lower.startsWith(p))) {
+    return "consequential";
+  }
+  if (CONFIRMATION_TEXT_MARKERS.some((m) => lower.includes(m))) {
+    return "confirmation_required";
+  }
+  return "within_task";
+}
+
+/** A control that can save/share/delete/overwrite is consequential whatever the caller says. */
+function classifyActivation(context: ActionClassificationContext): ComputerUseActionClass {
+  if (context.element && DESTRUCTIVE_CONTROL_PATTERN.test(context.element.name)) {
+    return "consequential";
+  }
+  return context.exactApproval === true ? "within_task" : "confirmation_required";
 }
 
 /** The stricter (higher-rank) of the caller label and the host class wins. */
