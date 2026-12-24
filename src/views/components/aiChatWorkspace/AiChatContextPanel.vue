@@ -242,6 +242,13 @@ watch(
   },
   { immediate: true }
 );
+
+watch(
+  () => workspaceStore.memoryRevision,
+  () => {
+    void refreshMemoryCount();
+  }
+);
 </script>
 
 <style scoped>

@@ -115,6 +115,16 @@ import {
 } from "@/service/KnowledgeLibraryAiTools";
 import { verifyContactInfoForAi } from "@/service/ContactVerificationAiTools";
 import {
+  deleteUserMemoryForAi,
+  listUserMemoriesForAi,
+  saveUserMemoryForAi,
+} from "@/service/AIUserMemoryAiTools";
+import {
+  deleteWorkspaceMemoryForAi,
+  listWorkspaceMemoriesForAi,
+  saveWorkspaceMemoryForAi,
+} from "@/service/AIWorkspaceMemoryAiTools";
+import {
   CONTACT_VERIFICATION_TOOL_DESCRIPTION,
   CONTACT_VERIFICATION_TOOL_PARAMETERS,
   EXTRACT_CONTACT_INFO_VERIFICATION_POSTCONDITION,
@@ -868,24 +878,23 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
   {
     name: "read_attachment_content",
     description:
-      "Read a file the user attached to this chat, or a saved tool result when attachment_ref is an out_ id. " +
-      "For an upload, copy attachment_ref from the Attached files block (timestamp-uuid, hyphens only). " +
-      "Do not pass a file path or file name. " +
-      "A saved tool-result id (out_...) is not an attachment: prefer tool_result_read with output_id. " +
-      "If an out_ id is passed here, this tool reads that saved result and returns its text plus next_cursor.",
+      "Read the converted Markdown of a document uploaded to this conversation when you need its contents to summarize, quote, or analyze it. " +
+      "Find the matching file_name in the staged attachments listed in the chat and copy its generated attachment_ref exactly. " +
+      "For files in the approved workspace, use file_read with path. For saved tool results (out_...), use tool_result_read with output_id.",
     parameters: {
       type: "object",
       properties: {
         attachment_ref: {
           type: "string",
           description:
-            "Exact attachment_ref from an Attached files block, or a saved tool-result id (out_...). " +
-            "Copy it verbatim. Not a file path or file name.",
+            "Required generated ID (timestamp followed by a UUID) from the matching staged attachment's attachment_ref field. " +
+            "Use file_name to identify the entry, then copy the attachment_ref value verbatim.",
         },
         max_length: {
           type: "number",
           description:
-            "Optional maximum characters to return to avoid overly large tool results.",
+            "Optional character limit for the beginning of the staged Markdown (1,000 to 300,000). Use a smaller value for a preview. " +
+            "If truncated is true, use a larger value when more of the document is needed.",
           default: 120000,
         },
       },
@@ -4095,6 +4104,310 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       };
     },
   },
+  // ── Durable User Memory Skills ──────────────────────────────────────────
+  {
+    name: "save_user_memory",
+    description:
+      "Save a PERSONAL durable memory that follows the user across ALL workspaces and future conversations. " +
+      "When this chat has a workspace folder, call save_workspace_memory instead — that is the memory list " +
+      "shown on the folder. Use save_user_memory for a preference that must apply even with no workspace " +
+      "(\"please remember ...\", \"don't forget ...\", \"keep in mind ...\"). Call it immediately — do not " +
+      "merely acknowledge it in chat. A short stable title updates the existing memory instead of duplicating it.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description:
+            "Short, stable label for the memory (e.g. 'Article publishing rules'). Re-saving with the same title updates it instead of duplicating.",
+        },
+        content: {
+          type: "string",
+          description:
+            "Self-contained memory body. A future conversation must be able to act on it without extra context.",
+        },
+        type: {
+          type: "string",
+          enum: ["preference", "fact", "decision", "reference", "workflow"],
+          description:
+            "Memory type. preference=how the user wants things done, fact=knowledge about the user/project, decision=an agreed choice, workflow=an operating procedure, reference=a pointer to something.",
+          default: "fact",
+        },
+        memory_id: {
+          type: "string",
+          description:
+            "Optional existing memory id to update (from list_user_memories or a previous save result). Omit to create/update by title.",
+        },
+        update_if_same_title: {
+          type: "boolean",
+          description:
+            "When memory_id is omitted, update the active memory whose title matches (case-insensitive) instead of creating a duplicate. Default true.",
+          default: true,
+        },
+      },
+      required: ["title", "content"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await saveUserMemoryForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "list_user_memories",
+    description:
+      "List durable memories saved for this user. Use this when the user asks what you remember, " +
+      "before updating a memory by id, or to check whether a standing instruction is already stored. " +
+      "Returns compact memory records (id, type, title, content, status).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Optional case-insensitive search matched against memory title or content.",
+        },
+        type: {
+          type: "string",
+          enum: ["preference", "fact", "decision", "reference", "workflow"],
+          description: "Optional memory type filter.",
+        },
+        status: {
+          type: "string",
+          enum: ["active", "archived", "all"],
+          description: "Status filter (default active).",
+          default: "active",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum memories to return (default 20, max 50).",
+          default: 20,
+        },
+      },
+      required: [],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await listUserMemoriesForAi(
+        args as Record<string, unknown>
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "delete_user_memory",
+    description:
+      "Archive (soft-delete) one durable memory by exact id when the user asks you to forget or remove it. " +
+      "Call list_user_memories first when the id is unknown. Archived memories stop being injected into " +
+      "future chats and can be restored by the user from the Memories page — nothing is permanently deleted.",
+    parameters: {
+      type: "object",
+      properties: {
+        memory_id: {
+          type: "string",
+          description: "Exact memory id to archive.",
+        },
+      },
+      required: ["memory_id"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await deleteUserMemoryForAi(
+        args as Record<string, unknown>
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "save_workspace_memory",
+    description:
+      "Save a durable memory on the CURRENT workspace folder so it shows in the folder memory list " +
+      "and is injected into future chats in this workspace. Call this IMMEDIATELY when the user asks " +
+      "you to remember, record, or not forget a standing rule (\"please remember that after an article " +
+      "is published, record it to a file and never publish duplicates\", \"don't forget...\", \"keep in mind...\"). " +
+      "Do not merely say you will remember it. A short stable title updates the existing memory instead of " +
+      "creating a duplicate. Use save_user_memory only when this tool reports NO_WORKSPACE, or when the " +
+      "preference must follow the user across every workspace. After this tool succeeds, continue any other " +
+      "work the user asked for in the same message.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description:
+            "Short, stable label (e.g. 'Article publishing rules'). Re-saving the same title updates that memory.",
+        },
+        content: {
+          type: "string",
+          description:
+            "Self-contained memory body. A future chat in this workspace must be able to act on it alone.",
+        },
+        type: {
+          type: "string",
+          enum: [
+            "project",
+            "decision",
+            "workflow",
+            "convention",
+            "reference",
+            "warning",
+          ],
+          description:
+            "project=about this folder, decision=an agreed choice, workflow=an operating procedure, convention=how work is done here, reference=a pointer, warning=something to avoid.",
+          default: "workflow",
+        },
+        memory_id: {
+          type: "string",
+          description:
+            "Optional existing workspace memory id to update. Omit to create or update by title.",
+        },
+        update_if_same_title: {
+          type: "boolean",
+          description:
+            "When memory_id is omitted, update the active memory whose title matches (case-insensitive). Default true.",
+          default: true,
+        },
+      },
+      required: ["title", "content"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await saveWorkspaceMemoryForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "list_workspace_memories",
+    description:
+      "List memories saved for the current workspace folder. Use this when the user asks what this " +
+      "folder remembers, before updating a workspace memory by id, or to check whether a standing " +
+      "instruction is already stored. Returns compact records (id, type, title, content, status).",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Optional case-insensitive search matched against memory title or content.",
+        },
+        type: {
+          type: "string",
+          enum: [
+            "project",
+            "decision",
+            "workflow",
+            "convention",
+            "reference",
+            "warning",
+          ],
+          description: "Optional workspace memory type filter.",
+        },
+        status: {
+          type: "string",
+          enum: ["active", "archived", "contradicted", "all"],
+          description: "Status filter (default active).",
+          default: "active",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum memories to return (default 20, max 50).",
+          default: 20,
+        },
+      },
+      required: [],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await listWorkspaceMemoriesForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
+  {
+    name: "delete_workspace_memory",
+    description:
+      "Archive (soft-delete) one workspace-folder memory by exact id when the user asks you to forget " +
+      "or remove it. Call list_workspace_memories first when the id is unknown. Archived memories stop " +
+      "being injected into future chats in this workspace and can be restored from the memory panel.",
+    parameters: {
+      type: "object",
+      properties: {
+        memory_id: {
+          type: "string",
+          description: "Exact workspace memory id to archive.",
+        },
+      },
+      required: ["memory_id"],
+    },
+    tier: "main",
+    requiresConfirmation: false,
+    permissionCategory: "pure",
+    source: "built-in",
+    execute: async (
+      args,
+      context
+    ): Promise<{ success: boolean; result: Record<string, unknown> }> => {
+      const result = await deleteWorkspaceMemoryForAi(
+        args as Record<string, unknown>,
+        context
+      );
+      return {
+        success: result.success,
+        result: result as unknown as Record<string, unknown>,
+      };
+    },
+  },
   // ── Schedule Management Skills ──────────────────────────────────────────
   {
     name: "list_schedules",
@@ -5535,7 +5848,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
               "wait_for {type:'wait_for', condition:'element'|'navigation'|'url'|'text'|'networkidle', timeoutMs?, ref?, url?, text?}; " +
               "extract {type:'extract', refs:[...]}; " +
               "go_back/go_forward/reload/screenshot/stop {type}; " +
-              "request_handoff {type:'request_handoff', reason?}; " +
+              "request_handoff {type:'request_handoff', reason?} only as a standalone action; " +
               "if {type:'if', condition, ref?, url?, text?, then:[...], else?:[...]}; " +
               "repeat {type:'repeat', condition, ref?, url?, text?, maxIterations, body:[...]}.",
             properties: {
@@ -5684,10 +5997,10 @@ function managedBrowserToolEntries(): SkillDefinition[] {
     {
       name: "browser_request_handoff",
       description:
-        "Pause AI control and hand the browser window to the user for a CAPTCHA or two-factor " +
-        "challenge. Do not use this to ask the user to log in. If the page is already signed in, " +
-        "or it is not a sign-in form, do not call this tool. Sign-in uses browser_sign_in, and " +
-        "only on a visible login or registration form. The session waits; the user confirms via the session card. " +
+        "Use browser_sign_in first for a login form. Request user control only for an active, visible " +
+        "CAPTCHA or two-factor prompt. A script, iframe, passive badge or loading page is insufficient. " +
+        "Wait for screenshot confirmation before telling the user a challenge exists. If handoff_skipped " +
+        "is true, follow the result and do not ask the user to take over. " +
         "Do NOT call browser_stop_session during or after requesting a handoff; keep the browser open for the user.",
       parameters: {
         type: "object",
@@ -5695,7 +6008,8 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           session_id: { type: "string", description: "Session id." },
           reason: {
             type: "string",
-            description: "Optional short reason recorded with the handoff.",
+            enum: ["captcha", "2fa", "login_required"],
+            description: "Use captcha or 2fa only for a visible interactive challenge. Login uses browser_sign_in first.",
           },
         },
         required: ["session_id"],
@@ -5764,7 +6078,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
           expected_output: {
             type: "string",
             description:
-              "Declared expected output shape (shown in the approval), e.g. 'a number' or '{count: number}'.",
+              "Describe the expected result in a string (1-300 characters), e.g. 'An object with a link count and a list of URLs'.",
           },
           timeout_ms: {
             type: "number",
@@ -6010,7 +6324,7 @@ function managedBrowserToolEntries(): SkillDefinition[] {
         "list_social_accounts, login only) and username_hint. You NEVER provide, invent, " +
         "or see the password, and you NEVER fill a password with browser_run_actions or " +
         "browser_evaluate_script. When saved accounts already exist for the site, choose " +
-        "intent \"login\" (shows only the account list card for the user to pick), " +
+        "intent \"login\" (tries the bound or only eligible saved account first, and asks if ambiguous), " +
         "intent \"register\" (shows the Secure credentials store card to create an account), or " +
         "intent \"update\" (shows the Secure credentials store card so the user can update credentials). " +
         "If no saved account exists, or intent is register/update, the app shows the Secure credentials " +

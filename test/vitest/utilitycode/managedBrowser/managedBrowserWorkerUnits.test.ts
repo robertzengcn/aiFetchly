@@ -119,6 +119,7 @@ class FakePage implements ExecutorPageLike, ObservationPageLike {
   public pressedKeys: string[] = [];
   public innerText = "Like Dislike Share";
   public title = "Some video";
+  public lang = "";
   public handles: FakeHandle[] = [];
   public collectedRecords: CollectedElementRecord[] = [];
 
@@ -146,7 +147,7 @@ class FakePage implements ExecutorPageLike, ObservationPageLike {
       return this.collectedRecords as T;
     }
     if (source.includes("document.title")) {
-      return { title: this.title, text: this.innerText } as T;
+      return { title: this.title, text: this.innerText, lang: this.lang } as T;
     }
     if (source.includes("scrollBy")) {
       return undefined as T;
@@ -395,6 +396,53 @@ describe("buildObservation", () => {
     expect(observation.notices.map((notice) => notice.code)).not.toContain(
       "sensitive_field_visible"
     );
+  });
+
+  it("preserves observed document language and passes strict outbound schema validation", async () => {
+    const page = new FakePage();
+    page.lang = "en-US";
+    page.collectedRecords = [
+      visibleRecord({ tag: "a", role: "link", name: "Home", obsId: "0" }),
+    ];
+    page.handles = [new FakeHandle()];
+    const observation = await buildObservation({
+      page,
+      sessionId: "mb_observe_lang01",
+      registry: new PageReferenceRegistry<FakeHandle>(1),
+      state: "ready",
+    });
+    expect(observation.language).toBe("en-US");
+    const actionResultWire = managedBrowserOutboundSchema().safeParse({
+      protocolVersion: 2,
+      type: "ACTION_RESULT",
+      sessionId: "mb_observe_lang01",
+      requestId: "req-nav-lang",
+      sequence: 2,
+      effect: "known",
+      pageRevision: observation.pageRevision,
+      results: [
+        {
+          actionIndex: 0,
+          type: "navigate",
+          success: true,
+          errorCode: null,
+          elementFound: null,
+          urlAfter: observation.url,
+        },
+      ],
+      stopCode: "completed",
+      observation,
+    });
+    expect(actionResultWire.success).toBe(true);
+    const observeResultWire = managedBrowserOutboundSchema().safeParse({
+      protocolVersion: 2,
+      type: "OBSERVATION_RESULT",
+      sessionId: "mb_observe_lang01",
+      requestId: "req-obs-lang",
+      sequence: 3,
+      observation,
+    });
+    expect(observeResultWire.success).toBe(true);
   });
 
   it("renders the compact tool form with the untrusted-content note", () => {

@@ -284,6 +284,77 @@ describe("ManagedBrowserWorkerClient", () => {
     proc.emitExit(1);
     expect(exits).toHaveLength(1);
   });
+
+  it("correlates ACTION_RESULT when observation includes document language", async () => {
+    const proc = new FakeUtilityProcess();
+    const { client } = makeClient(proc);
+    await startClient(proc, client);
+
+    const reply = client.request(
+      {
+        type: "RUN_ACTIONS",
+        program: { actions: [{ type: "navigate", url: "https://example.test/" }] },
+      },
+      45_000,
+      (m) => m.type === "ACTION_RESULT" || m.type === "HANDOFF_REQUIRED"
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    const sent = JSON.parse(proc.posted[0] as string) as { requestId: string };
+    proc.emitMessage({
+      ...baseOutbound("ACTION_RESULT", SESSION_ID, 2),
+      requestId: sent.requestId,
+      effect: "known",
+      pageRevision: 2,
+      results: [
+        {
+          actionIndex: 0,
+          type: "navigate",
+          success: true,
+          errorCode: null,
+          elementFound: null,
+          urlAfter: "https://example.test/",
+        },
+      ],
+      stopCode: "completed",
+      observation: {
+        ...validObservation(),
+        pageRevision: 2,
+        language: "en-US",
+      },
+    });
+    const message = await reply;
+    expect(message.type).toBe("ACTION_RESULT");
+  });
+
+  it("rejects correlated pending request immediately on malformed worker reply instead of waiting for timeout", async () => {
+    const proc = new FakeUtilityProcess();
+    const { client } = makeClient(proc);
+    await startClient(proc, client);
+
+    const reply = client.request(
+      {
+        type: "RUN_ACTIONS",
+        program: { actions: [{ type: "navigate", url: "https://example.test/" }] },
+      },
+      45_000,
+      (m) => m.type === "ACTION_RESULT" || m.type === "HANDOFF_REQUIRED"
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    const sent = JSON.parse(proc.posted[0] as string) as { requestId: string };
+    proc.emitMessage({
+      ...baseOutbound("ACTION_RESULT", SESSION_ID, 2),
+      requestId: sent.requestId,
+      effect: "known",
+      pageRevision: 2,
+      results: [],
+      stopCode: "completed",
+      observation: {
+        ...validObservation(),
+        unexpected_field: true,
+      },
+    });
+    await expect(reply).rejects.toThrow("worker_protocol_violation");
+  });
 });
 
 function validObservation(): Record<string, unknown> {

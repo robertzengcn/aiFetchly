@@ -159,6 +159,42 @@ describe("AIChatQueryLoop", () => {
         })
       ).toBe("auto");
     });
+
+    it("forces a memory save ahead of shell when the user asks to remember", () => {
+      expect(
+        resolveToolChoiceForRound({
+          message:
+            "please remember that record those article to a file, and rm the old draft",
+          hasTools: true,
+          isPlanMode: false,
+          round: 0,
+          startRound: 0,
+          exposedToolNames: ["shell_execute", "save_workspace_memory"],
+          forcedFunctionName: "save_workspace_memory",
+        })
+      ).toEqual({
+        type: "function",
+        function: { name: "save_workspace_memory" },
+      });
+    });
+
+    it("keeps plan submission ahead of a forced memory save", () => {
+      expect(
+        resolveToolChoiceForRound({
+          message:
+            "Do not ask more questions; submit the plan for approval now.",
+          hasTools: true,
+          isPlanMode: true,
+          round: 0,
+          startRound: 0,
+          exposedToolNames: ["SubmitPlanForApproval", "save_workspace_memory"],
+          forcedFunctionName: "save_workspace_memory",
+        })
+      ).toEqual({
+        type: "function",
+        function: { name: "SubmitPlanForApproval" },
+      });
+    });
   });
 
   describe("normal streaming", () => {

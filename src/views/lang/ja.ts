@@ -1768,6 +1768,10 @@ export default {
   system_settings: {
     "managed-browser-decision-enabled": "ブラウザ判断アクセラレーション",
     "managed-browser-decision-enabled-description": "高速ブラウザ判断ランナーを有効化",
+    "managed-browser-always-allow-actions": "ブラウザ操作を常に許可",
+    "managed-browser-always-allow-actions-description": "確認を省略し、管理対象ブラウザの操作を自動で許可する",
+    "managed-browser-decision-route": "ブラウザ判断ルート",
+    "managed-browser-decision-route-description": "ブラウザ判断に使うモデルとプロファイルを選ぶ",
     "managed-browser-max-concurrent-sessions": "最大同時ブラウザセッション数",
     "managed-browser-max-concurrent-sessions-description": "同時に実行できる管理対象ブラウザセッションの上限",
     "managed-browser-max-sessions-per-site": "サイトごとの最大セッション数",
@@ -4245,6 +4249,12 @@ export default {
         run_browser_tasks: "複数ブラウザタスクを実行中",
         browser_sign_in: "ブラウザでログイン中",
         browser_site_upsert: "サイト自動化設定を保存中",
+        save_user_memory: "メモリを保存中",
+        list_user_memories: "メモリを一覧表示中",
+        delete_user_memory: "メモリをアーカイブ中",
+        save_workspace_memory: "ワークスペース記憶を保存中",
+        list_workspace_memories: "ワークスペース記憶を一覧表示中",
+        delete_workspace_memory: "ワークスペース記憶をアーカイブ中",
       },
     },
     plan: {

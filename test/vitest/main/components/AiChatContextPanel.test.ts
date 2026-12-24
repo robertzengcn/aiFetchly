@@ -118,6 +118,26 @@ describe("AiChatContextPanel memory entry point (FR-WSP-007)", () => {
     ).toBe("3");
   });
 
+  it("refetches the folder count after a workspace memory tool writes", async () => {
+    seedStore("approved");
+    const wrapper = mountPanel();
+    await flushPromises();
+    expect(
+      wrapper.get('[data-testid="workspace-context-memory-count"]').text()
+    ).toBe("3");
+
+    listMemoriesMock.mockResolvedValue({
+      status: true,
+      data: [{ memoryId: "m1" }],
+    });
+    useChatWorkspaceStore().bumpMemoryRevision();
+    await flushPromises();
+
+    expect(
+      wrapper.get('[data-testid="workspace-context-memory-count"]').text()
+    ).toBe("1");
+  });
+
   it("emits open-memory when the entry point is clicked", async () => {
     seedStore("approved");
     const wrapper = mountPanel();

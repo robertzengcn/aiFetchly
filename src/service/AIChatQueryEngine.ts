@@ -10,6 +10,10 @@ import {
   DocumentService,
   StagedAttachmentReference,
 } from "@/service/DocumentService";
+import {
+  appendStagedAttachmentDisplayContext,
+  appendStagedAttachmentToolContext,
+} from "@/service/StagedAttachmentContext";
 import type {
   OpenAIChatImage,
   OpenAIChatMessage,
@@ -1167,31 +1171,11 @@ export class AIChatQueryEngine {
       }
     }
 
-    // Build enriched user message with attachment reference block for documents
-    let enrichedMessage = originalMessage || "";
-    if (stagedRefs.length > 0) {
-      const blockLines = [
-        "",
-        `Attached ${stagedRefs.length} file(s) are staged locally and available below.`,
-        "A `read_attachment_content` tool is available to load their contents.",
-        ...stagedRefs.map(
-          (ref, i) =>
-            `${i + 1}. file_name="${ref.fileName}" attachment_ref="${
-              ref.refId
-            }" file_path="${
-              ref.filePath
-            }" → call \`read_attachment_content\` with attachment_ref="${
-              ref.refId
-            }" to load this file. For local shell tools, use file_path to access the file directly on disk.`
-        ),
-      ];
-      enrichedMessage = enrichedMessage
-        ? `${enrichedMessage}\n\n${blockLines.join("\n")}`
-        : blockLines.join("\n");
-    }
-
     return {
-      enrichedMessage,
+      enrichedMessage: appendStagedAttachmentDisplayContext(
+        originalMessage,
+        stagedRefs
+      ),
       contentParts,
       displayMetadata,
       attachmentRefs,
@@ -1888,7 +1872,9 @@ export class AIChatQueryEngine {
       const hasFiles =
         Array.isArray(request.uploadedFiles) &&
         request.uploadedFiles.length > 0;
-      let messageToSave = request.message || "";
+      const originalMessage = request.message || "";
+      let messageToSave = originalMessage;
+      let stagedRefs: StagedAttachmentReference[] = [];
       let attachmentMetadata: ChatV2AttachmentMetadata[] | undefined;
       let currentUserContentParts:
         | Array<OpenAITextContentPart | OpenAIImageUrlContentPart>
@@ -1899,7 +1885,7 @@ export class AIChatQueryEngine {
         const docFiles = request.uploadedFiles!.filter(
           (f) => f.kind === "document"
         );
-        const stagedRefs: StagedAttachmentReference[] =
+        stagedRefs =
           docFiles.length > 0
             ? await this.stageDocumentMarkdowns(docFiles, conversationId)
             : [];
@@ -1907,7 +1893,7 @@ export class AIChatQueryEngine {
         const prep = this.prepareAttachmentContent(
           request.uploadedFiles!,
           stagedRefs,
-          request.message || ""
+          originalMessage
         );
         messageToSave = prep.enrichedMessage;
         attachmentMetadata = prep.displayMetadata;
@@ -1919,13 +1905,11 @@ export class AIChatQueryEngine {
         }
       }
 
-      // Resolve pasted-text placeholders on the (attachment-enriched)
-      // message BEFORE resolving @-mentions. This ensures mention tokens
-      // inside pasted content get expanded correctly.
+      // Resolve pasted text before @-mentions so mentions in pasted text are expanded.
       throwIfPrepAborted();
       const pastedTextResolution =
         await new PastedTextResolutionService().resolveMessage(
-          messageToSave,
+          originalMessage,
           request.pastedContents
         );
 
@@ -1937,7 +1921,10 @@ export class AIChatQueryEngine {
           conversationId,
           pastedTextResolution.modelMessage
         );
-      const modelUserMessage = atMentionResolution.modelMessage;
+      const modelUserMessage = appendStagedAttachmentToolContext(
+        atMentionResolution.modelMessage,
+        stagedRefs
+      );
 
       // Re-resolve user-selected archived passages (§13.3). The renderer sends
       // opaque source ids only; the backend re-validates epoch/revision and the

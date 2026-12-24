@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AIChatQueryEngine } from "@/service/AIChatQueryEngine";
+import { AIChatPendingMessagePreparationService } from "@/service/AIChatPendingMessagePreparationService";
 import type { AIChatQueryLoop } from "@/service/AIChatQueryLoop";
 import type { OpenAIChatImage, OpenAIChatMessage } from "@/api/aiChatApi";
 import type { AIChatContextAssembler } from "@/service/AIChatContextAssembler";
@@ -64,6 +65,14 @@ vi.mock("@/modules/AIChatAttachmentModule", () => ({
       saveUploadedFiles: mockSaveUploadedFiles,
     };
   }),
+}));
+
+const mockStageAttachmentMarkdown = vi.fn();
+vi.mock("@/service/DocumentService", () => ({
+  DocumentService: class {
+    convertUploadedAttachmentToMarkdown = vi.fn().mockResolvedValue("# Report");
+    stageAttachmentMarkdown = mockStageAttachmentMarkdown;
+  },
 }));
 
 // --- Mock AIChatPlanModule ---------------------------------------------
@@ -233,6 +242,62 @@ describe("AIChatQueryEngine", () => {
       // Events include start and complete.
       expect(events.map((e) => e.type)).toContain("start");
       expect(events.map((e) => e.type)).toContain("complete");
+    });
+
+    it("provides copy-ready attachment arguments for immediate and queued messages", async () => {
+      const fileName = "PUBLICATION-REPORT.pdf";
+      const refId = "1710000000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+      mockStageAttachmentMarkdown.mockResolvedValue({
+        refId,
+        fileName,
+        filePath: "C:\\staged\\report.pdf",
+      });
+      const request = {
+        message: `Summarize ${fileName}`,
+        uploadedFiles: [
+          {
+            kind: "document" as const,
+            fileName,
+            mimeType: "application/pdf",
+            sizeBytes: 4,
+            contentBase64: "dGVzdA==",
+          },
+        ],
+      };
+      const fakeRun = vi
+        .fn<(input: AIChatQueryLoopInput) => Promise<AIChatQueryLoopResult>>()
+        .mockResolvedValue({
+          type: "completed",
+          conversationId: "v2-test-conv",
+          assistantMessageId: "assistant-test",
+          fullContent: "",
+          finishReason: "stop",
+        });
+      const engine = createEngineWithFakeLoop(fakeRun);
+
+      await engine.submitMessage({
+        request,
+        eventSink: makeEventCollector().sink,
+      });
+      const queued = await new AIChatPendingMessagePreparationService().prepare({
+        conversationId: "v2-test-conv",
+        request,
+      });
+
+      const userMessage = fakeRun.mock.calls[0][0].messages.find(
+        ({ role }) => role === "user"
+      );
+      expect(userMessage?.content).toBe(queued.modelContent);
+      expect(queued.modelContent).toContain(
+        `- file_name: "${fileName}"\n  read_attachment_content arguments: {"attachment_ref":"${refId}"}`
+      );
+      expect(queued.displayContent).toContain(`attachment_ref="${refId}"`);
+      expect(queued.displayContent).not.toContain(
+        "read_attachment_content arguments:"
+      );
+      expect(mockSaveUserMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ content: queued.displayContent })
+      );
     });
 
     it("emits start event before loop runs", async () => {

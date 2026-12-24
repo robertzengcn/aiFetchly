@@ -5,6 +5,11 @@ import {
   getDefaultBrowserAiAvailabilityService,
 } from "@/service/browserDecision/BrowserAiAvailabilityService";
 import {
+  getDefaultBrowserVerificationVisualCheckService,
+  type VisualVerificationCheckInput,
+  type VisualVerificationCheckResult,
+} from "@/service/BrowserVerificationVisualCheckService";
+import {
   computeApprovalFingerprint,
   digestSecretValue,
   type SemanticActionDescriptor,
@@ -26,7 +31,7 @@ import {
 import { registerIdleSessionBlocker } from "@/modules/ManagedBrowserSessionIdleTracker";
 import {
   ALREADY_SIGNED_IN_GUIDANCE,
-  recordIsLoginWall,
+  recordIsLoginWall, signInRecoveryGuidance,
 } from "@/service/browserLogin/loginWall";
 import { browserExecuteTaskToolSchema } from "@/schemas/aiTools/browserTask";
 import {
@@ -174,6 +179,9 @@ export interface ManagedBrowserAiToolServiceDeps {
   readonly classifier?: BrowserActionRiskClassifier;
   readonly isAiEnabled?: () => boolean;
   readonly hasPendingUserInteraction?: (sessionId: string) => boolean;
+  readonly verifyChallengeWithScreenshot?: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
   readonly cacheModule?: {
     clearCache(input: {
       scope: "account";
@@ -349,6 +357,9 @@ export class ManagedBrowserAiToolService {
   >;
   private readonly aiEnabled: () => boolean;
   private readonly hasPendingUserInteraction: (sessionId: string) => boolean;
+  private readonly verifyChallengeWithScreenshot: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
   private static readonly activeRunnerSessionCounts = new Map<string, number>();
 
   private static markRunnerSession(sessionId: string): void {
@@ -394,6 +405,10 @@ export class ManagedBrowserAiToolService {
       (() => new BrowserAiAvailabilityService().isAvailable());
     this.hasPendingUserInteraction =
       deps.hasPendingUserInteraction ?? hasPendingBrowserUserCard;
+    this.verifyChallengeWithScreenshot =
+      deps.verifyChallengeWithScreenshot ??
+      ((input: VisualVerificationCheckInput): Promise<VisualVerificationCheckResult> =>
+        getDefaultBrowserVerificationVisualCheckService().check(input));
   }
 
   // -----------------------------------------------------------------------
@@ -505,8 +520,16 @@ export class ManagedBrowserAiToolService {
   /** Credential flows: trigger the handoff, then surface the safe code. */
   private async requireHandoff(
     sessionId: string,
-    assessment: BrowserRiskAssessment
+    assessment: BrowserRiskAssessment,
+    viaRunner = false
   ): Promise<never> {
+    // Preserve the block on raw fills. The runner must get its chance
+    // to call the credential service before a dialog transfers control.
+    if (viaRunner && assessment.reasonCode === "credential_field") {
+      throw new ManagedBrowserAiToolError(
+        "challenge_requires_handoff", assessment.riskClass, assessment.reasonCode
+      );
+    }
     try {
       await this.browserModule.requestHandoff(sessionId, "user_requested");
     } catch {
@@ -723,6 +746,18 @@ export class ManagedBrowserAiToolService {
           "Browser page actions use the decision model. Call browser_execute_task with the full goal. Do not call browser_run_actions again.",
       };
     }
+    const { actions } = parsed.data.program;
+    if (actions.length === 1 && actions[0].type === "request_handoff") {
+      return this.requestHandoff({
+        session_id: parsed.data.session_id,
+        reason: actions[0].reason,
+      }, context);
+    }
+    if (flattenProgramActions(actions).some((action): boolean => action.type === "request_handoff")) {
+      // A mixed program could navigate before the handoff. Inspect that
+      // page in a separate tool call rather than trusting the earlier page.
+      throw new ManagedBrowserAiToolError("invalid_tool_arguments", undefined, "use_browser_request_handoff_separately");
+    }
     return this.runActionsCore(parsed.data, context);
   }
 
@@ -860,7 +895,7 @@ export class ManagedBrowserAiToolService {
       })
     );
     if (assessment.routing === "handoff") {
-      await this.requireHandoff(parsed.data.session_id, assessment);
+      await this.requireHandoff(parsed.data.session_id, assessment, context.viaRunnerSeam);
     }
     // C02/M-FR-04: an agent task's ROUTINE ("auto") dispatch requires a
     // LIVE batch routine grant — batch-scoped, site-scoped (when the
@@ -1379,34 +1414,12 @@ export class ManagedBrowserAiToolService {
     );
     const controlService = getDefaultAgentTaskControlService();
     controlService.register(handoffTaskId, context?.conversationId ?? "");
-    // E04: the model's `reason` is honored when it maps to a schema-valid
-    // handoff reason; everything else stays user_requested.
-    const REASON_MAP: Record<string, "login_required" | "captcha_sensitive_flow"> = {
-      login_required: "login_required",
-      login: "login_required",
-      login_wall: "login_required",
-      captcha: "captcha_sensitive_flow",
-      captcha_sensitive_flow: "captcha_sensitive_flow",
-      challenge: "captcha_sensitive_flow",
-    };
-    const requestedReason = parsed.data.reason?.toLowerCase();
-    const handoffReason =
-      requestedReason != null ? (REASON_MAP[requestedReason] ?? "user_requested") : "user_requested";
-    const skippedHandoff = await this.skipSignedInLoginHandoff(
+    const handoffReason = await this.prepareModelHandoff(
       parsed.data.session_id,
-      handoffReason
-    );
-    if (skippedHandoff !== null) {
-      return skippedHandoff;
-    }
-    const automatedSignIn = await this.tryAutomatedSignInBeforeHandoff(
-      parsed.data.session_id,
-      handoffReason,
+      parsed.data.reason ?? "",
       context
     );
-    if (automatedSignIn !== null) {
-      return automatedSignIn;
-    }
+    if (typeof handoffReason !== "string") return handoffReason;
     const resolution = await awaitUserResolution({
       sessionId: parsed.data.session_id,
       reason: handoffReason,
@@ -2535,7 +2548,7 @@ export class ManagedBrowserAiToolService {
     });
     // A-FR-04: the username MAY appear in the result; the password never
     // exists here at all.
-    return { ...result };
+    return { ...result, message: signInRecoveryGuidance(result.reasonCode) };
   }
 
   /**
@@ -2709,34 +2722,64 @@ export class ManagedBrowserAiToolService {
     return cached.advertised;
   }
 
-  /**
-   * A login takeover is for a real sign-in form or a challenge. A page the
-   * user is already signed into must not open the "log in yourself" card.
-   */
-  private async skipSignedInLoginHandoff(
+  /** A model-supplied reason is a hint, never proof that the user must intervene. */
+  private async prepareModelHandoff(
     sessionId: string,
-    handoffReason: string
-  ): Promise<Record<string, unknown> | null> {
-    if (handoffReason === "captcha_sensitive_flow") {
-      return null;
+    reason: string,
+    context?: BrowserToolExecutionContext
+  ): Promise<"login_required" | "captcha_sensitive_flow" | "user_requested" | Record<string, unknown>> {
+    const initial = this.browserModule.getStatus(sessionId);
+    // Join an existing user wait without capturing a screenshot of user input.
+    if (initial?.state === "handoff") return "user_requested";
+    if (initial?.state === "user_login_in_progress" || initial?.state === "verifying_manual_login") {
+      return { sessionId, handoff_skipped: true, reason: "user_has_control" };
     }
     const live = await this.browserModule.observe(sessionId).catch(() => null);
-    const liveStatus = this.browserModule.getStatus(sessionId);
-    const challenged =
-      liveStatus?.state === "challenge_detected" ||
-      liveStatus?.state === "challenge_resolving";
-    if (challenged || live === null) {
-      return null;
+    const current = this.browserModule.getStatus(sessionId);
+    if (current?.state === "handoff") return "user_requested";
+    if (current && STOP_CHALLENGE_STATES.has(current.state)) {
+      return this.unconfirmedVerification(sessionId);
     }
-    if (recordIsLoginWall(live)) {
-      return null;
+    const challenge = /captcha|challenge|verif|turnstile|2fa|mfa|otp|two.factor|验证|驗證/i.test(reason);
+    const login = /log[ _-]?in|sign[ _-]?in|登录|登入/i.test(reason);
+    const loginForm = login ? recordIsLoginWall(live) : recordIsLoginWall({ notices: live?.notices });
+    if (!challenge && loginForm) {
+      const result = await this.tryAutomatedSignInBeforeHandoff(sessionId, "login_required", context);
+      return result ?? (login ? "login_required" : "user_requested");
     }
+    if (login && !challenge && live) {
+      return { sessionId, handoff_skipped: true, reason: "already_signed_in", message: ALREADY_SIGNED_IN_GUIDANCE };
+    }
+    return this.checkModelChallenge(sessionId, context?.signal);
+  }
+
+  private unconfirmedVerification(sessionId: string): Record<string, unknown> {
     return {
-      ...(liveStatus ?? {}),
       sessionId,
       handoff_skipped: true,
-      reason: "already_signed_in",
-      message: ALREADY_SIGNED_IN_GUIDANCE,
+      reason: "verification_unconfirmed",
+      message: signInRecoveryGuidance("verification_unconfirmed"),
+    };
+  }
+
+  private async checkModelChallenge(
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<"captcha_sensitive_flow" | Record<string, unknown>> {
+    const visualCheck = await this.verifyChallengeWithScreenshot({
+      sessionId,
+      reason: "captcha_sensitive_flow",
+      signal,
+    }).catch((): VisualVerificationCheckResult => ({ verdict: "inconclusive" }));
+    if (signal?.aborted || visualCheck.verdict === "inconclusive") {
+      return this.unconfirmedVerification(sessionId);
+    }
+    if (visualCheck.verdict === "confirmed") return "captcha_sensitive_flow";
+    return {
+      sessionId,
+      handoff_skipped: true,
+      reason: "no_verification_detected",
+      message: "No interactive verification is visible. Continue the task. On a sign-in form use browser_sign_in.",
     };
   }
 
@@ -2783,6 +2826,10 @@ export class ManagedBrowserAiToolService {
         ...(result.siteId !== undefined ? { siteId: result.siteId } : {}),
         ...(result.reasonCode !== undefined ? { reason: result.reasonCode } : {}),
       };
+    }
+    const message = signInRecoveryGuidance(result.reasonCode);
+    if (message) {
+      return { sessionId, handoff_skipped: true, reason: result.reasonCode, message };
     }
     if (result.status === "failed" && result.reasonCode === "cancelled") {
       return {

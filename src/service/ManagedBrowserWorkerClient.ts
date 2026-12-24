@@ -325,8 +325,9 @@ export class ManagedBrowserWorkerClient {
         this.sessionId,
         this.malformedCount,
         parsed,
-        validated.error.issues
+        validated.error.issues as ReadonlyArray<SafeIssueShape>
       );
+      this.rejectCorrelatedMalformedReply(parsed);
       if (
         this.malformedCount >=
         MANAGED_BROWSER_MESSAGE_LIMITS.maxMalformedMessages
@@ -394,19 +395,66 @@ export class ManagedBrowserWorkerClient {
     }
     (this.deps.onEvent as (m: ManagedBrowserOutboundMessage) => void)(message);
   }
+
+  /**
+   * Fail fast when a malformed message carries our own sessionId and an active
+   * requestId — otherwise the caller waits the full request timeout and sees a
+   * misleading internal_error instead of worker_protocol_violation.
+   */
+  private rejectCorrelatedMalformedReply(parsed: unknown): void {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return;
+    }
+    const candidate = parsed as { sessionId?: unknown; requestId?: unknown };
+    if (
+      candidate.sessionId !== this.sessionId ||
+      typeof candidate.requestId !== "string"
+    ) {
+      return;
+    }
+    const pending = this.pending.get(candidate.requestId);
+    if (!pending) {
+      return;
+    }
+    clearTimeout(pending.timeout);
+    this.pending.delete(candidate.requestId);
+    pending.reject(new Error("worker_protocol_violation"));
+  }
+}
+
+interface SafeIssueShape {
+  readonly path: ReadonlyArray<PropertyKey>;
+  readonly code?: unknown;
+  readonly keys?: ReadonlyArray<unknown>;
+}
+
+function formatDroppedIssue(issue: SafeIssueShape): string {
+  const pathText = issue.path.map((part) => String(part)).join(".") || "<root>";
+  if (
+    issue.code === "unrecognized_keys" &&
+    Array.isArray(issue.keys) &&
+    issue.keys.length > 0
+  ) {
+    const keyList = issue.keys
+      .slice(0, 4)
+      .map((key) => String(key).slice(0, 32))
+      .join("+");
+    return `${pathText}(unrecognized_keys:${keyList})`;
+  }
+  if (typeof issue.code === "string" && issue.code.length > 0) {
+    return `${pathText}(${issue.code})`;
+  }
+  return pathText;
 }
 
 function logDroppedOutbound(
   sessionId: string,
   count: number,
   parsed: unknown,
-  issues: ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey> }>
+  issues: ReadonlyArray<SafeIssueShape>
 ): void {
   const messageType = readOutboundType(parsed);
-  const paths = issues
-    .slice(0, 4)
-    .map((issue) => issue.path.map((part) => String(part)).join("."))
-    .join(",");
+  const paths = issues.slice(0, 4).map(formatDroppedIssue).join(",");
   log.warn(
     `[ManagedBrowserWorkerClient:${sessionId}] dropped malformed outbound message (${count}) type=${messageType} paths=${
       paths.length > 0 ? paths : "none"

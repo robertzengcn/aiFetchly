@@ -39,6 +39,7 @@ import { log } from "@/modules/Logger";
 // authoritative busy predicate (B03). Call-time use only — the module graph
 // between the two IPC files is circular by design with deferred access.
 import { getConversationBusyReason } from "@/main-process/communication/ai-chat-workspace-ipc";
+import { runAiChatScopeChangeHook } from "@/main-process/communication/aiChatScopeChangeHook";
 import { AIProviderResolver } from "@/service/aiProvider/AIProviderResolver";
 import { ensureHostedAiEnabled } from "@/service/AiFeatureGate";
 import type { OpenAIChatCompletionRequest } from "@/api/aiChatApi";
@@ -344,11 +345,9 @@ export function resetAiChatV2RuntimeForDatabaseSwitch(): void {
   resetSharedAIChatTitleService();
   // Titles F17: the new scope must re-run schema readiness + interrupted-
   // claim reconciliation (and a previously failed pass stays retryable).
-  void import("@/main-process/communication/ai-chat-workspace-ipc").then(
-    ({ resetWorkspaceBackfillForScopeChange }) => {
-      resetWorkspaceBackfillForScopeChange();
-    }
-  );
+  // Synchronous so a same-path reconnect cannot clear a backfill that the
+  // new scope has already started.
+  runAiChatScopeChangeHook();
   // Clear the shared lightweight route cooldowns so one account/provider
   // cannot suppress another (tech-design §12).
   resetLightweightRuntime();

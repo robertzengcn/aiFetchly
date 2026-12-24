@@ -548,6 +548,58 @@ describe("B06 challenge ordering in runActions", () => {
     expect(
       messages.some((m) => m.type === "HANDOFF_REQUIRED")
     ).toBe(true);
+
+    // DISMISS_FALSE_CHALLENGE restores ready and suppresses repeat challenge triggers
+    // on the same page.
+    raw.length = 0;
+    await session.dismissFalseChallenge("req-b06-dismiss", "captcha_image");
+    const dismissMessages = raw.map(
+      (m) =>
+        managedBrowserOutboundSchema().safeParse(JSON.parse(m) as unknown)
+          .data as ManagedBrowserOutboundMessage & { requestId: string }
+    );
+    expect(
+      dismissMessages.some(
+        (m) =>
+          m.type === "SESSION_STATE_CHANGED" &&
+          m.state === "ready" &&
+          m.reasonCode === "false_challenge_cleared"
+      )
+    ).toBe(true);
+
+    // Observe + runActions again on the same challenge URL should stay ready without
+    // re-emitting CHALLENGE_DETECTED / HANDOFF_REQUIRED.
+    raw.length = 0;
+    await session.observe("req-b06-obs-2");
+    const obs2 = raw
+      .map((m) => JSON.parse(m) as { type?: string; observation?: { pageRevision: number; elements: Array<{ ref: string }> } })
+      .find((m) => m.type === "OBSERVATION_RESULT");
+    expect(obs2).toBeDefined();
+    raw.length = 0;
+    await session.runActions("req-b06-run-2", {
+      actions: [
+        {
+          type: "click",
+          ref: obs2!.observation!.elements[0]!.ref,
+          pageRevision: obs2!.observation!.pageRevision,
+        },
+      ],
+    } as unknown as Extract<
+      ManagedBrowserInboundMessage,
+      { type: "RUN_ACTIONS" }
+    >["program"]);
+    const afterDismissMessages = raw.map(
+      (m) =>
+        managedBrowserOutboundSchema().safeParse(JSON.parse(m) as unknown)
+          .data as ManagedBrowserOutboundMessage
+    );
+    expect(afterDismissMessages.some((m) => m.type === "CHALLENGE_DETECTED")).toBe(
+      false
+    );
+    expect(afterDismissMessages.some((m) => m.type === "HANDOFF_REQUIRED")).toBe(
+      false
+    );
+
     await session.stop("req-b06-stop", "test_done");
   });
 });

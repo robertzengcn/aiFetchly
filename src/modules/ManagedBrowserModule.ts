@@ -71,6 +71,11 @@ import {
 } from "@/modules/ManagedBrowserCacheModule";
 import { normalizedCookieArraySchema } from "@/schemas/accountCookies";
 import { decideCaptchaResolution } from "@/service/CaptchaResolutionPolicy";
+import {
+  getDefaultBrowserVerificationVisualCheckService,
+  type VisualVerificationCheckInput,
+  type VisualVerificationCheckResult,
+} from "@/service/BrowserVerificationVisualCheckService";
 import { getDefaultCaptchaProviderService } from "@/service/CaptchaProviderService";
 import { getAgentTaskLabel } from "@/service/browserAgents/AgentTaskControlService";
 import type { NormalizedCookie } from "@/schemas/accountCookies";
@@ -190,6 +195,7 @@ interface ActiveSessionRecord {
   pageTitle: string | null;
   pageRevision: number;
   authenticated: boolean | null;
+  unconfirmedChallenge?: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>;
   handoffReason: ManagedBrowserHandoffReason | null;
   handoffBaseAtEpochMs: number | null;
   handoffExpiresAtEpochMs: number | null;
@@ -291,6 +297,13 @@ export interface ManagedBrowserModuleDeps {
   ) =>
     | WorkerBrowserStoragePolicy["persistentCache"]
     | Promise<WorkerBrowserStoragePolicy["persistentCache"]>;
+  /**
+   * Optional visual screenshot confirmation hook for suspected CAPTCHA / site
+   * verification handoffs. Wired by default in getDefaultManagedBrowserModule().
+   */
+  readonly verifyChallengeWithScreenshot?: (
+    input: VisualVerificationCheckInput
+  ) => Promise<VisualVerificationCheckResult>;
 }
 
 const START_SESSION_TIMEOUT_MS =
@@ -356,6 +369,19 @@ export class ManagedBrowserModule {
         | WorkerBrowserStoragePolicy["persistentCache"]
         | Promise<WorkerBrowserStoragePolicy["persistentCache"]>)
     | undefined;
+  private readonly verifyChallengeWithScreenshot:
+    | ((
+        input: VisualVerificationCheckInput
+      ) => Promise<VisualVerificationCheckResult>)
+    | undefined;
+  private readonly pendingChallengeEvents = new Map<
+    string,
+    Extract<ManagedBrowserOutboundMessage, { type: "CHALLENGE_DETECTED" }>
+  >();
+  private readonly pendingChallengeConfirmations = new Map<
+    string,
+    Promise<void>
+  >();
 
   private readonly sessions = new Map<string, ActiveSessionRecord>();
 
@@ -470,6 +496,7 @@ export class ManagedBrowserModule {
     this.cacheModule =
       deps.cacheModule ?? getDefaultManagedBrowserCacheModule();
     this.resolveCachePolicy = deps.resolveCachePolicy;
+    this.verifyChallengeWithScreenshot = deps.verifyChallengeWithScreenshot;
     this.isSessionIdleBlocked = deps.isSessionIdleBlocked ?? ((): boolean => false);
     this.idleTracker = new ManagedBrowserSessionIdleTracker(
       deps.idleTimeoutMs ?? MANAGED_BROWSER_TIMEOUTS.idleSessionMs
@@ -1096,33 +1123,14 @@ export class ManagedBrowserModule {
       // which also pushes status. The accept predicate above already
       // restricts the reply to non-heartbeat event types.
       this.handleWorkerEvent(record, reply as OutboundEvent);
-      // GAP-11: navigate to the requested start URL AFTER authentication
-      // verification, validated against the platform allowlist first.
-      if (reply.type === "SESSION_READY" && input.requestedStartUrl) {
-        const navDecision = evaluateNavigationTarget(input.requestedStartUrl, {
-          allowedOrigins: [...manifest.allowedDomainSuffixes],
-          publicBrowsing,
-          allowLoopbackFixtures: process.env.AIFETCHLY_E2E === "1",
-        });
-        if (navDecision.allowed) {
-          const navigation = await this.requestWorker(
-            record,
-            {
-              type: "RUN_ACTIONS",
-              program: {
-                actions: [{ type: "navigate", url: input.requestedStartUrl }],
-              },
-            },
-            MANAGED_BROWSER_TIMEOUTS.navigationActionMs,
-            (m) => m.type === "ACTION_RESULT" || m.type === "HANDOFF_REQUIRED"
-          );
-          if (navigation.type === "ACTION_RESULT" && navigation.results.some((step) => !step.success)) {
-            throw new ManagedBrowserError("navigation_blocked", "start_navigation_failed");
-          }
-        } else {
-          throw new ManagedBrowserError("action_not_allowed", navDecision.reasonCode);
-        }
-      }
+      await this.awaitPendingChallengeConfirmation(sessionId);
+      await this.navigateToStartUrlIfReady({
+        record,
+        replyType: reply.type,
+        requestedStartUrl: input.requestedStartUrl,
+        allowedDomainSuffixes: [...manifest.allowedDomainSuffixes],
+        publicBrowsing,
+      });
       return this.toSafeStatus(record);
     } catch (error) {
       // A start-navigation timeout must not close a browser the user
@@ -1566,6 +1574,11 @@ export class ManagedBrowserModule {
 
   public async observe(sessionId: string): Promise<BrowserObservation> {
     const record = this.requireSession(sessionId);
+    if (record.unconfirmedChallenge && record.state === "challenge_detected") {
+      record.state = "challenge_resolving";
+      this.startCaptchaVisualConfirmation(record, record.unconfirmedChallenge);
+    }
+    await this.awaitPendingChallengeConfirmation(sessionId);
     this.guard(record, "OBSERVE");
     const message = await this.requestWorker(
       record,
@@ -1648,6 +1661,7 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     sessionId: string,
     program: BrowserActionProgram
   ): Promise<ManagedBrowserOutboundMessage> {
+    await this.awaitPendingChallengeConfirmation(sessionId);
     const record = this.requireSession(sessionId);
     this.guard(record, "RUN_ACTIONS");
     const message = await this.requestWorker(
@@ -1661,23 +1675,18 @@ record.currentUrl = message.observation.policyUrl || message.observation.url || 
     // risk classification use the live page state. A failed/older
     // snapshot can never replace a newer one.
     let outbound = message;
-    if (outbound.type === "ACTION_RESULT" && outbound.observation) {
-      if (outbound.observation.pageRevision >= record.pageRevision) {
-        record.pageRevision = outbound.observation.pageRevision;
-        record.currentOrigin = outbound.observation.origin || record.currentOrigin;
-this.recordVisitedDomain(record, record.currentOrigin);
-// R03: POLICY reads the trusted URL (query preserved). B04/D-FR-12: it is
-// consumed into the session record only — never a model/renderer field.
-record.currentUrl = outbound.observation.policyUrl || outbound.observation.url || record.currentUrl;
-        this.cacheObservation(record, publicObservationOf(outbound.observation));
+    if (outbound.type === "HANDOFF_REQUIRED") {
+      const dismissed = await this.handleHandoffInRunActions(record, outbound);
+      if (dismissed) {
+        return dismissed;
       }
-      // B04/D-FR-12: the returned observation is ALWAYS the public
-      // projection — stale or fresh, the trusted policy URL never leaves
-      // the module boundary.
-      outbound = {
-        ...outbound,
-        observation: publicObservationOf(outbound.observation),
-      } as typeof outbound;
+    }
+    outbound = await this.settleChallengeConfirmationForActionResult(
+      record,
+      outbound
+    );
+    if (outbound.type === "ACTION_RESULT" && outbound.observation) {
+      outbound = this.updateCachedObservationFromActionResult(record, outbound);
     }
     return outbound;
   }
@@ -1801,13 +1810,20 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     reason: ManagedBrowserHandoffReason = "user_requested"
   ): Promise<SafeManagedBrowserStatus> {
     const record = this.requireSession(sessionId);
-    this.guard(record, "BEGIN_HANDOFF");
+    // On an inconclusive check the worker is already in handoff. The
+    // user can still explicitly take control from the session card.
+    const manual = reason === "user_requested" || reason === "user_paused";
+    if (!manual || !record.unconfirmedChallenge || record.state !== "challenge_detected") {
+      this.guard(record, "BEGIN_HANDOFF");
+    }
     await this.requestWorker(
       record,
       { type: "BEGIN_HANDOFF", reason },
       MANAGED_BROWSER_TIMEOUTS.singleActionMs,
       (m) => m.type === "SESSION_STATE_CHANGED"
     );
+    delete record.unconfirmedChallenge;
+    this.pendingChallengeEvents.delete(sessionId);
     record.state = "handoff";
     record.handoffReason = reason;
     // C04/M-FR-13: the window marker follows control — the takeover
@@ -2084,24 +2100,10 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         });
         break;
       case "HANDOFF_REQUIRED":
-        record.state = "handoff";
-        record.handoffReason = event.reason;
-        this.enterHandoffWindow(record);
+        this.onWorkerHandoffRequired(record, event);
         break;
       case "CHALLENGE_DETECTED":
-        this.publishNotice(record, "challenge_detected", event.challengeId, {
-          platformLabel: record.platformLabel,
-        });
-        record.state = "challenge_detected";
-        // GAP-05: the RESOLUTION POLICY runs here, in the trusted main
-        // process (§18.3) — never in the worker, never from page data.
-        // P0 ships with providers disabled, so the ladder resolves to
-        // manual_handoff for every challenge; blocked decisions stop the
-        // session outright.
-        // GAP-15: the real gate configuration drives the policy ladder;
-        // every refusal/failure keeps the manual handoff. Fire-and-forget:
-        // the policy never blocks the event loop on a provider call.
-        void this.runChallengePolicy(record, event);
+        this.onWorkerChallengeDetected(record, event);
         break;
       case "ACTION_PROGRESS":
         // Coarse progress only — counts + phase + message code (§14).
@@ -2179,6 +2181,8 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     // never delivered (worker crash mid-session, §13.6).
     this.cacheModule.onSessionTerminal(sessionId);
     this.clearHandoffTimer(sessionId); this.idleTracker.clear(sessionId);
+    this.pendingChallengeEvents.delete(sessionId);
+    this.pendingChallengeConfirmations.delete(sessionId);
     this.sessions.delete(sessionId);
     // C04/M-FR-13: the window index dies with the session record.
     this.sessionWindowIndexes.delete(sessionId);
@@ -2728,6 +2732,8 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
       password: string;
       /** R-REG-01: the credential card's companion email (optional). */
       email?: string;
+      /** Skip DOM site-verification block after visual confirmation found no challenge. */
+      skipSiteVerificationCheck?: boolean;
     }
   ): Promise<{
     outcome: "success" | "wrong_credential" | "challenge" | "unknown";
@@ -2735,6 +2741,7 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     filledFieldStamps: string[];
     recipe: { formAction: string | null; usernameField: string; passwordField: string } | null;
   }> {
+    await this.awaitPendingChallengeConfirmation(sessionId);
     const record = this.requireSession(sessionId);
     // R19/C-FR-05: guard() rejects commands when the session is in
     // handoff/user_login_in_progress (user control) — the credential
@@ -2750,6 +2757,9 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
         username: input.username,
         password: input.password,
         ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.skipSiteVerificationCheck !== undefined
+          ? { skipSiteVerificationCheck: input.skipSiteVerificationCheck }
+          : {}),
       },
       MANAGED_BROWSER_TIMEOUTS.initialVerificationMs,
       (m) => m.type === "LOGIN_FORM_RESULT" || m.type === "HANDOFF_REQUIRED"
@@ -3227,6 +3237,310 @@ record.currentUrl = outbound.observation.policyUrl || outbound.observation.url |
     }
   }
 
+  private onWorkerHandoffRequired(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>
+  ): void {
+    if (
+      event.reason === "captcha_sensitive_flow" &&
+      this.verifyChallengeWithScreenshot
+    ) {
+      record.state = "challenge_resolving";
+      record.handoffReason = null;
+      this.startCaptchaVisualConfirmation(record, event);
+      return;
+    }
+    record.state = "handoff";
+    record.handoffReason = event.reason;
+    this.enterHandoffWindow(record);
+  }
+
+  private onWorkerChallengeDetected(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "CHALLENGE_DETECTED" }>
+  ): void {
+    if (this.verifyChallengeWithScreenshot) {
+      this.pendingChallengeEvents.set(record.sessionId, event);
+      record.state = "challenge_detected";
+      return;
+    }
+    this.publishNotice(record, "challenge_detected", event.challengeId, {
+      platformLabel: record.platformLabel,
+    });
+    record.state = "challenge_detected";
+    void this.runChallengePolicy(record, event);
+  }
+
+  private async navigateToStartUrlIfReady(input: {
+    readonly record: ActiveSessionRecord;
+    readonly replyType: string;
+    readonly requestedStartUrl: string | undefined;
+    readonly allowedDomainSuffixes: string[];
+    readonly publicBrowsing: boolean;
+  }): Promise<void> {
+    if (
+      (input.replyType !== "SESSION_READY" && input.record.state !== "ready") ||
+      !input.requestedStartUrl
+    ) {
+      return;
+    }
+    const navDecision = evaluateNavigationTarget(input.requestedStartUrl, {
+      allowedOrigins: input.allowedDomainSuffixes,
+      publicBrowsing: input.publicBrowsing,
+      allowLoopbackFixtures: process.env.AIFETCHLY_E2E === "1",
+    });
+    if (!navDecision.allowed) {
+      throw new ManagedBrowserError("action_not_allowed", navDecision.reasonCode);
+    }
+    const navigation = await this.requestWorker(
+      input.record,
+      {
+        type: "RUN_ACTIONS",
+        program: {
+          actions: [{ type: "navigate", url: input.requestedStartUrl }],
+        },
+      },
+      MANAGED_BROWSER_TIMEOUTS.navigationActionMs + MANAGED_BROWSER_TIMEOUTS.observeMs,
+      (m) => m.type === "ACTION_RESULT" || m.type === "HANDOFF_REQUIRED"
+    );
+    if (
+      navigation.type === "ACTION_RESULT" &&
+      navigation.results.some((step) => !step.success)
+    ) {
+      throw new ManagedBrowserError(
+        "navigation_blocked",
+        "start_navigation_failed"
+      );
+    }
+    await this.settleChallengeConfirmationForActionResult(
+      input.record,
+      navigation
+    );
+  }
+
+  private async handleHandoffInRunActions(
+    record: ActiveSessionRecord,
+    outbound: ManagedBrowserOutboundMessage
+  ): Promise<ManagedBrowserOutboundMessage | null> {
+    this.handleWorkerEvent(record, outbound as OutboundEvent);
+    await this.awaitPendingChallengeConfirmation(record.sessionId);
+    if (record.state !== "ready") {
+      return null;
+    }
+    const fresh = await this.observe(record.sessionId).catch(() => null);
+    return {
+      ...outbound,
+      type: "ACTION_RESULT",
+      effect: "known",
+      pageRevision: fresh?.pageRevision ?? record.pageRevision,
+      results: [],
+      stopCode: null,
+      observation: fresh,
+    } as unknown as ManagedBrowserOutboundMessage;
+  }
+
+  private updateCachedObservationFromActionResult(
+    record: ActiveSessionRecord,
+    outbound: Extract<ManagedBrowserOutboundMessage, { type: "ACTION_RESULT" }>
+  ): ManagedBrowserOutboundMessage {
+    if (!outbound.observation) {
+      return outbound;
+    }
+    if (outbound.observation.pageRevision >= record.pageRevision) {
+      record.pageRevision = outbound.observation.pageRevision;
+      record.currentOrigin = outbound.observation.origin || record.currentOrigin;
+      this.recordVisitedDomain(record, record.currentOrigin);
+      record.currentUrl =
+        outbound.observation.policyUrl ||
+        outbound.observation.url ||
+        record.currentUrl;
+      this.cacheObservation(record, publicObservationOf(outbound.observation));
+    }
+    return {
+      ...outbound,
+      observation: publicObservationOf(outbound.observation),
+    } as ManagedBrowserOutboundMessage;
+  }
+
+  private async awaitPendingChallengeConfirmation(
+    sessionId: string
+  ): Promise<void> {
+    const pending = this.pendingChallengeConfirmations.get(sessionId);
+    if (pending) {
+      await pending;
+    }
+  }
+
+  private async settleChallengeConfirmationForActionResult(
+    record: ActiveSessionRecord,
+    outbound: ManagedBrowserOutboundMessage
+  ): Promise<ManagedBrowserOutboundMessage> {
+    if (
+      outbound.type !== "ACTION_RESULT" ||
+      outbound.observation?.state !== "handoff" ||
+      !this.verifyChallengeWithScreenshot
+    ) {
+      return outbound;
+    }
+    if (!this.pendingChallengeConfirmations.has(record.sessionId)) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await this.awaitPendingChallengeConfirmation(record.sessionId);
+    if (record.state === "ready" || record.unconfirmedChallenge) {
+      return {
+        ...outbound,
+        observation: {
+          ...outbound.observation,
+          state: record.state,
+        },
+      } as ManagedBrowserOutboundMessage;
+    }
+    return outbound;
+  }
+
+  private startCaptchaVisualConfirmation(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>
+  ): void {
+    if (this.pendingChallengeConfirmations.has(record.sessionId)) {
+      return;
+    }
+    const confirmation = this.confirmOrDismissCaptchaHandoff(record, event).finally(
+      () => {
+        if (
+          this.pendingChallengeConfirmations.get(record.sessionId) ===
+          confirmation
+        ) {
+          this.pendingChallengeConfirmations.delete(record.sessionId);
+        }
+      }
+    );
+    this.pendingChallengeConfirmations.set(record.sessionId, confirmation);
+  }
+
+  private async confirmOrDismissCaptchaHandoff(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>
+  ): Promise<void> {
+    const pendingChallenge = this.pendingChallengeEvents.get(record.sessionId);
+    const verdict = await this.evaluateCaptchaVisualVerdict(
+      record,
+      event,
+      pendingChallenge
+    );
+    if (this.sessions.get(record.sessionId) !== record) {
+      this.pendingChallengeEvents.delete(record.sessionId);
+      return;
+    }
+    if (record.state !== "challenge_resolving") return;
+    if (verdict === "inconclusive") {
+      // The worker stays paused. A fresh observation can retry without
+      // inventing a CAPTCHA or dismissing a potentially real challenge.
+      record.unconfirmedChallenge = event;
+      record.state = "challenge_detected";
+      this.pushStatus(record);
+      return;
+    }
+    delete record.unconfirmedChallenge;
+    this.pendingChallengeEvents.delete(record.sessionId);
+    if (verdict === "not_present") {
+      await this.dismissFalseCaptchaHandoff(
+        record,
+        event.challenge?.kind ?? pendingChallenge?.kind ?? null
+      );
+      return;
+    }
+    this.activateConfirmedCaptchaHandoff(record, event, pendingChallenge);
+  }
+
+  private async evaluateCaptchaVisualVerdict(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>,
+    pendingChallenge:
+      | Extract<ManagedBrowserOutboundMessage, { type: "CHALLENGE_DETECTED" }>
+      | undefined
+  ): Promise<"confirmed" | "not_present" | "inconclusive"> {
+    const verifier = this.verifyChallengeWithScreenshot;
+    if (!verifier) {
+      return "inconclusive";
+    }
+    try {
+      const result = await verifier({
+        sessionId: record.sessionId,
+        reason: event.reason,
+        challengeKind:
+          event.challenge?.kind ?? pendingChallenge?.kind ?? null,
+        url: record.currentUrl ?? record.currentOrigin ?? null,
+        evidenceCodes:
+          event.challenge?.evidenceCodes ??
+          pendingChallenge?.evidenceCodes ??
+          [],
+      });
+      return result.verdict;
+    } catch {
+      return "inconclusive";
+    }
+  }
+
+  private async dismissFalseCaptchaHandoff(
+    record: ActiveSessionRecord,
+    challengeKind:
+      | NonNullable<
+          Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>["challenge"]
+        >["kind"]
+      | null
+  ): Promise<void> {
+    const reply = await this.requestWorker(
+      record,
+      {
+        type: "DISMISS_FALSE_CHALLENGE",
+        challengeKind,
+      },
+      MANAGED_BROWSER_TIMEOUTS.singleActionMs,
+      (m) => m.type === "SESSION_STATE_CHANGED" || m.type === "LOGIN_REQUIRED"
+    ).catch(() => null);
+    if (this.sessions.get(record.sessionId) !== record) {
+      return;
+    }
+    if (reply?.type === "LOGIN_REQUIRED") {
+      this.handleWorkerEvent(record, reply as OutboundEvent);
+      return;
+    }
+    record.state =
+      reply?.type === "SESSION_STATE_CHANGED" ? reply.state : "ready";
+    if (
+      reply?.type === "SESSION_STATE_CHANGED" &&
+      reply.reasonCode === "false_challenge_cleared" &&
+      record.accountId !== 0 &&
+      record.authenticated === null
+    ) {
+      record.authenticated = true;
+    }
+    record.handoffReason = null;
+    this.clearHandoffWindow(record);
+    this.touchSessionIdleTimer(record);
+    this.pushStatus(record);
+  }
+
+  private activateConfirmedCaptchaHandoff(
+    record: ActiveSessionRecord,
+    event: Extract<ManagedBrowserOutboundMessage, { type: "HANDOFF_REQUIRED" }>,
+    pendingChallenge:
+      | Extract<ManagedBrowserOutboundMessage, { type: "CHALLENGE_DETECTED" }>
+      | undefined
+  ): void {
+    if (pendingChallenge) {
+      this.publishNotice(record, "challenge_detected", pendingChallenge.challengeId, {
+        platformLabel: record.platformLabel,
+      });
+      void this.runChallengePolicy(record, pendingChallenge);
+    }
+    record.state = "handoff";
+    record.handoffReason = event.reason;
+    this.enterHandoffWindow(record);
+    this.pushStatus(record);
+  }
+
   /**
    * GAP-15: policy ladder + gated provider attempt for one challenge. The
    * provider is only consulted when the ladder authorizes it; ANY refusal
@@ -3350,7 +3664,12 @@ let defaultManagedBrowserModule: ManagedBrowserModule | null = null;
  */
 export function getDefaultManagedBrowserModule(): ManagedBrowserModule {
   if (!defaultManagedBrowserModule) {
-    const managedModule = new ManagedBrowserModule();
+    const managedModule = new ManagedBrowserModule({
+      verifyChallengeWithScreenshot: (
+        input: VisualVerificationCheckInput
+      ): Promise<VisualVerificationCheckResult> =>
+        getDefaultBrowserVerificationVisualCheckService().check(input),
+    });
     getDefaultManagedBrowserCacheModule().setSessionStopper(
       async (accountId: number): Promise<boolean> => {
         const status = managedModule.getStatusByAccount(accountId);
