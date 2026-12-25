@@ -83,6 +83,7 @@ import {
   setLastPromptedCrashId,
   shouldShowUncleanShutdownPrompt,
 } from "@/modules/diagnostics/CrashPromptState";
+import { resolveCrashPromptParentWindow } from "@/modules/diagnostics/CrashPromptDialog";
 import fs from "fs";
 //import { RemoteSource } from '@/modules/remotesource'
 import { LOGIN_STATUS } from "@/config/channellist";
@@ -144,6 +145,7 @@ import {
 import { resolveSecondInstanceWindowAction } from "@/utils/mainWindowSecondInstance";
 import { resolveAppStartupPolicy } from "@/main-process/startup/AppStartupPolicy";
 import { resolveGpuStartupPolicy } from "@/main-process/startup/GpuStartupPolicy";
+import { resolveRuntimeIsDevelopment } from "@/main-process/startup/RuntimeMode";
 // Application exit & system tray (docs/prd/application-exit-and-system-tray-*.md)
 import { getApplicationLifecycleService } from "@/main-process/lifecycle/ApplicationLifecycleService";
 import type { ApplicationExitReason } from "@/entityTypes/applicationLifecycleTypes";
@@ -194,7 +196,10 @@ import { MainWindowStateService } from "@/main-process/window/MainWindowStateSer
 let chatScheduledBackgroundScheduler: BackgroundScheduler | null = null;
 // import { RAGIpcHandlers } from '@/main-process/ragIpcHandlers';
 // import { createProtocol } from 'electron';
-const isDevelopment = process.env.NODE_ENV !== "production";
+const isDevelopment = resolveRuntimeIsDevelopment({
+  isPackaged: app.isPackaged,
+  nodeEnv: process.env.NODE_ENV,
+});
 
 /**
  * Stop the Chat V2 interval scheduler and clear the singleton. Used by the
@@ -2554,7 +2559,17 @@ async function maybeShowCrashPrompt(): Promise<void> {
     }
     if (!crashId) return;
 
-    const choice = await dialog.showMessageBox({
+    const parentWindow = resolveCrashPromptParentWindow(win);
+    if (!parentWindow) {
+      // A parentless macOS dialog uses blocking runModal and freezes renderer
+      // IPC, which leaves the already-shown window blank. Skip instead.
+      log.warn(
+        "[crash-prompt] skipped because the main window is not visible"
+      );
+      return;
+    }
+
+    const choice = await dialog.showMessageBox(parentWindow, {
       type: "question",
       title: "AiFetchly",
       message: "The app closed unexpectedly last time.",
