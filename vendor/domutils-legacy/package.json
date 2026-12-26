@@ -1,0 +1,11 @@
+{
+  "name": "domutils",
+  "version": "4.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "dependencies": {
+    "domhandler": "^6.0.0",
+    "domutils-core": "npm:domutils@4.1.0"
+  }
+}
