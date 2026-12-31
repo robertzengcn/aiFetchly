@@ -167,6 +167,8 @@ export default ({ mode }) => {
                 'entities',
                 'domhandler',
                 'domutils',
+                // vendor/domutils-legacy re-exports as "domutils-core".
+                'domutils-core',
                 'domelementtype',
                 'dom-serializer',
                 'nanoid',

@@ -5,7 +5,10 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { createLegacyGlob } from "../../../vendor/glob-legacy/legacy.js";
+import {
+  createLegacyGlob,
+  withLegacyGlobOptions,
+} from "../../../vendor/glob-legacy/legacy.js";
 
 const require = createRequire(import.meta.url);
 const projectRoot = path.resolve(__dirname, "../../..");
@@ -90,6 +93,69 @@ describe("glob legacy adapter", () => {
     });
     expect(error).toBeInstanceOf(Error);
     expect(error?.message).toBe("bad pattern");
+  });
+
+  it("defaults windowsPathsNoEscape on win32 so asar backslash crawls still match", () => {
+    expect(withLegacyGlobOptions(undefined, "win32")).toEqual({
+      windowsPathsNoEscape: true,
+    });
+    expect(withLegacyGlobOptions({ dot: true }, "win32")).toEqual({
+      dot: true,
+      windowsPathsNoEscape: true,
+    });
+    expect(
+      withLegacyGlobOptions({ windowsPathsNoEscape: false }, "win32")
+    ).toEqual({ windowsPathsNoEscape: false });
+    expect(withLegacyGlobOptions({ dot: true }, "darwin")).toEqual({
+      dot: true,
+    });
+  });
+
+  it("forwards win32 windowsPathsNoEscape through callback, sync, and promisify", async () => {
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const record = (
+      _pattern: string,
+      options?: Record<string, unknown>
+    ): Record<string, unknown> | undefined => {
+      seen.push(options);
+      return options;
+    };
+    const impl: GlobShape = {
+      glob: async (pattern, options) => {
+        record(pattern, options);
+        return [`async:${pattern}`];
+      },
+      sync: (pattern, options) => {
+        record(pattern, options);
+        return [`sync:${pattern}`];
+      },
+    };
+    const legacy = createLegacyGlob(impl) as LegacyGlob;
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        legacy("C:\\app\\**\\*", { dot: true }, (error: Error | null) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+      legacy.sync("C:\\app\\**\\*", { dot: true });
+      const promisified = promisify(legacy) as (
+        pattern: string,
+        options?: Record<string, unknown>
+      ) => Promise<string[]>;
+      await promisified("C:\\app\\**\\*", { dot: true });
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    }
+    expect(seen).toHaveLength(3);
+    for (const options of seen) {
+      expect(options).toEqual({ dot: true, windowsPathsNoEscape: true });
+    }
   });
 });
 

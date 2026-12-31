@@ -23,6 +23,10 @@ export const SANITIZE_HTML_SSR_NO_EXTERNAL = [
   "entities",
   "domhandler",
   "domutils",
+  // vendor/domutils-legacy re-exports the real package as "domutils-core".
+  // Bundling only "domutils" leaves a bare require("domutils-core") in
+  // unpacked workers, which verify-packaged-childprocess rejects.
+  "domutils-core",
   "domelementtype",
   "dom-serializer",
   "nanoid",
