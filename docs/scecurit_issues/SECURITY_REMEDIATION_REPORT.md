@@ -250,7 +250,7 @@ The 12 open alerts are Dependabot #423–#429 and #431–#435. Last security com
 - `yarn vitest-puppeteer test/vitest/utilitycode/globLegacyResolution.test.ts test/vitest/utilitycode/htmlMinifierTerserShim.test.ts`: 5/5 passed.
 
 ### Net after Round 9
-- Dependabot: the 15 alerts opened by the rescan are cleared by these pins once the lockfile lands on the default branch.
+- Dependabot: alerts #437–#451 closed after `2af6c4d31` landed on `master`. Open Dependabot alerts: 0.
 
 
 
