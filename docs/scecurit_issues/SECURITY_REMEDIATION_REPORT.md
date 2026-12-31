@@ -199,5 +199,35 @@ Both have **Patched: None** on the advisory — the vulnerable version *is* the 
 - Code scanning: 0 open alerts.
 - Code quality: not enabled for this repository.
 
+---
+
+## Round 8 — 2026-12-31 (12 open Dependabot alerts)
+
+**Source:** `gh api repos/robertzengcn/aiFetchly/dependabot/alerts?state=open` on 2026-12-31. Open code-scanning alerts: 0. Open secret-scanning alerts: 0. Code Quality setup API: not available for this repository.
+
+The 12 open alerts are Dependabot #423–#429 and #431–#435. Last security commit on `master` before this round remains `30d5142` (2026-12-26).
+
+### Fixed (resolutions and lockfile pins)
+
+| Package | From | To | Alerts | Why this clears them |
+|---|---|---|---|---|
+| `node-forge` | 1.4.4 | ^1.7.0 | #423–#428, #432, #433 | Highest patched floor among the open alerts is 1.5.0 (`#425` CVE-2026-159117, `#423` CVE-2026-159084). 1.7.0 (2026-12-30) also includes the later TLS / RC2 / PKCS#7 / CSR fixes. Transitive via `http-mitm-proxy`. |
+| `tar` | 8.1.0 | ^8.2.3 | #429, #431, #435 | Highest patched floor among the open alerts is 8.1.9 (`#431` CVE-2026-162009). 8.2.3 is current latest. `scripts/patch-node-gyp-tar.js` still applies; tar 8 API is unchanged. |
+| `minimatch` | 11.0.10 and 11.0.13 | ^11.0.31 | #434 | CVE-2026-162207 / GHSA-p9q2-3w37-w9wr (`mergeRows` DoS, affected `>=11.0.0 <11.0.25`). Direct devDependency and every minimatch 11 resolution move. `@electron/asar` stays on minimatch `^3.1.4` (installed 3.1.5). minimatch 5.1.9 is unchanged. |
+| `@isaacs/nonrecursive-glob-match` | 1.1.0 | 1.1.14 | — | Required by minimatch 11.0.31 (`^1.1.14`). |
+| `brace-expansion` | 5.0.13 | 5.1.6 | — | Required by minimatch 11.0.31 (`^5.1.6`). 1.1.22 and 2.1.8 stay for minimatch 3 and 5. |
+
+### Verification
+- `yarn install` re-resolved the lockfile.
+- Installed: `node-forge@1.7.0`, `tar@8.2.3`, `minimatch@11.0.31` (3.1.5 and 5.1.9 unchanged), `@isaacs/nonrecursive-glob-match@1.1.14`, `brace-expansion@5.1.6`.
+- No `node-forge@1.4.4`, `tar@8.1.0`, or `minimatch@11.0.10`–`11.0.24` remain in `yarn.lock` or `node_modules`.
+- `scripts/patch-node-gyp-tar.js` patched `node-gyp` and `@electron/node-gyp` during postinstall.
+- `yarn testmain test/vitest/main/patchNodeGypTar.test.ts test/vitest/main/ForgePackagingDependencies.test.ts`: 18/18 passed, and the vitest `tsc --noEmit` gate was clean.
+
+### Net after Round 8
+- Dependabot: the 12 alerts that were open on `master` are cleared by these pins once the lockfile lands on the default branch.
+- Code scanning: 0 open alerts.
+- Code quality: not enabled for this repository.
+
 
 

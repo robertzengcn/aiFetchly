@@ -5,7 +5,7 @@
  * Why this exists:
  *   Dependabot alerts on `tar` < 8.0.2 (GHSA-25mm-r35j-6hgm and the December
  *   2026 node-tar set) are fixed only in tar 8. `resolutions` pins tar to
- *   ^8.1.0. tar 8 dropped Node.js streams: `tar.extract()` without `file`
+ *   ^8.2.3. tar 8 dropped Node.js streams: `tar.extract()` without `file`
  *   returns a promise and reads the `input` option. node-gyp 12 and
  *   @electron/node-gyp 10 still do:
  *
