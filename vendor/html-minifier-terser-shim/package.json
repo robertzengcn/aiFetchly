@@ -1,0 +1,15 @@
+{
+  "name": "html-minifier-terser",
+  "version": "9.0.0",
+  "private": true,
+  "description": "CJS compatibility shim that minifies HTML with patched html-minifier 5.8.3.",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "html-minifier": "^5.8.3"
+  }
+}

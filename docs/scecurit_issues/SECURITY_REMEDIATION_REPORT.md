@@ -225,9 +225,32 @@ The 12 open alerts are Dependabot #423–#429 and #431–#435. Last security com
 - `yarn testmain test/vitest/main/patchNodeGypTar.test.ts test/vitest/main/ForgePackagingDependencies.test.ts`: 18/18 passed, and the vitest `tsc --noEmit` gate was clean.
 
 ### Net after Round 8
-- Dependabot: the 12 alerts that were open on `master` are cleared by these pins once the lockfile lands on the default branch.
+- Dependabot: alerts #423–#429 and #431–#435 closed after `df4aea7d4` landed on `master`.
 - Code scanning: 0 open alerts.
 - Code quality: not enabled for this repository.
+
+---
+
+## Round 9 — 2026-12-31 (15 alerts opened by the post-push rescan)
+
+**Source:** `gh api repos/robertzengcn/aiFetchly/dependabot/alerts?state=open` after Dependabot re-scanned `df4aea7d4`. The original 12 alerts were already fixed. The rescan opened #437–#451. `#436` (`ua-parser-js`) was auto-dismissed.
+
+### Fixed
+
+| Package | From | To | Alerts | Why this clears them |
+|---|---|---|---|---|
+| `ws` | 8.23.1 | ^8.23.4 | #446, #447, #449, #450 | Highest patched floor is 8.23.4. Direct dependency and the resolution both move. |
+| `js-yaml` | 4.3.2 | ^4.3.3 | #445 | GHSA-2xrw-5p2q-h55j / CVE-2026-162278. Direct dependency and the resolution both move. No js-yaml 3.x remains. |
+| `glob` | 14.0.8 / 14.0.9 | 15.0.20 via `vendor/glob-legacy` | #448, #451 | Highest patched floor is 15.0.20 (GHSA-c239-qjhw-c3qg). The vendor package keeps the glob 7/8 callback entry. Stream APIs were removed in glob 15; this tree uses `globIterate` instead. |
+| `html-minifier-terser` | 6.1.0 | vendor shim 9.0.0 → `html-minifier@5.8.3` | #437–#444 | Every `html-minifier-terser` release through 8.0.0 is unpatched. `html-webpack-plugin` still `require()`s the CJS entry, so the shim forwards `minify()` to patched `html-minifier`. |
+
+### Verification
+- `yarn install` re-resolved the lockfile.
+- Installed: `ws@8.23.4`, `js-yaml@4.3.3`, `glob@15.0.20`, `html-minifier-terser@9.0.0`, `html-minifier@5.8.3`.
+- `yarn vitest-puppeteer test/vitest/utilitycode/globLegacyResolution.test.ts test/vitest/utilitycode/htmlMinifierTerserShim.test.ts`: 5/5 passed.
+
+### Net after Round 9
+- Dependabot: the 15 alerts opened by the rescan are cleared by these pins once the lockfile lands on the default branch.
 
 
 

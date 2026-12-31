@@ -10,7 +10,7 @@ import { createLegacyGlob } from "../../../vendor/glob-legacy/legacy.js";
 const require = createRequire(import.meta.url);
 const projectRoot = path.resolve(__dirname, "../../..");
 
-interface Glob14Shape {
+interface GlobShape {
   glob: (pattern: string, options?: Record<string, unknown>) => Promise<string[]>;
   sync: (pattern: string, options?: Record<string, unknown>) => string[];
   globSync?: (pattern: string, options?: Record<string, unknown>) => string[];
@@ -31,7 +31,7 @@ interface LegacyGlob {
   hasMagic: (pattern: string) => boolean;
 }
 
-function fakeGlob14(): Glob14Shape {
+function fakeGlob(): GlobShape {
   const sync = (pattern: string): string[] => [`sync:${pattern}`];
   const glob = Object.assign(
     async (pattern: string): Promise<string[]> => [`async:${pattern}`],
@@ -47,7 +47,7 @@ function fakeGlob14(): Glob14Shape {
 
 describe("glob legacy adapter", () => {
   it("keeps callback, promise, sync, and named exports on one function", async () => {
-    const legacy = createLegacyGlob(fakeGlob14()) as LegacyGlob;
+    const legacy = createLegacyGlob(fakeGlob()) as LegacyGlob;
     expect(typeof legacy).toBe("function");
     expect(legacy.length).toBe(3);
 
@@ -76,7 +76,7 @@ describe("glob legacy adapter", () => {
   });
 
   it("forwards a synchronous throw to the callback", async () => {
-    const broken: Glob14Shape = {
+    const broken: GlobShape = {
       glob: () => {
         throw new Error("bad pattern");
       },
@@ -94,7 +94,7 @@ describe("glob legacy adapter", () => {
 });
 
 describe("installed glob resolution", () => {
-  it("resolves every installed glob to 14.0.6 or newer", () => {
+  it("resolves every installed glob to 15.0.20 or newer", () => {
     const versions = new Set<string>();
     function walk(dir: string): void {
       let entries: fs.Dirent[];
@@ -128,8 +128,8 @@ describe("installed glob resolution", () => {
       const version = id.split("@")[1] ?? "";
       const [major, minor, patch] = version.split(".").map((part) => Number(part));
       const patched =
-        major > 14 ||
-        (major === 14 && (minor > 0 || patch >= 6));
+        major > 15 ||
+        (major === 15 && (minor > 0 || patch >= 20));
       expect(patched, id).toBe(true);
     }
   });

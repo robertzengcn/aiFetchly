@@ -3,10 +3,10 @@
 const { promisify } = require("util");
 
 /**
- * Adapt glob 14's object export to the callback/function shape used by
+ * Adapt glob 15's object export to the callback/function shape used by
  * glob 7 and glob 8 callers (rimraf 3, shelljs, mocha, cacache, asar,
- * node-gyp). Matching still runs in the vendored 14.0.8 implementation,
- * which includes the ignore-pattern fix for GHSA-c6wh-w8c3-cv3g.
+ * node-gyp). Matching still runs in the vendored 15.0.20 implementation,
+ * which includes the ignore-pattern fixes through GHSA-c239-qjhw-c3qg.
  *
  * @param {{ glob: Function, sync: Function }} impl
  * @returns {Function}
@@ -18,7 +18,7 @@ function createLegacyGlob(impl) {
     typeof impl.sync !== "function"
   ) {
     throw new TypeError(
-      "glob legacy adapter expected glob 14's { glob, sync } export"
+      "glob legacy adapter expected glob 15's { glob, sync } export"
     );
   }
 

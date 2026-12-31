@@ -1,7 +1,7 @@
 {
   "name": "glob",
-  "version": "14.0.8",
-  "description": "glob 14.0.8 with the glob 7/8 callback entry kept for transitive callers.",
+  "version": "15.0.20",
+  "description": "glob 15.0.20 with the glob 7/8 callback entry kept for transitive callers.",
   "license": "BlueOak-1.0.0",
   "type": "commonjs",
   "main": "./index.js",
